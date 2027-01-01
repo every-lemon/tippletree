@@ -366,6 +366,21 @@ Result:
 }
 ```
 
+### `pr/narrative`
+
+Builds a pull request narrative from the current branch's diff against `base`
+(default `origin/HEAD`, then `main`), with changed files grouped by area,
+verification heuristics, risk notes, and a linked issue (from `issue` or an
+issue code in the branch name).
+
+```json
+{ "id": 1, "method": "pr/narrative", "params": { "sessionId": "abc123", "base": "main", "issue": "TIP-13", "verification": ["cargo test --workspace"] } }
+```
+
+Result: the narrative (`title`, `base`, `branch`, `commits`, `files`,
+`groups`, `summary`, `verification`, `risks`, `issue`, `body`). Notification:
+`pr/narrativeReady` — `{ sessionId, title, files }`.
+
 ### `pr/review`
 
 Runs the PR review assistant for a pull request: lists review and issue
@@ -452,6 +467,20 @@ Notifications: `issue/listed`, `issue/loaded`, `issue/created`,
 `issue/commented`, and `issue/closed` carry the issue payload or message so the
 web UI can show progress. Missing credentials return a friendly error that
 names the env var or config key to set.
+
+### `commit/style`
+
+Learns the repository's commit message style from non-merge history (subject
+prefixes, conventional commits, lengths, trailers) and optionally suggests a
+subject for given paths.
+
+```json
+{ "id": 1, "method": "commit/style", "params": { "sessionId": "abc123", "limit": 200, "paths": ["part/cli/src/lib.rs"] } }
+```
+
+Result: `{ style, suggestion }` where `style` carries the analysed counts and
+`suggested_template`, and `suggestion` is a subject string when `paths` or
+`suggest: true` is provided.
 
 ### `commit/scan`, `commit/create`
 

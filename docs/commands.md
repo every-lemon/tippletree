@@ -420,6 +420,23 @@ tipple mcp remove docs
 
 See [mcp.md](mcp.md) for configuration fields and runtime behaviour.
 
+## `tipple local`
+
+| Command | Meaning |
+| --- | --- |
+| `tipple local status [--json]` | probe the local Ollama or llama.cpp server, list its models, and show the configured GPU offload settings (exits non-zero when unreachable) |
+| `tipple local launch [--dry-run]` | start `llama-server` with the `[local]` GPU offload flags, or `ollama serve` with `OLLAMA_HOST` |
+| `tipple local use` | set `general.default_provider` and `general.default_model` to the local runtime and model |
+
+```sh
+tipple local status
+tipple local launch --dry-run
+tipple local use
+```
+
+See [local-models.md](local-models.md) for the `[local]` table and provider
+routing.
+
 ## `tipple pr [create]`
 
 Commit pending workspace changes on a feature branch, push it, and open a
@@ -460,6 +477,36 @@ app-server `pr/create` request, which emits a `pr/created` notification with
 the URL, branch, title, `existing` flag and fallback instructions. With
 `[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
 PR automatically after a successful run.
+
+## `tipple pr narrative`
+
+Generate a pull request narrative from the branch diff and linked issue. It
+collects the commits ahead of the base, the changed files with line counts,
+groups them by area (`part/tools`, `part/cli`, `.github`, ...), derives
+verification steps from the changed crates (or takes `--verify`), and flags
+risks such as workflow changes, config-surface edits, security-sensitive
+paths, dependency bumps, and broad change sets. Issue codes in the branch name
+(for example `tipple/TIP-13-…`) are picked up automatically and linked as
+`Fixes TIP-13` (numeric references become `Closes #12`).
+
+| Flag | Meaning |
+| --- | --- |
+| `--base <ref>` | base branch or ref to compare against (default `origin/HEAD`, then `main`) |
+| `--issue <ref>` | issue reference to link (number, `#12`, or tracker code) |
+| `--title <text>` | title override (default: first commit subject or branch) |
+| `--verify <step>` | verification step to list (repeatable) |
+| `--out <file>` | write the narrative markdown to a file |
+| `--json` | emit the narrative structure as JSON |
+
+```sh
+tipple pr narrative --issue 42
+tipple pr narrative --base main --out pr-body.md
+```
+
+The generated body is what `tipple pr create` uses when no `--body` is given
+(Summary, Changes, Verification, Risks, and the closing issue line). Chat has
+`/pr narrative [--issue ref] [--base ref]`, and the app-server exposes
+`pr/narrative` with a `pr/narrativeReady` notification.
 
 ## `tipple pr review <number>`
 
@@ -679,6 +726,31 @@ tipple review --diff
 tipple review --diff --override-reason "verified manually"
 ```
 
+## `tipple fix-last`
+
+Explain the last failed shell command and propose a corrected one. TippleTree
+records the command, exit code, output tail, and working directory of every
+failing shell tool call in `<state dir>/last-error.json`; a real terminal can
+feed the same file with the shell hook.
+
+```sh
+tipple fix-last                       # explain the failure and print a fix
+tipple fix-last --dry-run             # show the recorded failure and prompt
+tipple fix-last --json                # structured explanation + suggested command
+tipple fix-last --run                 # run the suggested command afterwards
+eval "$(tipple shell-hook bash)"      # record failures from your own terminal
+```
+
+| Command | Meaning |
+| --- | --- |
+| `tipple fix-last [--dry-run] [--run] [--json] [--model] [--provider]` | explain the last recorded failure and suggest (optionally run) a corrected command |
+| `tipple record-last --exit-code <n> [--output <text>] [--cwd <path>] -- <command>` | record a failed command manually or from a shell hook |
+| `tipple shell-hook <bash\|zsh\|fish>` | print the prompt hook snippet that records failed commands |
+
+The agent is asked to end with a `COMMAND: <corrected command>` line; the
+command prints the explanation, the suggested command, and with `--json` both
+fields.
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
@@ -707,6 +779,34 @@ tipple auth remove anthropic
 
 Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
 `~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
+
+## `tipple remote`
+
+Run a shell command on a remote execution target configured under
+`[remote]` (see [configuration.md](configuration.md)). Used by the `shell`
+tool automatically when `remote.target` is not `local`.
+
+| Command | What it does |
+| --- | --- |
+| `tipple remote status` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
+| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
+| `tipple remote sync` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+
+```sh
+tipple remote status
+tipple remote run --target local git status
+tipple remote run --target docker cargo test
+tipple remote run cargo test          # uses remote.target from config
+tipple remote sync
+```
+
+Docker and devcontainer targets mount the host workspace at
+`remote.docker.workdir` (default `/workspace`) or the devcontainer's
+`workspaceFolder`; `remote.docker.container` uses `docker exec` in an existing
+container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
+with the command on stdin; set `remote.ssh.sync = true` to rsync first.
+Commands are one-shot, so the persistent shell session is not used for remote
+targets.
 
 ## `tipple search --semantic <query>`
 
@@ -849,6 +949,40 @@ tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions import dump.json
 tipple sessions prune --older-than 30
+```
+
+## `tipple stats`
+
+Cost analytics from the usage ledger: spend, tokens (input, output, cache read
+and write), requests, sessions, averages, the peak day, a daily series, and
+per-model and per-provider shares over a rolling window.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | days in the window, including today (default 30) |
+| `--json` | emit `days`, `total`, `average`, `peak_day`, `by_day`, `by_model`, and `by_provider` |
+
+```sh
+tipple stats
+tipple stats --days 14 --json
+## `tipple worklog`
+
+Track time per session and task; entries are stored under the state
+directory's `worklog/` folder. See [docs/worklog.md](worklog.md).
+
+| Command | Meaning |
+| --- | --- |
+| `tipple worklog [status]` | show the running timer |
+| `tipple worklog start <task> [--session <id>]` | start a timer |
+| `tipple worklog stop` | stop the timer and record the entry |
+| `tipple worklog add <task> --minutes <n> [--session <id>] [--note <text>]` | log a completed entry |
+| `tipple worklog list [--session <id>] [--task <text>] [--since <days>] [--json]` | list entries |
+| `tipple worklog summary [--session <id>] [--task <text>] [--since <days>] [--json]` | totals by task and session |
+
+```sh
+tipple worklog start "issue triage bot" --session 1a2cd91e9c3f34405
+tipple worklog stop
+tipple worklog summary --since 7
 ```
 
 ## `tipple memory`
@@ -1017,6 +1151,28 @@ tipple undo
 tipple undo --all --session 1a2cd91e9c3f34405
 ```
 
+## `tipple rewind`
+
+Rewind a session to an earlier turn: keeps the turns up to and including the
+target turn, drops every later message from the transcript, and reverts the file
+checkpoints recorded after that turn so the workspace matches what it was at
+the end of the target turn. A `session_rewind` event with the kept turn count
+is appended to the session.
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | list turns (index, time, message count, prompt preview) without changing anything |
+| `--turn <n>` | keep turns 1..=n and drop later ones; `0` drops every turn |
+| `--no-files` | rewind the conversation only and leave workspace files untouched |
+| `--session <id>` | target a specific session (defaults to the most recent) |
+
+```sh
+tipple rewind --list
+tipple rewind --turn 2
+tipple rewind --turn 0 --session 1a2cd91e9c3f34405
+tipple rewind --turn 1 --list
+```
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes
@@ -1078,6 +1234,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
 | `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
@@ -1115,6 +1272,29 @@ tipple env run test --dry-run
 `run` executes each recipe step with `bash -lc` in the workspace, printing
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
+
+## `tipple telemetry`
+
+Inspect local telemetry events (stored under the state dir, never sent
+anywhere).
+
+```sh
+tipple telemetry
+tipple telemetry summary --json
+tipple telemetry clear
+```
+
+See [telemetry.md](telemetry.md).
+
+## `tipple bug bundle`
+
+Write a redacted diagnostic archive with the doctor report, redacted config,
+platform information, telemetry summary, and newest log tail.
+
+```sh
+tipple bug bundle
+tipple bug bundle --out /tmp/tipple-bundle.tar.gz
+```
 
 ## `tipple update [--check]`
 
@@ -1281,6 +1461,25 @@ tipple safeguard egress check --url https://unknown-host.example/page
 tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
 ```
 
+## `tipple docs`
+
+Generate the reference documentation from the code itself and check the docs
+for drift. `tipple docs generate` writes `docs/reference/cli.md` from the clap
+command tree, `docs/reference/tools.md` from the built-in tool registry, and
+`docs/reference/slash-commands.md` from the TUI command table. `tipple docs
+check` reports stale or missing reference docs, relative markdown links that
+point at files that do not exist, and commands that are documented without
+existing or exist without being documented in `docs/commands.md`; it exits `1`
+when anything drifted, `0` when clean, and `--json` prints the findings as
+JSON. `tipple docs` (or `tipple docs list`) names the generated files.
+
+```sh
+tipple docs generate
+tipple docs check
+tipple docs check --json
+tipple docs generate --dir site/docs
+```
+
 ## `tipple notify`
 
 Send a terminal notification from a script, hook, or shell prompt: writes the
@@ -1304,4 +1503,7 @@ tipple notify --title Deploy --no-bell "staging is green"
 - [Plugins and skill installs](plugins.md)
 - [Eval suites](evals.md)
 - [Install guide](install.md)
+- [Generated CLI reference](reference/cli.md)
+- [Generated tool reference](reference/tools.md)
+- [Generated slash command reference](reference/slash-commands.md)
 - [README](../README.md)

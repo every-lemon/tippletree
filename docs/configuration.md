@@ -30,6 +30,8 @@ every section has defaults, so an empty file behaves like no file at all.
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
 | `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
+| `$XDG_STATE_HOME/tippletree/telemetry/events.jsonl` | local telemetry events (JSON lines; no prompts or secrets) |
+| `$XDG_STATE_HOME/tippletree/bug-bundle.tar.gz` | default output of `tipple bug bundle` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
 
@@ -76,6 +78,13 @@ validates the value before saving:
 | `general.default_provider` | known provider name (`none`/`unset` clears) |
 | `general.theme` (alias `tui.theme`) | built-in or custom theme name |
 | `general.editor` | editor command, e.g. `"code --wait"` |
+| `remote.target` | `local`, `docker`, `devcontainer`, or `ssh` |
+| `remote.workspace` | host workspace path (`none`/`unset` clears) |
+| `remote.docker.image`, `remote.docker.container`, `remote.docker.network` | Docker target settings (`none` clears) |
+| `remote.docker.workdir` | container working directory |
+| `remote.ssh.host`, `remote.ssh.user`, `remote.ssh.identity`, `remote.ssh.remote_root` | SSH target settings |
+| `remote.ssh.port` | SSH port (`none` clears) |
+| `remote.ssh.sync` | `true` or `false` |
 | `general.check_for_updates` | `true` or `false` |
 | `general.offline` | `true` or `false` |
 | `general.update_channel` | `stable`, `beta`, or `nightly` |
@@ -452,7 +461,9 @@ copying it into another machine's user themes folder or into
 
 One table per provider. Known providers: `anthropic`, `openai`,
 `openrouter`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `gemini`,
-`azure`, `ollama`, `bedrock`, `copilot`, `vertex`.
+`azure`, `ollama`, `llamacpp`, `bedrock`, `copilot`, `vertex`. `ollama` and `llamacpp`
+are local server runtimes and need no API key; see
+[local-models.md](local-models.md).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -471,6 +482,90 @@ max_concurrent = 2
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"
 ```
+
+### `[remote]`
+
+Run shell commands on a remote target instead of the local host. When
+`remote.target` is not `local`, the `shell` tool routes every command through
+that target (and `tipple remote run` does the same from the CLI). File tools
+(`read`, `write`, `edit`, `glob`, `grep`) still work on the local workspace;
+the workspace directory is bind-mounted into containers and commands execute
+with the working directory mapped below the mount or remote root.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `remote.target` | string | `"local"` | `local`, `docker`, `devcontainer`, or `ssh` |
+| `remote.workspace` | string | unset | host workspace mounted/synced (defaults to the current directory) |
+| `remote.docker.image` | string | unset | image for one-off `docker run --rm -i` commands |
+| `remote.docker.container` | string | unset | existing container for `docker exec -i` (takes precedence over `image`) |
+| `remote.docker.workdir` | string | `"/workspace"` | mount point and working directory inside the container |
+| `remote.docker.network` | string | unset | `--network` value such as `none` or `bridge` |
+| `remote.docker.env` | table | `{}` | extra `-e KEY=VALUE` environment variables |
+| `remote.docker.extra_args` | array | `[]` | extra arguments passed to `docker run` before the image |
+| `remote.docker.timeout_ms` | integer | `120000` | command timeout inside Docker |
+| `remote.ssh.host` | string | unset | SSH host (required for the `ssh` target) |
+| `remote.ssh.user` | string | unset | SSH user |
+| `remote.ssh.port` | integer | unset | SSH port (`-p`) |
+| `remote.ssh.identity` | string | unset | SSH identity file (`-i`) |
+| `remote.ssh.remote_root` | string | `"."` | directory on the remote host that mirrors the workspace |
+| `remote.ssh.options` | array | `[]` | extra `ssh` options such as `["-o", "StrictHostKeyChecking=accept-new"]` |
+| `remote.ssh.sync` | bool | `false` | run `rsync -az --delete` before each SSH command |
+| `remote.ssh.timeout_ms` | integer | `120000` | SSH/sync timeout |
+
+```toml
+[remote]
+target = "devcontainer"
+
+[remote.docker]
+network = "none"
+
+[remote.ssh]
+host = "dev.example"
+user = "ci"
+remote_root = "/srv/app"
+sync = true
+```
+
+The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
+`.devcontainer.json`), honouring `image`, `build.dockerfile`/`build.context`
+(image built once as `tippletree-devcontainer-<hash>`), `workspaceFolder`,
+`containerEnv`/`remoteEnv`, and `mounts`. Commands are one-shot per call, so
+the persistent shell session is bypassed for remote targets. SSH commands run
+`cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
+`sync = true` the workspace is rsynced to `remote_root` first.
+
+### `[local]`
+
+Settings for a local model server (Ollama or llama.cpp), including the GPU
+offload flags `tipple local launch` passes to `llama-server`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `runtime` | `"auto"` \| `"ollama"` \| `"llamacpp"` | `"auto"` | local runtime to target; `auto` resolves to `llamacpp` when `model_path` is set or the endpoint uses port 8080 |
+| `base_url` | string | runtime default | server root (`http://localhost:11434` or `http://localhost:8080`); also seeds the matching provider endpoint |
+| `model` | string | unset | model id for `tipple local status`, `tipple local use`, and the llama.cpp `--alias` |
+| `model_path` | string | unset | GGUF file for llama.cpp; required before `tipple local launch` |
+| `binary` | string | `llama-server` / `ollama` | executable `tipple local launch` runs |
+| `gpu_layers` | integer | server default | llama.cpp `-ngl`; `-1` offloads every layer to the GPU |
+| `ctx_size` | integer | server default | llama.cpp `--ctx-size` context length |
+| `threads` | integer | server default | llama.cpp `-t` CPU threads |
+| `flash_attn` | bool | `false` | add `--flash-attn` to the llama.cpp command |
+| `extra_args` | array of strings | `[]` | extra server arguments appended verbatim |
+
+```toml
+[local]
+runtime = "llamacpp"
+model = "qwen2.5-coder"
+model_path = "/models/qwen2.5-coder-7b-q4_k_m.gguf"
+gpu_layers = -1
+ctx_size = 32768
+threads = 8
+flash_attn = true
+```
+
+`tipple config validate` reports an unknown runtime, a `gpu_layers` below `-1`,
+and zero `ctx_size` or `threads` as errors, and warns when `gpu_layers` is set
+on the Ollama runtime, which picks GPU layers itself.
 
 ### `[tools]`
 
@@ -650,6 +745,15 @@ prompt note instead of a hard failure.
 | `total_budget_usd` | number | unset | total session spend cap |
 
 See [long-session.md](long-session.md) for logs, reports, and resuming.
+
+### `[telemetry]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | record local-only telemetry events under the state dir; no data leaves the machine |
+
+See [telemetry.md](telemetry.md) for event format, `tipple telemetry`, and
+`tipple bug bundle`.
 
 ### `[safe_mode]`
 

@@ -4,7 +4,30 @@ set -eu
 REPO="every-lemon/tippletree"
 PREFIX="${HOME}/.local/bin"
 VERSION=""
-ARCHIVE="tipple-linux-x86_64.tar.gz"
+
+detect_archive() {
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  case "$os" in
+    Linux) platform="linux" ;;
+    Darwin) platform="macos" ;;
+    *)
+      echo "install.sh: unsupported operating system: $os (Windows users: download tipple-windows-x86_64.zip, see docs/install.md)" >&2
+      exit 1
+      ;;
+  esac
+  case "$arch" in
+    x86_64|amd64) arch="x86_64" ;;
+    aarch64|arm64) arch="aarch64" ;;
+    *)
+      echo "install.sh: unsupported architecture: $arch" >&2
+      exit 1
+      ;;
+  esac
+  printf 'tipple-%s-%s.tar.gz' "$platform" "$arch"
+}
+
+ARCHIVE="${TIPPLETREE_ARCHIVE:-$(detect_archive)}"
 
 usage() {
   cat <<'EOF'
@@ -16,6 +39,9 @@ Options:
   --prefix DIR     Install directory (default: ~/.local/bin)
   --version TAG    Release tag to install, e.g. v0.0.1 (default: latest)
   -h, --help       Show this help
+
+The archive is picked from uname: tipple-linux-x86_64, tipple-linux-aarch64,
+tipple-macos-x86_64, or tipple-macos-aarch64. Set TIPPLETREE_ARCHIVE to override.
 EOF
 }
 
@@ -57,8 +83,11 @@ need() {
 
 need curl
 need tar
-need sha256sum
 need install
+if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+  echo "install.sh: missing required tool: sha256sum (or shasum)" >&2
+  exit 1
+fi
 
 if [ -z "$VERSION" ]; then
   VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
@@ -87,7 +116,11 @@ curl -fsSL "${BASE}/${ARCHIVE}.sha256" -o "${WORK}/${ARCHIVE}.sha256"
 echo "Verifying SHA256..."
 (
   cd "$WORK"
-  sha256sum -c "${ARCHIVE}.sha256" >/dev/null
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c "${ARCHIVE}.sha256" >/dev/null
+  else
+    shasum -a 256 -c "${ARCHIVE}.sha256" >/dev/null
+  fi
 )
 
 if ! tar -xzf "${WORK}/${ARCHIVE}" -C "$WORK" tipple 2>/dev/null; then

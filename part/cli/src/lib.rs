@@ -2,11 +2,14 @@ pub mod agent_commands;
 pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
+pub mod docs_commands;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
 pub mod extension_commands;
+pub mod fix_last_commands;
 pub mod init_commands;
+pub mod local_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
@@ -15,6 +18,7 @@ pub mod run;
 pub mod safeguard_commands;
 pub mod swarm_commands;
 pub mod team_commands;
+pub mod telemetry_commands;
 pub mod watch_commands;
 
 use std::io::{self, IsTerminal, Write};
@@ -185,6 +189,38 @@ pub struct RunArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct FixLastArgs {
+    #[arg(
+        long,
+        help = "Print the recorded failure and prompt without calling a model"
+    )]
+    pub dry_run: bool,
+    #[arg(
+        long,
+        help = "Run the suggested corrected command in the recorded directory"
+    )]
+    pub run: bool,
+    #[arg(long, help = "Emit the explanation and suggestion as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct RecordLastArgs {
+    #[arg(long, help = "Exit status of the failed command")]
+    pub exit_code: i32,
+    #[arg(long, help = "Captured output of the failed command")]
+    pub output: Option<String>,
+    #[arg(long, help = "Directory the command ran in")]
+    pub cwd: Option<String>,
+    #[arg(last = true, help = "Failed command and its arguments, after --")]
+    pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
 pub struct ReviewArgs {
     #[arg(
         long,
@@ -214,6 +250,24 @@ pub enum PrAction {
     Create(PrCreateArgs),
     #[command(about = "Read review comments, apply suggested fixes, reply, and re-request review")]
     Review(PrReviewArgs),
+    #[command(about = "Generate a pull request narrative from the diff and linked issue")]
+    Narrative(PrNarrativeArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrNarrativeArgs {
+    #[arg(long, help = "Base branch or ref to compare against")]
+    pub base: Option<String>,
+    #[arg(long, help = "Issue reference to link (for example 12 or TIP-13)")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Pull request title override")]
+    pub title: Option<String>,
+    #[arg(long = "verify", help = "Verification step (repeatable)")]
+    pub verification: Vec<String>,
+    #[arg(short, long, help = "Write the narrative to a file")]
+    pub out: Option<PathBuf>,
+    #[arg(long, help = "Emit the narrative as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug, Default)]
@@ -911,6 +965,24 @@ pub struct BisectArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct RewindArgs {
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+    #[arg(long, help = "List turns without rewinding anything")]
+    pub list: bool,
+    #[arg(
+        long,
+        help = "Turn to rewind to: keeps this turn and drops later ones (0 drops every turn)"
+    )]
+    pub turn: Option<usize>,
+    #[arg(
+        long,
+        help = "Leave workspace files untouched and only rewind the conversation"
+    )]
+    pub no_files: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SnapshotArgs {
     #[command(subcommand)]
     pub action: Option<SnapshotAction>,
@@ -976,6 +1048,18 @@ pub struct UsageArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct StatsArgs {
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days to include in the spend and token analytics"
+    )]
+    pub days: u64,
+    #[arg(long, help = "Emit the analytics as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct AuditArgs {
     #[arg(long, help = "Emit the audit result as JSON")]
     pub json: bool,
@@ -986,6 +1070,60 @@ pub struct AuditArgs {
     pub fix: bool,
     #[arg(long, help = "Override the dependency audit command")]
     pub command: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct WorklogArgs {
+    #[command(subcommand)]
+    pub action: Option<WorklogAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorklogAction {
+    #[command(about = "Start a timer for a task")]
+    Start {
+        #[arg(help = "Task description")]
+        task: String,
+        #[arg(long, help = "Session id to attribute time to")]
+        session: Option<String>,
+    },
+    #[command(about = "Stop the running timer and record the entry")]
+    Stop,
+    #[command(about = "Log a completed entry without a timer")]
+    Add {
+        #[arg(help = "Task description")]
+        task: String,
+        #[arg(long, help = "Duration in minutes")]
+        minutes: f64,
+        #[arg(long, help = "Session id to attribute time to")]
+        session: Option<String>,
+        #[arg(long, help = "Optional note")]
+        note: Option<String>,
+    },
+    #[command(about = "List worklog entries")]
+    List {
+        #[arg(long, help = "Only entries for this session")]
+        session: Option<String>,
+        #[arg(long, help = "Only entries whose task contains this text")]
+        task: Option<String>,
+        #[arg(long, help = "Only entries ended within the last N days")]
+        since: Option<u64>,
+        #[arg(long, help = "Emit entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show totals by task and session")]
+    Summary {
+        #[arg(long, help = "Only entries for this session")]
+        session: Option<String>,
+        #[arg(long, help = "Only entries whose task contains this text")]
+        task: Option<String>,
+        #[arg(long, help = "Only entries ended within the last N days")]
+        since: Option<u64>,
+        #[arg(long, help = "Emit the summary as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show the running timer")]
+    Status,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1020,6 +1158,28 @@ pub struct InitArgs {
     pub force: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct LocalArgs {
+    #[command(subcommand)]
+    pub action: Option<LocalAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LocalAction {
+    #[command(about = "Probe the local model server and show GPU offload settings")]
+    Status {
+        #[arg(long, help = "Print the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Start the local server with the configured GPU offload flags")]
+    Launch {
+        #[arg(long, help = "Print the server command without starting it")]
+        dry_run: bool,
+    },
+    #[command(about = "Point the default provider and model at the local server")]
+    Use,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Initialize project or global TippleTree files")]
@@ -1048,10 +1208,14 @@ pub enum Command {
     Protect(ProtectArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
+    #[command(about = "Show cost analytics: spend, tokens, and models over time")]
+    Stats(StatsArgs),
     #[command(
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
     Audit(AuditArgs),
+    #[command(about = "Track time per session and task")]
+    Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
@@ -1060,6 +1224,8 @@ pub enum Command {
     Config(ConfigArgs),
     #[command(about = "List, add, remove, or test MCP servers")]
     Mcp(McpArgs),
+    #[command(about = "Inspect or launch a local Ollama or llama.cpp model server")]
+    Local(LocalArgs),
     #[command(about = "List or show built-in and user-defined agents")]
     Agent(AgentArgs),
     #[command(about = "Diagnose the installation and environment")]
@@ -1068,6 +1234,10 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(
+        about = "List session turns or rewind the workspace and conversation to an earlier turn"
+    )]
+    Rewind(RewindArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
     #[command(about = "Bisect git history to find the commit that introduced a failure")]
@@ -1078,6 +1248,8 @@ pub enum Command {
     Plugins(PluginsArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
+    #[command(about = "Run commands in Docker, devcontainer, or SSH targets")]
+    Remote(RemoteArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
     #[command(about = "List built-in and custom themes")]
@@ -1096,14 +1268,29 @@ pub enum Command {
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
+    #[command(about = "Inspect or clear local telemetry events")]
+    Telemetry(TelemetryArgs),
+    #[command(about = "Create a redacted diagnostic bug bundle")]
+    Bug(BugArgs),
     #[command(about = "Attach to a running session from another terminal")]
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Explain the last failed shell command and propose a corrected command")]
+    FixLast(FixLastArgs),
+    #[command(about = "Record a failed shell command for `tipple fix-last`")]
+    RecordLast(RecordLastArgs),
+    #[command(about = "Print the shell hook that records failed commands for `tipple fix-last`")]
+    ShellHook {
+        #[arg(help = "Shell to print the hook for: bash, zsh, or fish")]
+        shell: String,
+    },
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Generate the reference docs and check them for drift")]
+    Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
     Notify(NotifyArgs),
     #[command(about = "Generate shell completions")]
@@ -1127,6 +1314,40 @@ pub struct NotifyArgs {
     pub message: Vec<String>,
     #[arg(long, help = "Skip the terminal bell")]
     pub no_bell: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DocsArgs {
+    #[command(subcommand)]
+    pub action: Option<DocsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DocsAction {
+    #[command(about = "Write the generated reference docs into the docs directory")]
+    Generate {
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to write into"
+        )]
+        dir: PathBuf,
+    },
+    #[command(
+        about = "Report stale reference docs, broken links, and undocumented or unknown commands"
+    )]
+    Check {
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to check"
+        )]
+        dir: PathBuf,
+        #[arg(long, help = "Emit the report as JSON")]
+        json: bool,
+    },
+    #[command(about = "List the generated reference documents")]
+    List,
 }
 
 #[derive(Args, Debug)]
@@ -1165,6 +1386,41 @@ pub struct AttachArgs {
         help = "Client label shown in the transcript"
     )]
     pub label: String,
+}
+
+#[derive(Args, Debug)]
+pub struct RemoteArgs {
+    #[command(subcommand)]
+    pub action: Option<RemoteAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RemoteAction {
+    #[command(about = "Show the configured remote target and available programs")]
+    Status {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+    },
+    #[command(about = "Run a shell command on the configured remote target")]
+    Run {
+        #[arg(long, help = "Target override: local, docker, devcontainer, or ssh")]
+        target: Option<String>,
+        #[arg(long, help = "Working directory on the host workspace")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "Sync the workspace to the SSH remote root with rsync")]
+    Sync {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1381,6 +1637,43 @@ pub enum EnvAction {
         name: String,
         #[arg(long, help = "Print the commands without running them")]
         dry_run: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct TelemetryArgs {
+    #[command(subcommand)]
+    pub action: Option<TelemetryAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TelemetryAction {
+    #[command(about = "Show local telemetry status and recent event counts")]
+    Status,
+    #[command(about = "Summarize local telemetry events")]
+    Summary {
+        #[arg(long, help = "Emit the summary as JSON")]
+        json: bool,
+    },
+    #[command(about = "Delete recorded local telemetry events")]
+    Clear,
+}
+
+#[derive(Args, Debug)]
+pub struct BugArgs {
+    #[command(subcommand)]
+    pub action: Option<BugAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BugAction {
+    #[command(about = "Write a redacted diagnostic bundle archive")]
+    Bundle {
+        #[arg(
+            long,
+            help = "Output archive path (default: <state dir>/bug-bundle.tar.gz)"
+        )]
+        out: Option<PathBuf>,
     },
 }
 
@@ -2040,8 +2333,38 @@ fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     };
     match args.action {
         Some(PrAction::Review(review)) => pr_review_command(review, &directory, &config),
+        Some(PrAction::Narrative(narrative)) => pr_narrative_command(narrative, &directory),
         Some(PrAction::Create(create)) => pr_create_command(create, &directory, &config),
         None => pr_create_command(args.create, &directory, &config),
+    }
+}
+
+fn pr_narrative_command(args: PrNarrativeArgs, directory: &Path) -> Output {
+    let options = tipple_tools::NarrativeOptions {
+        base: args.base,
+        title: args.title,
+        issue: args.issue,
+        verification: args.verification,
+        ..tipple_tools::NarrativeOptions::default()
+    };
+    match tipple_tools::build_narrative(directory, &options) {
+        Ok(narrative) => {
+            let text = tipple_tools::format_narrative(&narrative);
+            if let Some(path) = args.out {
+                if let Err(err) = std::fs::write(&path, &text) {
+                    return Output::error(format!("tipple pr narrative: {err}"));
+                }
+            }
+            if args.json {
+                match serde_json::to_string_pretty(&narrative) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple pr narrative: {err}")),
+                }
+            } else {
+                Output::ok(text)
+            }
+        }
+        Err(err) => Output::error(format!("tipple pr narrative: {err}")),
     }
 }
 
@@ -3921,6 +4244,86 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
+fn format_turns(turns: &[tipple_session::SessionTurn]) -> String {
+    if turns.is_empty() {
+        return "no turns in this session\n".to_string();
+    }
+    let mut out = String::new();
+    for turn in turns {
+        out.push_str(&format!(
+            "{:>3}  {}  {:>3} msgs  {}\n",
+            turn.index,
+            format_timestamp(turn.ts),
+            turn.messages,
+            turn.preview
+        ));
+    }
+    out
+}
+
+fn rewind_command(args: RewindArgs) -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match store.list() {
+            Ok(summaries) => match summaries.first() {
+                Some(summary) => summary.id.clone(),
+                None => return Output::ok("no sessions found\n".to_string()),
+            },
+            Err(err) => return Output::error(format!("tipple rewind: {err}")),
+        },
+    };
+    let session = match store.open(&session_id) {
+        Ok(session) => session,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let turns = match session.turns() {
+        Ok(turns) => turns,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let Some(target) = args.turn else {
+        return Output::ok(format_turns(&turns));
+    };
+    if args.list {
+        return Output::ok(format_turns(&turns));
+    }
+    let outcome = match session.rewind_to_turn(target) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    if outcome.removed_messages == 0 {
+        return Output::ok(format!(
+            "session {session_id} has nothing after turn {target}: {} turn(s) kept\n",
+            outcome.kept_turns
+        ));
+    }
+    let mut reverted = Vec::new();
+    if !args.no_files {
+        if let Some(cutoff) = outcome.cutoff_ts {
+            let checkpoints = tipple_tools::CheckpointStore::default_state();
+            match checkpoints.revert_after(&session_id, cutoff) {
+                Ok(records) => reverted = records,
+                Err(err) => return Output::error(format!("tipple rewind: {err}")),
+            }
+        }
+    }
+    let mut out = format!(
+        "rewound session {session_id} to turn {}: removed {} message(s) from {} turn(s), reverted {} file checkpoint(s)\n",
+        outcome.kept_turns,
+        outcome.removed_messages,
+        outcome.removed_turns,
+        reverted.len()
+    );
+    for record in &reverted {
+        if record.existed {
+            out.push_str(&format!("  restored {} (#{})\n", record.path, record.id));
+        } else {
+            out.push_str(&format!("  removed {} (#{})\n", record.path, record.id));
+        }
+    }
+    Output::ok(out)
+}
+
 pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Path) -> String {
     if skills.is_empty() {
         return "no skills loaded\n".to_string();
@@ -4420,6 +4823,108 @@ pub fn format_usage_json(view: &tipple_tui::usage::UsageView, days: u64) -> Stri
     serde_json::to_string_pretty(&usage_json_value(view, days)).unwrap_or_default()
 }
 
+fn worklog_filter(
+    session: Option<String>,
+    task: Option<String>,
+    since: Option<u64>,
+) -> tipple_session::WorklogFilter {
+    let since_ms = since.map(|days| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        now.saturating_sub(days.saturating_mul(86_400_000))
+    });
+    tipple_session::WorklogFilter {
+        session_id: session,
+        task,
+        since: since_ms,
+    }
+}
+
+fn worklog_command(args: WorklogArgs) -> Output {
+    let store = tipple_session::WorklogStore::default_store();
+    match args.action {
+        None | Some(WorklogAction::Status) => match store.active() {
+            Ok(Some(timer)) => Output::ok(format!(
+                "running: {} (since {}, session={})\n",
+                timer.task,
+                tipple_session::format_timestamp(timer.started_at),
+                timer.session_id.as_deref().unwrap_or("unassigned")
+            )),
+            Ok(None) => Output::ok("no timer running\n".to_string()),
+            Err(err) => Output::error(format!("tipple worklog: {err}")),
+        },
+        Some(WorklogAction::Start { task, session }) => {
+            match store.start(&task, session.as_deref()) {
+                Ok(timer) => Output::ok(format!(
+                    "started timer for {} at {}\n",
+                    timer.task,
+                    tipple_session::format_timestamp(timer.started_at)
+                )),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::Stop) => match store.stop() {
+            Ok(entry) => Output::ok(format!("{}\n", tipple_session::format_entry_line(&entry))),
+            Err(err) => Output::error(format!("tipple worklog: {err}")),
+        },
+        Some(WorklogAction::Add {
+            task,
+            minutes,
+            session,
+            note,
+        }) => {
+            if !minutes.is_finite() || minutes <= 0.0 {
+                return Output::error("tipple worklog: minutes must be positive".to_string());
+            }
+            let duration_ms = (minutes * 60_000.0).round() as u64;
+            match store.add(&task, session.as_deref(), duration_ms, note.as_deref()) {
+                Ok(entry) => Output::ok(format!("{}\n", tipple_session::format_entry_line(&entry))),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::List {
+            session,
+            task,
+            since,
+            json,
+        }) => {
+            let filter = worklog_filter(session, task, since);
+            match store.filter(&filter) {
+                Ok(entries) if json => match serde_json::to_string_pretty(&entries) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple worklog: {err}")),
+                },
+                Ok(entries) => Output::ok(tipple_session::format_entries(&entries)),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::Summary {
+            session,
+            task,
+            since,
+            json,
+        }) => {
+            let filter = worklog_filter(session, task, since);
+            match store.filter(&filter) {
+                Ok(entries) => {
+                    let summary = store.summary(&entries);
+                    if json {
+                        match serde_json::to_string_pretty(&summary) {
+                            Ok(json) => Output::ok(format!("{json}\n")),
+                            Err(err) => Output::error(format!("tipple worklog: {err}")),
+                        }
+                    } else {
+                        Output::ok(tipple_session::format_summary(&summary))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+    }
+}
+
 fn usage_command(args: UsageArgs) -> Output {
     let days = args.days.max(1) as usize;
     let view = match tipple_tui::usage::load_default(days) {
@@ -4430,6 +4935,22 @@ fn usage_command(args: UsageArgs) -> Output {
         Output::ok(format_usage_json(&view, args.days.max(1)))
     } else {
         Output::ok(format_usage_report(&view, days))
+    }
+}
+
+fn stats_command(args: StatsArgs) -> Output {
+    let days = args.days.max(1) as usize;
+    let view = match tipple_tui::stats::load_default(days) {
+        Ok(view) => view,
+        Err(err) => return Output::error(format!("tipple: stats: {err}")),
+    };
+    if args.json {
+        match serde_json::to_string_pretty(&tipple_tui::stats::stats_json(&view)) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple: stats: {err}")),
+        }
+    } else {
+        Output::ok(format!("{}\n", tipple_tui::stats::format_stats(&view)))
     }
 }
 
@@ -4616,6 +5137,103 @@ fn config_command(args: ConfigArgs) -> Output {
     }
 }
 
+fn remote_workspace(config: &tipple_config::Config, cwd: &Path) -> PathBuf {
+    config
+        .remote
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let candidate = PathBuf::from(path);
+            if candidate.is_absolute() {
+                candidate
+            } else {
+                cwd.join(candidate)
+            }
+        })
+        .unwrap_or_else(|| cwd.to_path_buf())
+}
+
+async fn remote_command(args: RemoteArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match args.action {
+        None | Some(RemoteAction::Status { cwd: None }) => {
+            let status = tipple_tools::remote::status(&config.remote, &current);
+            Output::ok(tipple_tools::remote::format_status(&status))
+        }
+        Some(RemoteAction::Status { cwd: Some(dir) }) => {
+            let root = resolve_cli_cwd(&dir);
+            let status = tipple_tools::remote::status(&config.remote, &root);
+            Output::ok(tipple_tools::remote::format_status(&status))
+        }
+        Some(RemoteAction::Run {
+            target,
+            cwd,
+            timeout_ms,
+            command,
+        }) => {
+            let text = command.join(" ");
+            if text.trim().is_empty() {
+                return Output::error("tipple remote run: command must not be empty".to_string());
+            }
+            let root = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let workspace = remote_workspace(&config, &current);
+            match tipple_tools::remote::run_command(
+                &config.remote,
+                target.as_deref(),
+                &workspace,
+                &root,
+                &text,
+                timeout_ms,
+            )
+            .await
+            {
+                Ok(run) => {
+                    let mut stdout = run.output;
+                    if !stdout.is_empty() && !stdout.ends_with('\n') {
+                        stdout.push('\n');
+                    }
+                    Output {
+                        stdout,
+                        stderr: String::new(),
+                        code: run.exit_code,
+                    }
+                }
+                Err(err) => Output::error(format!("tipple remote run: {err}")),
+            }
+        }
+        Some(RemoteAction::Sync { cwd }) => {
+            let root = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let workspace = remote_workspace(&config, &root);
+            match tipple_tools::remote::sync_workspace(&config.remote, &workspace, None).await {
+                Ok(report) => Output::ok(format!("{report}\n")),
+                Err(err) => Output::error(format!("tipple remote sync: {err}")),
+            }
+        }
+    }
+}
+
+fn resolve_cli_cwd(dir: &Path) -> PathBuf {
+    if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(dir))
+            .unwrap_or_else(|_| dir.to_path_buf())
+    }
+}
+
 pub fn format_semantic_results(
     query: &str,
     outcome: &tipple_tools::semantic::SemanticOutcome,
@@ -4742,6 +5360,63 @@ pub fn setup_logging(flag: Option<&str>) {
     logging::debug("cli", "command dispatched");
 }
 
+fn command_label(command: Option<&Command>) -> &'static str {
+    match command {
+        None => "tui",
+        Some(Command::Init(_)) => "init",
+        Some(Command::Run(_)) => "run",
+        Some(Command::Chat(_)) => "chat",
+        Some(Command::Models(_)) => "models",
+        Some(Command::Auth(_)) => "auth",
+        Some(Command::Sessions(_)) => "sessions",
+        Some(Command::Pr(_)) => "pr",
+        Some(Command::Ci(_)) => "ci",
+        Some(Command::Issue(_)) => "issue",
+        Some(Command::Commit(_)) => "commit",
+        Some(Command::Usage(_)) => "usage",
+        Some(Command::Memory(_)) => "memory",
+        Some(Command::Update(_)) => "update",
+        Some(Command::Config(_)) => "config",
+        Some(Command::Mcp(_)) => "mcp",
+        Some(Command::Agent(_)) => "agent",
+        Some(Command::Doctor) => "doctor",
+        Some(Command::Hooks(_)) => "hooks",
+        Some(Command::Undo(_)) => "undo",
+        Some(Command::Snapshot(_)) => "snapshot",
+        Some(Command::Bisect(_)) => "bisect",
+        Some(Command::Skills(_)) => "skills",
+        Some(Command::Plugins(_)) => "plugins",
+        Some(Command::Eval(_)) => "eval",
+        Some(Command::Themes(_)) => "themes",
+        Some(Command::Git(_)) => "git",
+        Some(Command::Jobs(_)) => "jobs",
+        Some(Command::Safeguard(_)) => "safeguard",
+        Some(Command::Env(_)) => "env",
+        Some(Command::Telemetry(_)) => "telemetry",
+        Some(Command::Bug(_)) => "bug",
+        Some(Command::Attach(_)) => "attach",
+        Some(Command::Review(_)) => "review",
+        Some(Command::Serve(_)) => "serve",
+        Some(Command::Keys(_)) => "keys",
+        Some(Command::Completions { .. }) => "completions",
+        Some(Command::Signing(_)) => "signing",
+        Some(Command::Protect(_)) => "protect",
+        Some(Command::Audit(_)) => "audit",
+        Some(Command::Worklog(_)) => "worklog",
+        Some(Command::Local(_)) => "local",
+        Some(Command::Search(_)) => "search",
+        Some(Command::Swarm(_)) => "swarm",
+        Some(Command::Team(_)) => "team",
+        Some(Command::FixLast(_)) => "fix-last",
+        Some(Command::RecordLast(_)) => "record-last",
+        Some(Command::ShellHook { .. }) => "shell-hook",
+        Some(Command::Docs(_)) => "docs",
+        Some(Command::Notify(_)) => "notify",
+        Some(Command::Man(_)) => "man",
+        _ => "other",
+    }
+}
+
 pub fn execute(cli: Cli) -> Output {
     if cli.version {
         return Output::ok(tipple_core::version_string());
@@ -4769,6 +5444,11 @@ pub fn execute(cli: Cli) -> Output {
     if let Err(output) = enter_workspace(&cli.cwd) {
         return output;
     }
+    tipple_config::Telemetry::from_env().record(
+        "command",
+        command_label(cli.command.as_ref()),
+        None,
+    );
     if cli.interactive && cli.command.is_none() {
         return with_runtime(chat_command(ChatArgs::default(), agent, demo));
     }
@@ -4787,16 +5467,20 @@ pub fn execute(cli: Cli) -> Output {
         },
 
         Some(Command::Usage(args)) => usage_command(args),
+        Some(Command::Stats(args)) => stats_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
+        Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
+        Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
@@ -4805,8 +5489,15 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
+        Some(Command::Telemetry(args)) => telemetry_commands::telemetry_command(args),
+        Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::FixLast(args)) => {
+            with_runtime(fix_last_commands::fix_last_command(args, demo))
+        }
+        Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
+        Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
@@ -4815,9 +5506,11 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
+        Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
+        Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
@@ -5600,6 +6293,41 @@ mod tests {
     }
 
     #[test]
+    fn rewind_args_parse_and_turn_rows_format() {
+        let cli = Cli::try_parse_from(["tipple", "rewind", "--turn", "2", "--session", "abc"])
+            .expect("parse rewind");
+        match cli.command {
+            Some(Command::Rewind(args)) => {
+                assert_eq!(args.turn, Some(2));
+                assert_eq!(args.session.as_deref(), Some("abc"));
+                assert!(!args.list);
+                assert!(!args.no_files);
+            }
+            _ => panic!("expected rewind"),
+        }
+        let list = Cli::try_parse_from(["tipple", "rewind", "--list", "--no-files"])
+            .expect("parse rewind list");
+        match list.command {
+            Some(Command::Rewind(args)) => {
+                assert!(args.list);
+                assert!(args.no_files);
+            }
+            _ => panic!("expected rewind list"),
+        }
+        let turns = vec![tipple_session::SessionTurn {
+            index: 1,
+            ts: 1_700_000_000_000,
+            preview: "fix parser".to_string(),
+            messages: 3,
+        }];
+        let formatted = format_turns(&turns);
+        assert!(formatted.contains("1  "));
+        assert!(formatted.contains("3 msgs"));
+        assert!(formatted.contains("fix parser"));
+        assert!(format_turns(&[]).contains("no turns"));
+    }
+
+    #[test]
     fn skills_args_parse_and_formats_list_rows() {
         let parsed = Cli::try_parse_from(["tipple", "skills", "show", "reviewer"])
             .expect("parse skills show");
@@ -5637,6 +6365,36 @@ mod tests {
         assert!(text.contains("deploy  Ship a release"));
         assert!(text.contains("[user]"));
         assert!(format_skills(&[], project_dir).contains("no skills loaded"));
+    }
+
+    #[test]
+    fn pr_narrative_args_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "narrative",
+            "--base",
+            "main",
+            "--issue",
+            "TIP-13",
+            "--verify",
+            "cargo test --workspace",
+            "--json",
+        ])
+        .expect("parse pr narrative")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Narrative(narrative)) => {
+                    assert_eq!(narrative.base.as_deref(), Some("main"));
+                    assert_eq!(narrative.issue.as_deref(), Some("TIP-13"));
+                    assert_eq!(narrative.verification, vec!["cargo test --workspace"]);
+                    assert!(narrative.json);
+                }
+                _ => panic!("expected pr narrative"),
+            },
+            _ => panic!("expected pr"),
+        }
     }
 
     #[test]
@@ -6079,6 +6837,27 @@ mod tests {
         assert!(json.contains("\"score\": 1.5"));
     }
     #[test]
+    fn stats_args_parse_days_and_json_flag() {
+        let parsed =
+            Cli::try_parse_from(["tipple", "stats", "--days", "14", "--json"]).expect("stats");
+        match parsed.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 14);
+                assert!(args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "stats"]).expect("stats default");
+        match defaults.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 30);
+                assert!(!args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+    }
+
+    #[test]
     fn usage_args_parse_days_and_json_flag() {
         let parsed =
             Cli::try_parse_from(["tipple", "usage", "--days", "3", "--json"]).expect("usage");
@@ -6337,6 +7116,36 @@ mod tests {
                 assert_eq!(args.args, vec!["status".to_string(), "--short".to_string()])
             }
             _ => panic!("expected git command"),
+        }
+    }
+
+    #[test]
+    fn telemetry_and_bug_commands_parse() {
+        let cli = Cli::try_parse_from(["tipple", "telemetry", "summary", "--json"]).unwrap();
+        match cli.command {
+            Some(Command::Telemetry(args)) => match args.action {
+                Some(TelemetryAction::Summary { json }) => assert!(json),
+                _ => panic!("expected telemetry summary"),
+            },
+            _ => panic!("expected telemetry command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "telemetry", "clear"]).unwrap();
+        match cli.command {
+            Some(Command::Telemetry(args)) => {
+                assert!(matches!(args.action, Some(TelemetryAction::Clear)))
+            }
+            _ => panic!("expected telemetry command"),
+        }
+        let cli =
+            Cli::try_parse_from(["tipple", "bug", "bundle", "--out", "/tmp/b.tar.gz"]).unwrap();
+        match cli.command {
+            Some(Command::Bug(args)) => match args.action {
+                Some(BugAction::Bundle { out }) => {
+                    assert_eq!(out.as_deref(), Some(std::path::Path::new("/tmp/b.tar.gz")))
+                }
+                _ => panic!("expected bug bundle"),
+            },
+            _ => panic!("expected bug command"),
         }
     }
 
