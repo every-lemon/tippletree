@@ -351,12 +351,7 @@ fn added_entry(right_index: usize, step: &Step) -> DiffEntry {
     }
 }
 
-fn pair_gap(
-    deletes: &[usize],
-    inserts: &[usize],
-    left: &[Step],
-    right: &[Step],
-) -> Vec<DiffEntry> {
+fn pair_gap(deletes: &[usize], inserts: &[usize], left: &[Step], right: &[Step]) -> Vec<DiffEntry> {
     let mut used = vec![false; inserts.len()];
     let mut entries = Vec::new();
     for &left_index in deletes {
@@ -487,7 +482,11 @@ mod tests {
                 Role::Assistant,
                 vec![
                     Content::text("running tests"),
-                    Content::tool_use("call_1", "shell", serde_json::json!({"command": "cargo test"})),
+                    Content::tool_use(
+                        "call_1",
+                        "shell",
+                        serde_json::json!({"command": "cargo test"}),
+                    ),
                 ],
             ),
             tool_result_message("ok"),
@@ -575,12 +574,7 @@ mod tests {
         let ops: Vec<DiffOp> = diff.entries.iter().map(|entry| entry.op).collect();
         assert_eq!(
             ops,
-            vec![
-                DiffOp::Same,
-                DiffOp::Changed,
-                DiffOp::Same,
-                DiffOp::Added
-            ]
+            vec![DiffOp::Same, DiffOp::Changed, DiffOp::Same, DiffOp::Added]
         );
         assert_eq!(diff.added, 1);
         assert_eq!(diff.removed, 0);

@@ -2804,10 +2804,8 @@ mod tests {
         let left = store.create("/work", "mock-model").unwrap();
         left.append_message(&tipple_provider::Message::user("fix the test"))
             .unwrap();
-        left.append_message(&tipple_provider::Message::assistant(
-            "running cargo test",
-        ))
-        .unwrap();
+        left.append_message(&tipple_provider::Message::assistant("running cargo test"))
+            .unwrap();
         let right = store.create("/work", "mock-model").unwrap();
         right
             .append_message(&tipple_provider::Message::user("fix the test"))
@@ -2830,7 +2828,10 @@ mod tests {
         assert_eq!(response["result"]["summary"]["changed"], 1);
         assert_eq!(response["result"]["summary"]["identical"], false);
         assert_eq!(response["result"]["entries"][1]["op"], "changed");
-        assert_eq!(response["result"]["entries"][1]["left"], "running cargo test");
+        assert_eq!(
+            response["result"]["entries"][1]["left"],
+            "running cargo test"
+        );
         assert_eq!(
             response["result"]["entries"][1]["right"],
             "running cargo test --lib"
