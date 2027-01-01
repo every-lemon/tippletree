@@ -249,7 +249,7 @@ fn build_prompt(task_prompt: &str, summary: &str, diff: &str, checklist: Option<
     )
 }
 
-fn parse_reviewer_output(
+pub(crate) fn parse_reviewer_output(
     text: &str,
     provider: &str,
     model: &str,
@@ -331,7 +331,7 @@ fn parse_reviewer_output(
     })
 }
 
-async fn review_on_route(
+pub(crate) async fn review_on_route(
     route: &Route,
     provider: Arc<dyn Provider>,
     prompt: &str,

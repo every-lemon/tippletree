@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- SQL tool `indexes` action: lists each index with its table, name,
+  uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,
+  skipping internal `sqlite_autoindex_*` entries), PostgreSQL (`pg_indexes`),
+  and MySQL (`information_schema.statistics`).
 - Database clients: `tipple db list|introspect|query|migrate` for SQLite and
   PostgreSQL with named `[databases.<name>]` connections (`url`, `read_only`);
   introspection covers tables, columns, and indexes, queries run read-only by
@@ -21,9 +25,30 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Profiling and performance baselines: `tipple perf run` times a fixed set of hot-path workloads (commit-subject analysis, injection scan, line diff, output truncation, test-path classification) as ns/iter, `--save-baseline <label>` stores one under `<state dir>/perf/`, and `--baseline <label> --threshold <pct>` compares against it and exits 1 naming every workload that regressed past the threshold (default 10 percent); `tipple perf sample [-- <command>]` names the hottest functions from `perf record`/`perf report` when the kernel allows it and falls back to a timing-wrapper ranking with the reason printed; `tipple perf list` shows stored baselines; documented in docs/perf.md.
+- Tool output spool is bounded: large tool outputs saved under the state directory are evicted oldest-first beyond 200 files or 50 MB, keeping the newest output.
+- Offline eval smoke suite: `tipple eval run demo --demo` uses a built-in `demo` suite matched to the scripted demo provider, writes and reads `tipple-demo.md`, and the `core` suite is documented as needing a real provider.
 - Context compaction v2: budget-aware compaction enforces `threshold × context window`, trims kept recent turns until the compacted transcript fits, carries pinned task/open-file/decision facts plus per-file memory snippets verbatim into the summary, and adds `/compact preview` in the TUI and chat to show kept, summarized, dropped, and pinned content before it runs.
 - Plugin marketplace index: `[marketplace] index` (local path, `file://`, or `https://`) plus `tipple plugins search [query] [--index <src>] [--json]` reads a JSON index of plugins, skills, and themes (name, version, kind, description, author, source, sha256, tags), validates it (version, duplicate names, sha256 shape, kind), and searches names, descriptions, authors, and tags; unreachable or malformed indexes fail with the source named and nothing is written. `tipple plugins install <name> [--index <src>] [--force] [--json]` installs an index entry: it fetches the `.tar.gz`/`.tgz` archive (or reads a local directory source), verifies the bytes against the entry's sha256 before anything is written, unpacks into a staging directory rejecting absolute or `..` paths, requires `.tipple-plugin.toml` at the root or in a single top-level directory whose name and version match the index, and records the install in `installed.json`.
 
+- Test selection and coverage loop: `tipple test affected` maps changed files to the test targets that cover them (cargo packages and matching integration test targets for Rust, module-named test files for JS/TS, Python, and Go, manifests and changed test files themselves) and runs only those, falling back to the full suite when a changed code file has no matching target; `tipple test loop` runs a coverage-guided loop that reports uncovered line ranges in the files just edited, asks the `testgen` agent to close them, and stops on target reached, failing tests, no coverage progress, or the iteration limit.
+- Dependency upgrades: `tipple upgrades` proposes cargo/npm/pip/go upgrades
+  grouped into safe and risky, with per-proposal changelog links and summaries
+  plus advisory summaries matched from the dependency audit, and `--apply`
+  updates each chosen package (`cargo update -p --precise`, `npm install`,
+  `pip install`, `go get`) before running the ecosystem test suite;
+  `--json`, `--all` for risky upgrades, `--package` filters, and `--timeout`;
+  documented in docs/upgrades.md.
+- Local web dashboard server: `tipple dashboard serve` binds `127.0.0.1`
+  (`--port`, default 8788) and serves a read-only, self-contained HTML/JS
+  dashboard with sessions, cost analytics, repo health, active tasks, and
+  recent activity; access is tokenised (`--token` or a per-run token, delivered
+  by the printed URL, `Authorization: Bearer`, `X-Dashboard-Token`, or an
+  HttpOnly `SameSite=Strict` cookie) with loopback Host and Origin checks, and
+  JSON routes `/api/dashboard`, `/api/stats`, `/api/health`, `/api/sessions`,
+  `/api/tasks`, `/api/activity`, and `/healthz`; documented in docs/health.md.
+
+- Multi-agent review bots: `tipple review --bots` runs the built-in `correctness`, `security`, `tests`, `performance`, and `docs` reviewer bots (or bots from `[review_bots]` with `name`, `focus`, `prompt`, `provider`, `model`, and `timeout_secs`) concurrently over the working-tree diff, merges findings that share a file, line, and reason while keeping the highest severity and every contributing bot, ranks them by severity and file:line, prints a text or `--json` report, and posts the merged findings as inline PR comments with `--pr <number>`.
 - Project memory through the sync hub: `.tippletree/memory.md` at the repository root uploads and downloads as the record `projects/<project>/memory.md` (repository directory name in kebab-case), with the same last-synced hash and conflict-copy handling as other hub records.
 - Hub-backed `tipple sync`: with `[sync_server]` set and no `[sync] remote`, `tipple sync` (download then upload), `pull`, `push`, and `status` use the sync hub instead of a git remote, with `status` listing pending uploads and downloads; a configured git remote still wins.
 - Semver and breaking-change analyzer: `tipple semver [--base <ref>] [--head <ref>] [--json]` compares the public items (`pub fn/struct/enum/trait/const/static/type/mod`) of every workspace crate between two refs using `git show`, classifies removed or signature-changed items as breaking and new items as additive, counts changed files that touch no public item as internal, suggests the next version (breaking is major on 1.x and minor on 0.x; additive is minor on 1.x and patch on 0.x), and prints a changelog-ready summary grouped into Breaking and Added.
@@ -535,6 +560,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Semantic code search: the `code_search` tool and `tipple code-search` CLI
+  build a cached tree-sitter symbol index (Rust, TypeScript/JavaScript, Python,
+  Go) with per-file size/mtime tracking for incremental rebuilds, ranked
+  matching across symbols, paths, and content lines, JSON output, and no
+  network or embedding dependency; documented in docs/code-search.md.
 - LSP client hardening and server map: `[[lsp.server]]` entries map file
   extensions to language server commands, args, and env with a configurable
   request timeout; the initialize handshake advertises references, rename, and
@@ -720,3 +750,4 @@ First release of TippleTree, a terminal coding agent.
   any test command locally, exiting non-zero on the first failing round;
   documented in docs/hardening.md.
 - Dashboard server header limits: the web server reads its request line and headers through the bounded line reader, so an unterminated line over 16 KiB closes the connection instead of growing the buffer, and header counts and the 32 MiB body cap stay enforced; documented in docs/hardening.md.
+- Debug adapter framing limits: the DAP client reads header lines through the bounded line reader and rejects a `Content-Length` over 16 MiB, matching the LSP client, instead of allocating a buffer of the declared size; documented in docs/hardening.md.

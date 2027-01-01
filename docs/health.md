@@ -46,6 +46,31 @@ tipple dashboard ~/src/app ~/src/api
 tipple dashboard ~/src/app ~/src/api --html > workspaces.html
 ```
 
+## Local web dashboard server
+
+`tipple dashboard serve [--port 8788] [--token <token>] [--days 30]
+[--session-limit 10] [--no-issues]` starts a local-only, read-only web
+dashboard bound to `127.0.0.1`:
+
+- Per-run access token (generated unless `--token` is given). Open the URL it
+  prints (`http://127.0.0.1:<port>/?token=<token>`); the page sets an
+  HttpOnly `SameSite=Strict` cookie for its API calls, and API clients may use
+  `Authorization: Bearer <token>`, `X-Dashboard-Token`, or the cookie.
+- Host and Origin headers are checked against loopback addresses so other
+  local processes and DNS-rebinding pages cannot read it silently; only `GET`
+  requests are served.
+- Self-contained HTML/CSS/JS embedded in the binary (no external assets),
+  auto-refreshing every 30 seconds.
+- Routes: `GET /` (page), `GET /api/dashboard`, `GET /api/stats`,
+  `GET /api/health`, `GET /api/sessions`, `GET /api/tasks`, `GET /api/activity`,
+  `GET /healthz`.
+- `--print-url` prints the tokenised URL and exits without serving.
+
+```sh
+tipple dashboard serve
+tipple dashboard serve --port 9001 --days 14
+```
+
 ## Tool
 
 The `repo_health` tool takes `days`, `limit`, and `skip_issues` and returns the
