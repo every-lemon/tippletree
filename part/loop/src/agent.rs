@@ -440,28 +440,48 @@ impl AgentLoop {
             }
         }
 
-        if self.config.subagents_enabled && !self.tools.contains("task") {
-            let snapshot = self.tools.snapshot();
-            let subagent_tool = crate::subagent::SubagentTool::new(
-                self.provider.clone(),
-                snapshot,
-                self.config.clone(),
-                self.cwd.clone(),
-                sink.clone(),
-                cancel.clone(),
-                self.session.clone(),
-            );
-            self.tools.register_dynamic(Arc::new(subagent_tool));
-            tool_definitions = self
-                .tools
-                .definitions()
-                .into_iter()
-                .map(|definition| ToolDef {
-                    name: definition.name,
-                    description: definition.description,
-                    input_schema: definition.input_schema,
-                })
-                .collect();
+        if self.config.subagents_enabled {
+            let mut registered = false;
+            if !self.tools.contains("task") {
+                let snapshot = self.tools.snapshot();
+                let subagent_tool = crate::subagent::SubagentTool::new(
+                    self.provider.clone(),
+                    snapshot,
+                    self.config.clone(),
+                    self.cwd.clone(),
+                    sink.clone(),
+                    cancel.clone(),
+                    self.session.clone(),
+                );
+                self.tools.register_dynamic(Arc::new(subagent_tool));
+                registered = true;
+            }
+            if !self.tools.contains("parallel_tasks") {
+                let snapshot = self.tools.snapshot();
+                let parallel_tool = crate::subagent::ParallelTasksTool::new(
+                    self.provider.clone(),
+                    snapshot,
+                    self.config.clone(),
+                    self.cwd.clone(),
+                    sink.clone(),
+                    cancel.clone(),
+                    self.session.clone(),
+                );
+                self.tools.register_dynamic(Arc::new(parallel_tool));
+                registered = true;
+            }
+            if registered {
+                tool_definitions = self
+                    .tools
+                    .definitions()
+                    .into_iter()
+                    .map(|definition| ToolDef {
+                        name: definition.name,
+                        description: definition.description,
+                        input_schema: definition.input_schema,
+                    })
+                    .collect();
+            }
         }
 
         if !hooks.is_empty() {

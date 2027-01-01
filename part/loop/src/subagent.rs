@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tipple_config::{AgentDefinition, AgentLoader, Permission};
 use tipple_provider::{Message, Provider, Role, StopReason};
@@ -89,7 +90,7 @@ impl SubagentTool {
         parent_session: Option<Arc<Session>>,
     ) -> Self {
         let parent_sandbox = parent_tools.sandbox().clone();
-        let tools = parent_tools.subset(None, &["task"], parent_sandbox.clone());
+        let tools = parent_tools.subset(None, &["task", "parallel_tasks"], parent_sandbox.clone());
         let session_store = Arc::new(match &parent_session {
             Some(session) => session.store().clone(),
             None => SessionStore::default_store(),
@@ -189,6 +190,55 @@ impl Tool for SubagentTool {
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("general");
+        let subagent_id = format!(
+            "subagent-{}",
+            SUBAGENT_COUNTER.fetch_add(1, Ordering::SeqCst)
+        );
+        let run = self
+            .run_subagent(prompt, kind_text, subagent_id)
+            .await?;
+        let cost = run
+            .cost_usd
+            .map(|value| format!(" · ${value:.4}"))
+            .unwrap_or_default();
+        let content = format!(
+            "{}\n\n[subagent {} · {} turns · {} in / {} out tokens{cost}]",
+            run.final_text, run.subagent_id, run.turns, run.input_tokens, run.output_tokens
+        );
+        let preview: String = run.final_text.chars().take(200).collect();
+        let display = ToolDisplay::new(
+            ToolKind::Other,
+            format!("task:{} ({})", run.kind_label, run.subagent_id),
+        )
+        .with_preview(preview);
+        Ok(ToolOutput {
+            content,
+            is_error: run.is_error,
+            display,
+            images: Vec::new(),
+        })
+    }
+}
+
+struct SubagentRun {
+    subagent_id: String,
+    kind_label: String,
+    final_text: String,
+    turns: usize,
+    input_tokens: u32,
+    output_tokens: u32,
+    cost_usd: Option<f64>,
+    status: &'static str,
+    is_error: bool,
+}
+
+impl SubagentTool {
+    async fn run_subagent(
+        &self,
+        prompt: &str,
+        kind_text: &str,
+        subagent_id: String,
+    ) -> Result<SubagentRun, ToolError> {
         let custom = self.custom_agents.get(kind_text).cloned();
         let builtin = if custom.is_none() {
             Some(SubagentType::parse(kind_text).ok_or_else(|| {
@@ -197,10 +247,6 @@ impl Tool for SubagentTool {
         } else {
             None
         };
-        let subagent_id = format!(
-            "subagent-{}",
-            SUBAGENT_COUNTER.fetch_add(1, Ordering::SeqCst)
-        );
         let kind_label = match (&custom, builtin) {
             (Some(agent), _) => agent.name.clone(),
             (None, Some(kind)) => kind.as_str().to_string(),
@@ -260,7 +306,7 @@ impl Tool for SubagentTool {
         };
         let mut child_registry = self
             .tools
-            .subset(include_refs.as_deref(), &["task"], child_sandbox);
+            .subset(include_refs.as_deref(), &["task", "parallel_tasks"], child_sandbox);
         for (tool, permission) in permissions {
             child_registry.set_permission(tool, permission);
         }
@@ -317,31 +363,180 @@ impl Tool for SubagentTool {
         if final_text.trim().is_empty() && cancelled {
             final_text = "subagent cancelled".to_string();
         }
-        let usage = &outcome.usage;
-        let cost = outcome
-            .cost_usd
-            .map(|value| format!(" · ${value:.4}"))
-            .unwrap_or_default();
-        let content = format!(
-            "{final_text}\n\n[subagent {subagent_id} · {} turns · {} in / {} out tokens{cost}]",
-            outcome.turns, usage.input_tokens, usage.output_tokens
-        );
-        let preview: String = final_text.chars().take(200).collect();
-        let display = ToolDisplay::new(
-            ToolKind::Other,
-            format!("task:{} ({subagent_id})", kind_label),
-        )
-        .with_preview(preview);
-        let is_error = matches!(
-            outcome.stop_reason,
-            StopReason::Cancelled | StopReason::Unknown | StopReason::PauseTurn
-        );
-        Ok(ToolOutput {
-            content,
-            is_error,
-            display,
-            images: Vec::new(),
+        let status = match outcome.stop_reason {
+            StopReason::Cancelled => "cancelled",
+            StopReason::Unknown | StopReason::PauseTurn => "error",
+            _ => "ok",
+        };
+        Ok(SubagentRun {
+            subagent_id,
+            kind_label,
+            final_text,
+            turns: outcome.turns,
+            input_tokens: outcome.usage.input_tokens,
+            output_tokens: outcome.usage.output_tokens,
+            cost_usd: outcome.cost_usd,
+            status,
+            is_error: status != "ok",
         })
+    }
+}
+
+pub struct ParallelTasksTool {
+    inner: SubagentTool,
+    description: String,
+}
+
+impl ParallelTasksTool {
+    pub fn new(
+        provider: Arc<dyn Provider>,
+        parent_tools: ToolRegistry,
+        config: LoopConfig,
+        cwd: PathBuf,
+        sink: EventSink,
+        cancel: Cancellation,
+        parent_session: Option<Arc<Session>>,
+    ) -> Self {
+        let inner = SubagentTool::new(
+            provider,
+            parent_tools,
+            config,
+            cwd,
+            sink,
+            cancel,
+            parent_session,
+        );
+        let description = format!(
+            "Run up to {} subagents concurrently and return an ordered combined result. Agent types: {}.",
+            inner.config.subagent_max_parallel.max(1),
+            inner.agent_types.join(", ")
+        );
+        Self { inner, description }
+    }
+}
+
+fn child_error_entry(index: usize, subagent_id: String, message: String) -> Value {
+    json!({
+        "index": index,
+        "status": "error",
+        "subagent_id": subagent_id,
+        "final_answer": "",
+        "error": message,
+        "turns": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cost_usd": null
+    })
+}
+
+#[async_trait::async_trait]
+impl Tool for ParallelTasksTool {
+    fn name(&self) -> &str {
+        "parallel_tasks"
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "prompt": {"type": "string", "description": "Task for the subagent"},
+                            "type": {
+                                "type": "string",
+                                "enum": self.inner.agent_types,
+                                "default": "general"
+                            }
+                        },
+                        "required": ["prompt"]
+                    }
+                }
+            },
+            "required": ["tasks"]
+        })
+    }
+
+    fn default_permission(&self) -> Option<Permission> {
+        Some(Permission::Allow)
+    }
+
+    async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let tasks = input
+            .get("tasks")
+            .and_then(Value::as_array)
+            .ok_or_else(|| ToolError::InvalidArgs("missing tasks".to_string()))?;
+        if tasks.is_empty() {
+            return Err(ToolError::InvalidArgs(
+                "tasks must not be empty".to_string(),
+            ));
+        }
+        let cap = self.inner.config.subagent_max_parallel.max(1);
+        if tasks.len() > cap {
+            return Err(ToolError::InvalidArgs(format!(
+                "too many tasks: {} (max_parallel is {})",
+                tasks.len(),
+                cap
+            )));
+        }
+        let mut jobs = Vec::new();
+        for (index, entry) in tasks.iter().enumerate() {
+            let subagent_id = format!(
+                "subagent-{}",
+                SUBAGENT_COUNTER.fetch_add(1, Ordering::SeqCst)
+            );
+            let prompt = entry
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let kind = entry
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("general")
+                .to_string();
+            jobs.push((index, subagent_id, prompt, kind));
+        }
+        let inner = &self.inner;
+        let futures = jobs.into_iter().map(|(index, subagent_id, prompt, kind)| async move {
+            let result = match prompt {
+                Some(prompt) => inner.run_subagent(&prompt, &kind, subagent_id.clone()).await,
+                None => Err(ToolError::InvalidArgs("missing prompt".to_string())),
+            };
+            (index, subagent_id, result)
+        });
+        let results = join_all(futures).await;
+        let mut entries = Vec::new();
+        for (index, subagent_id, result) in results {
+            match result {
+                Ok(run) => entries.push(json!({
+                    "index": index,
+                    "status": run.status,
+                    "subagent_id": run.subagent_id,
+                    "final_answer": run.final_text,
+                    "turns": run.turns,
+                    "input_tokens": run.input_tokens,
+                    "output_tokens": run.output_tokens,
+                    "cost_usd": run.cost_usd
+                })),
+                Err(err) => entries.push(child_error_entry(index, subagent_id, err.to_string())),
+            }
+        }
+        let is_error = entries
+            .iter()
+            .any(|entry| entry.get("status").and_then(Value::as_str) != Some("ok"));
+        let content = serde_json::to_string_pretty(&entries)
+            .unwrap_or_else(|_| "[]".to_string());
+        let preview = content.lines().take(10).collect::<Vec<_>>().join("\n");
+        let display = ToolDisplay::new(ToolKind::Other, "parallel_tasks").with_preview(preview);
+        let mut output = ToolOutput::new(content, display);
+        output.is_error = is_error;
+        Ok(output)
     }
 }
 
@@ -349,7 +544,9 @@ impl Tool for SubagentTool {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
     use std::sync::Mutex;
+    use std::time::Duration;
 
     use futures_util::StreamExt;
     use serde_json::json;
@@ -423,6 +620,110 @@ mod tests {
                 format!("{} ran", self.name),
                 ToolDisplay::new(ToolKind::Other, self.name),
             ))
+        }
+    }
+
+    struct BarrierTool {
+        barrier: Arc<tokio::sync::Barrier>,
+        active: Arc<AtomicUsize>,
+        max_active: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for BarrierTool {
+        fn name(&self) -> &str {
+            "barrier"
+        }
+
+        fn description(&self) -> &str {
+            "wait for parallel children"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            let current = self.active.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+            self.max_active.fetch_max(current, AtomicOrdering::SeqCst);
+            self.barrier.wait().await;
+            self.active.fetch_sub(1, AtomicOrdering::SeqCst);
+            Ok(ToolOutput::new(
+                "barrier passed",
+                ToolDisplay::new(ToolKind::Other, "barrier"),
+            ))
+        }
+    }
+
+    struct SlowTool;
+
+    #[async_trait::async_trait]
+    impl Tool for SlowTool {
+        fn name(&self) -> &str {
+            "slow"
+        }
+
+        fn description(&self) -> &str {
+            "wait forever"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            Ok(ToolOutput::new(
+                "slow done",
+                ToolDisplay::new(ToolKind::Other, "slow"),
+            ))
+        }
+    }
+
+    struct PromptProvider {
+        requests: Mutex<Vec<ChatRequest>>,
+    }
+
+    impl PromptProvider {
+        fn new() -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn requests(&self) -> Vec<ChatRequest> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for PromptProvider {
+        fn name(&self) -> &str {
+            "anthropic"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            let prompt = request
+                .messages
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::User)
+                .map(Message::text)
+                .unwrap_or_default();
+            self.requests.lock().unwrap().push(request);
+            let events = if prompt.starts_with("fail") {
+                vec![Err(ProviderError::Protocol {
+                    status: Some(500),
+                    message: "boom".to_string(),
+                })]
+            } else {
+                text_events(&format!("answer:{prompt}"))
+            };
+            Ok(futures_util::stream::iter(events).boxed())
         }
     }
 
@@ -668,6 +969,7 @@ mod tests {
             AgentEvent::SubagentEvent { .. }
         )));
         assert!(registry.get("task").is_some());
+        assert!(registry.get("parallel_tasks").is_some());
         let requests = provider.requests();
         assert_eq!(requests.len(), 3);
         let parent_tools: Vec<String> = requests[0]
@@ -676,12 +978,19 @@ mod tests {
             .map(|tool| tool.name.clone())
             .collect();
         assert!(parent_tools.contains(&"task".to_string()));
+        assert!(parent_tools.contains(&"parallel_tasks".to_string()));
+        assert!(requests[0]
+            .system
+            .as_deref()
+            .unwrap()
+            .contains("parallel_tasks"));
         let child_tools: Vec<String> = requests[1]
             .tools
             .iter()
             .map(|tool| tool.name.clone())
             .collect();
         assert!(!child_tools.contains(&"task".to_string()));
+        assert!(!child_tools.contains(&"parallel_tasks".to_string()));
     }
 
     #[tokio::test]
@@ -733,6 +1042,211 @@ mod tests {
         assert_eq!(names, vec!["grep".to_string(), "read".to_string()]);
         assert!(tool.description().contains("reviewer"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn parallel_tasks_run_concurrently_and_stream_tagged_events() {
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(BarrierTool {
+            barrier,
+            active,
+            max_active: max_active.clone(),
+        }));
+        registry.set_permission("barrier", Permission::Allow);
+        let provider = Arc::new(MockProvider::new(vec![
+            tool_events("call_1", "barrier", json!({})),
+            tool_events("call_2", "barrier", json!({})),
+            text_events("first final"),
+            text_events("second final"),
+        ]));
+        let (sink, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = ParallelTasksTool::new(
+            provider,
+            registry,
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tokio::time::timeout(
+            Duration::from_secs(5),
+            tool.execute(
+                json!({"tasks": [{"prompt": "a"}, {"prompt": "b"}]}),
+                &context,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(!output.is_error);
+        assert_eq!(max_active.load(AtomicOrdering::SeqCst), 2);
+        let entries: Value = serde_json::from_str(&output.content).unwrap();
+        assert_eq!(entries.as_array().unwrap().len(), 2);
+        assert!(entries.as_array().unwrap().iter().all(|entry| entry["status"] == "ok"));
+        let events = drain(&mut rx);
+        let mut ids = std::collections::BTreeSet::new();
+        for event in &events {
+            if let AgentEvent::SubagentEvent { subagent_id, .. } = event {
+                ids.insert(subagent_id.clone());
+            }
+        }
+        assert_eq!(ids.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn parallel_tasks_preserve_order_and_return_partial_failures() {
+        let provider = Arc::new(PromptProvider::new());
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = ParallelTasksTool::new(
+            provider.clone(),
+            registry_with(&[]),
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tool
+            .execute(
+                json!({"tasks": [
+                    {"prompt": "first"},
+                    {"prompt": "fail-second"},
+                    {"prompt": "third"}
+                ]}),
+                &context,
+            )
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        let entries: Value = serde_json::from_str(&output.content).unwrap();
+        let entries = entries.as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["index"], 0);
+        assert_eq!(entries[0]["status"], "ok");
+        assert_eq!(entries[0]["final_answer"], "answer:first");
+        assert_eq!(entries[1]["index"], 1);
+        assert_eq!(entries[1]["status"], "error");
+        assert_eq!(entries[2]["index"], 2);
+        assert_eq!(entries[2]["status"], "ok");
+        assert_eq!(entries[2]["final_answer"], "answer:third");
+        assert_eq!(provider.requests().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn parallel_tasks_returns_error_entry_for_invalid_child() {
+        let provider = Arc::new(PromptProvider::new());
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = ParallelTasksTool::new(
+            provider,
+            registry_with(&[]),
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tool
+            .execute(
+                json!({"tasks": [{"prompt": "ok"}, {"prompt": "bad", "type": "missing"}]}),
+                &context,
+            )
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        let entries: Value = serde_json::from_str(&output.content).unwrap();
+        let entries = entries.as_array().unwrap();
+        assert_eq!(entries[0]["status"], "ok");
+        assert_eq!(entries[1]["status"], "error");
+        assert!(entries[1]["error"].as_str().unwrap().contains("unknown subagent type"));
+    }
+
+    #[tokio::test]
+    async fn parallel_tasks_enforces_configurable_cap() {
+        let provider = Arc::new(PromptProvider::new());
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut config = LoopConfig::new("parent-model");
+        config.subagent_max_parallel = 2;
+        let tool = ParallelTasksTool::new(
+            provider,
+            registry_with(&[]),
+            config,
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let err = tool
+            .execute(
+                json!({"tasks": [
+                    {"prompt": "one"},
+                    {"prompt": "two"},
+                    {"prompt": "three"}
+                ]}),
+                &context,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("max_parallel"));
+    }
+
+    #[tokio::test]
+    async fn cancelling_parent_cancels_all_parallel_children() {
+        let provider = Arc::new(MockProvider::new(vec![
+            tool_events("call_1", "slow", json!({})),
+            tool_events("call_2", "slow", json!({})),
+        ]));
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(SlowTool));
+        registry.set_permission("slow", Permission::Allow);
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let cancel = Cancellation::new();
+        let tool = ParallelTasksTool::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            cancel.clone(),
+            None,
+        );
+        let handle = tokio::spawn(async move {
+            let context = ToolContext::new(".");
+            tool.execute(
+                json!({"tasks": [{"prompt": "a"}, {"prompt": "b"}]}),
+                &context,
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if provider.requests().len() >= 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        cancel.cancel();
+        let output = tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(output.is_error);
+        let entries: Value = serde_json::from_str(&output.content).unwrap();
+        let entries = entries.as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry["status"] != "ok"));
+        assert!(output.content.contains("cancelled"));
     }
 
     #[tokio::test]

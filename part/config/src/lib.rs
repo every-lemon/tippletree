@@ -271,6 +271,7 @@ pub struct SubagentTypeConfig {
 pub struct SubagentsConfig {
     pub enabled: bool,
     pub max_turns: usize,
+    pub max_parallel: usize,
     pub types: BTreeMap<String, SubagentTypeConfig>,
 }
 
@@ -279,6 +280,7 @@ impl Default for SubagentsConfig {
         Self {
             enabled: true,
             max_turns: 8,
+            max_parallel: 4,
             types: BTreeMap::new(),
         }
     }
@@ -638,11 +640,13 @@ mod tests {
         let path = dir.path.join("config.toml");
         fs::write(
             &path,
-            "[subagents]\nmax_turns = 5\n[subagents.types.explore]\nmodel = \"cheap-model\"\nmax_turns = 3\n",
+            "[subagents]\nmax_turns = 5\nmax_parallel = 6\n[subagents.types.explore]\nmodel = \"cheap-model\"\nmax_turns = 3\n",
         )
         .unwrap();
         let loaded = load_from(&path).unwrap();
         assert_eq!(loaded.subagents.max_turns, 5);
+        assert_eq!(loaded.subagents.max_parallel, 6);
+        assert_eq!(defaults.subagents.max_parallel, 4);
         let explore = loaded.subagents.types.get("explore").unwrap();
         assert_eq!(explore.model.as_deref(), Some("cheap-model"));
         assert_eq!(explore.max_turns, Some(3));
