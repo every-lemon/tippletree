@@ -2,6 +2,7 @@ pub mod ast;
 pub mod audit;
 pub mod auto_pr;
 pub mod bisect;
+pub mod bootstrap;
 pub mod builtins;
 pub mod checkpoint;
 pub mod ci_watch;

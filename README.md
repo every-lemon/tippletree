@@ -176,6 +176,10 @@ writes `config.toml` for you.
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
   [docs/ast.md](docs/ast.md).
+- Toolchain bootstrap: the `toolchain_bootstrap` tool detects missing Rust,
+  Node.js, Python, and Go toolchains and offers rustup, nvm, uv, or Go
+  tarball installers behind a plan-plus-confirmation flow; see
+  [docs/bootstrap.md](docs/bootstrap.md).
 - Runtime detection: the `runtime_detect` tool lists installed node, python,
   go, and rust runtimes from nvm, pyenv, uv, rustup, and mise, matches them
   against `.nvmrc`, `package.json` engines, `.python-version`,
@@ -364,6 +368,7 @@ markdown answer.
 - [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
+- [docs/bootstrap.md](docs/bootstrap.md) — the `toolchain_bootstrap` tool for installing missing toolchains
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis

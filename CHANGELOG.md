@@ -276,6 +276,10 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Toolchain bootstrap: the `toolchain_bootstrap` tool detects missing Rust,
+  Node.js, Python, and Go toolchains, returns a rustup/nvm/uv/Go-tarball
+  install plan first, runs installers only with `confirm: true` and an
+  approved permission prompt, and re-checks `PATH` afterwards.
 - Runtime detection: the `runtime_detect` tool scans nvm, pyenv, uv, rustup,
   and mise installs, reads project requirements from `.nvmrc`,
   `.node-version`, `package.json` engines, `.python-version`,
