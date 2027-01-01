@@ -17,6 +17,7 @@ pub mod hooks;
 pub mod import;
 pub mod install;
 pub mod plugins;
+pub mod policy_layers;
 pub mod profiles;
 pub mod reload;
 pub mod review_checklist;
@@ -51,6 +52,11 @@ pub use plugins::{
     effective_hooks, plugin_hooks, plugin_tool_specs, safe_relative_path, validate_extension_name,
     InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook, PluginManifest, PluginTool,
     PluginToolSpec, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+};
+pub use policy_layers::{
+    effective_policy, find_project_policy, org_policy_path, parse_policy_document,
+    parse_policy_overlay, project_policy_path, rule_key, EffectivePolicy, LayeredRule,
+    PolicyDocument, PolicyLayer, PolicyOverlay, PolicySource,
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
