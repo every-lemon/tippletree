@@ -1,0 +1,384 @@
+# TippleTree config.toml example
+#
+# Every section and key is listed below, commented out with its default.
+# Uncomment only what you need. The file lives at:
+#
+#   $XDG_CONFIG_HOME/tippletree/config.toml   (default ~/.config/tippletree)
+#
+# or beside the binary in portable mode (<exe dir>/.tippletree/config.toml).
+# `tipple config validate` checks the file, and `tipple config set key value`
+# edits it while keeping comments.
+
+# config_version = 1
+
+# [general]
+# theme = "tippletree"          # dark | light | high-contrast | forest | sunset | custom theme name
+# default_provider = "anthropic"
+# default_model = "claude-sonnet-4-5"
+# fallback_models = ["openai/gpt-4.1-mini"]
+# check_for_updates = true
+# log_level = "info"            # error | warn | info | debug | off
+# log_file = "~/.local/state/tippletree/tippletree.log"
+# editor = "code --wait"
+# max_concurrent = 2            # parallel requests per provider unless overridden below
+# profile = "work"              # default config profile name
+# offline = false               # refuse network calls, local providers only
+# update_channel = "stable"
+
+# API keys live in the OS keychain (`tipple auth set anthropic <key>`).
+# A provider table can also point at a custom endpoint or set API style.
+#
+# [providers.anthropic]
+# api_key = "sk-ant-..."        # prefer the keychain; use `tipple auth migrate`
+# base_url = "https://api.anthropic.com"
+# prompt_cache = true
+# api = "chat"                  # chat | responses | messages (provider dependent)
+# deployment = ""               # Azure OpenAI deployment name
+# api_version = ""              # Azure OpenAI API version
+# project = ""                  # Google Cloud project
+# location = ""                 # Google Cloud location
+# credentials = ""              # path to a service account JSON file
+# max_concurrent = 4
+
+# Legacy inline key map, still read for compatibility:
+# [keys]
+# anthropic = "sk-ant-..."
+
+# [secrets]
+# provider = "auto"             # auto | onepassword | bitwarden
+# [secrets.refs]
+# ANTHROPIC_API_KEY = "op://Private/anthropic/credential"
+
+# [local]                       # Ollama or llama.cpp server settings
+# runtime = "auto"              # auto | ollama | llamacpp
+# base_url = "http://127.0.0.1:11434"
+# model = "qwen2.5-coder"
+# model_path = ""               # GGUF path, required for `tipple local launch`
+# binary = "llama-server"
+# gpu_layers = -1               # llama.cpp -ngl; -1 offloads every layer
+# ctx_size = 32768
+# threads = 8
+# flash_attn = false
+# extra_args = []
+
+# [tools]
+# default = "ask"               # allow | ask | deny
+#
+# [tools.permissions]
+# read = "allow"
+# grep = "allow"
+# write = "ask"
+# shell = "ask"
+#
+# [tools.rules.write]           # most specific pattern wins
+# "src/**" = "allow"
+# "**" = "ask"
+#
+# [tools.rules.shell]
+# "cargo *" = "allow"
+# "rm *" = "ask"
+#
+# [tools.custom.hello]          # user-defined subprocess tool
+# description = "Print a greeting"
+# command = ["echo", "hello"]
+# parameters = { type = "object", properties = { name = { type = "string" } } }
+# timeout = 5000
+# permission = "allow"
+# env_allowlist = []
+
+# [tools.web_search]
+# provider = "duckduckgo"       # duckduckgo | tavily | exa | brave
+# api_key = ""
+# base_url = ""
+# max_results = 5
+# timeout_ms = 10000
+
+# [tools.diagnostics]
+# auto_after_edit = false
+# max_output_bytes = 8192
+# [[tools.diagnostics.entries]]
+# glob = "**/*.rs"
+# command = "cargo check --message-format=short"
+# timeout = 60000
+# cwd = "."
+
+# [tools.snapshot]
+# auto_before_risky = true
+# max_files = 2000
+# max_bytes = 52428800
+
+# [tools.lint]
+# auto_after_edit = false
+# command = "cargo clippy --workspace --all-targets"
+# timeout = 120000
+
+# [tools.coverage]
+# command = "cargo llvm-cov --workspace --summary-only"
+# timeout = 120000
+
+# [tools.audit]
+# auto_after_edit = false
+# command = "cargo audit"
+# timeout = 180000
+
+# [tools.shell]
+# persistent = true
+
+# [tools.debug]
+# adapter = ""                  # lldb | debugpy | js-debug
+# timeout = 10000
+
+# [tools.preview]
+# ready_timeout_secs = 20
+# host = "127.0.0.1"
+
+# [tools.tool_output]
+# compress = true
+# max_chars = 20000
+# head_lines = 80
+# tail_lines = 40
+
+# [mcp.<server>]                # one table per MCP server (`tipple mcp add`)
+# [mcp.filesystem]
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+# env = { DEBUG = "0" }
+# enabled = true
+# transport = "stdio"           # stdio | http
+# url = ""
+# headers = {}
+# bearer_token = ""
+# timeout_ms = 30000
+
+# [compaction]
+# enabled = true
+# threshold = 0.8               # fraction of the context window before compacting
+# keep_recent_turns = 2
+
+# [subagents]
+# enabled = true
+# max_turns = 8
+# max_parallel = 4
+# timeout_secs = 300
+# [subagents.types.explore]
+# model = "claude-haiku-4-5"
+# max_turns = 4
+
+# [teams.<name>]                # multi-agent teams (`tipple team list`)
+# [teams.release]
+# description = "Release helpers"
+# [[teams.release.members]]
+# name = "changelog"
+# agent = "docs"
+# description = "Writes the changelog section"
+# model = "claude-haiku-4-5"
+# max_turns = 6
+
+# [[hooks.entries]]             # shell hooks at lifecycle events
+# event = "pre_tool_use"        # session_start | user_prompt_submit | pre_tool_use | post_tool_use | permission_decision | agent_stop
+# matcher = "write*"            # glob against the tool name; empty or "*" matches all
+# command = "/home/me/.config/tippletree/hooks/deny-secrets.sh"
+# timeout = 2000
+
+# [review]                      # hunk-by-hunk review gate for write and edit
+# enabled = false
+# auto_approve = false
+# context_lines = 2
+
+# [second_opinion]              # review completed diffs with a different model route
+# enabled = false
+# provider = "anthropic"
+# model = "claude-sonnet-4-5"
+# trigger = "always"            # always | diff_threshold | commit_or_pr
+# min_diff_lines = 40
+# blocking_severities = ["critical", "high"]
+# timeout_secs = 45
+# consensus = false
+# consensus_tools = ["write", "edit", "apply_patch"]
+# block_on_unavailable = false
+# [[second_opinion.fallback]]
+# provider = "openai"
+# model = "gpt-4.1"
+# reasoning_effort = "medium"
+
+# [safeguard]
+# mode = "standard"             # strict | standard | off
+# authorized_security_testing = false
+# exempt_hosts = ["localhost", "127.0.0.1", "::1"]
+# [safeguard.egress]
+# mode = "standard"
+# allow_hosts = ["github.com", "crates.io", "registry.npmjs.org"]
+# deny_hosts = []
+# secret_patterns = []
+# max_auto_approve_bytes = 65536
+
+# [telemetry]
+# enabled = true                # local-only event log under the state dir
+
+# [safe_mode]
+# enabled = false               # no network, no installs, writes confined to the workspace
+
+# [long_session]
+# enabled = false
+# start_at = "now"              # now or an ISO-8601 time
+# min_duration_secs = 0
+# max_duration_secs = 3600
+# tick_secs = 5
+# check_in_every_secs = 300
+# max_idle_ticks = 3
+# max_error_ticks = 3
+# max_turns_per_tick = 12
+# turn_budget_usd = 1.0
+# total_budget_usd = 10.0
+
+# [sessions]
+# auto_prune_days = 30
+
+# [sync]
+# remote = "origin"
+# branch = "main"
+# settings = true
+# sessions = true
+
+# [auto_pr]
+# enabled = false
+# branch_prefix = "tipple/"
+# draft = false
+# base = "main"
+# labels = []
+# run_on_finish = false
+
+# [pr_review]
+# enabled = true
+# max_comments = 10
+# auto_apply = false
+# ignore_users = ["*[bot]"]
+# ignore_resolved = true
+# request_review = true
+
+# [ci_watch]
+# enabled = true
+# poll_interval_secs = 30
+# max_attempts = 3
+# react_to = ["failure", "timed_out", "action_required"]
+# auto_push_fixes = true
+# fix_command = "cargo test --workspace"
+
+# [commit]
+# scan_secrets = true
+# allow_secrets = false
+# stage_all = false
+# sign = false
+
+# [approval_push]               # forward approval prompts to a phone
+# enabled = false
+# provider = "ntfy"             # ntfy | webhook
+# url = "https://ntfy.sh/my-topic"
+# public_url = "https://my-host.example"
+# timeout_secs = 0              # 0 waits for an answer; otherwise auto-deny after N seconds
+
+# [changelog]
+# file = "CHANGELOG.md"
+# repo_url = "https://github.com/acme/web"
+
+# [issue_pr]                    # `tipple ship`
+# plan = true
+# test_command = "cargo test --workspace"
+# draft = false
+# labels = []
+# branch_prefix = "tipple/"
+
+# [release]
+# tag_prefix = "v"
+# version_file = "Cargo.toml"
+# changelog_file = "CHANGELOG.md"
+# commit = true
+# tag = true
+# commit_message = "Release {tag}"
+
+# [issues]
+# provider = "github"           # github | linear
+# repo = "acme/web"
+# github_token = ""             # prefer GH_TOKEN or `gh auth login`
+# github_api = "https://api.github.com"
+# linear_api_key = ""
+# linear_team_id = ""
+# linear_endpoint = "https://api.linear.app/graphql"
+# labels = []
+# [issues.triage]
+# assignees = ["maya", "sam"]
+# duplicate_threshold = 0.5
+# comment = true
+# limit = 10
+# [[issues.triage.rules]]
+# label = "bug"
+# keywords = ["crash", "panic"]
+# paths = ["crates/api"]
+# assignee = "maya"
+
+# [budget]
+# session_usd = 5.0
+# daily_usd = 20.0
+# warn_at = [0.8]
+
+# [roles]
+# enabled = true
+# cost_aware_summariser = true
+# expensive_usd_per_million = 3.0
+# [roles.planner]
+# model = "claude-opus-4-1"
+# provider = "anthropic"
+# reasoning_effort = "high"
+# [roles.coder]
+# model = "claude-sonnet-4-5"
+# [roles.summariser]
+# model = "claude-haiku-4-5"
+# provider = "anthropic"
+# [[roles.summariser.fallback]]
+# provider = "openai"
+# model = "gpt-4.1-mini"
+# [roles.subagent]
+# model = "claude-haiku-4-5"
+# [roles.reviewer]
+# model = "claude-sonnet-4-5"
+# provider = "anthropic"
+# [roles.tools.task]
+# model = "claude-haiku-4-5"
+
+# [policy]
+# preset = "balanced"           # strict | balanced | yolo
+
+# [audit]
+# enabled = true
+# path = "~/.local/state/tippletree/audit.log"
+
+# [remote]
+# target = "local"              # local | docker | ssh | devcontainer
+# workspace = ""
+# [remote.docker]
+# image = "ghcr.io/acme/dev:latest"
+# container = ""
+# workdir = "/workspace"
+# network = "none"
+# env = {}
+# extra_args = []
+# timeout_ms = 120000
+# [remote.ssh]
+# host = "dev.example"
+# user = "ci"
+# port = 22
+# identity = "~/.ssh/id_ed25519"
+# remote_root = "/srv/app"
+# options = ["-o", "BatchMode=yes"]
+# sync = true
+# timeout_ms = 120000
+
+# [semantic_search]
+# enabled = true
+# backend = "auto"              # auto | ollama | openai | custom
+# base_url = "http://127.0.0.1:11434"
+# model = "nomic-embed-text"
+# max_file_bytes = 262144
+# chunk_lines = 40
+# max_results = 10
+# timeout_ms = 15000

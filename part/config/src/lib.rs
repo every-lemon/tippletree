@@ -2504,6 +2504,41 @@ model = "task-model"
     }
 
     #[test]
+    fn example_config_parses_to_defaults() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join("config.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config: Config = crate::parse(&text, &path).unwrap();
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn example_files_parse() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join("tippletree");
+        for name in ["reviewer", "docs-writer"] {
+            let path = root.join("agents").join(format!("{name}.md"));
+            let agent = crate::agents::load_agent_file(&path).unwrap();
+            assert_eq!(agent.name, name);
+            assert!(!agent.prompt.trim().is_empty());
+        }
+        for name in ["review", "test-gaps", "explain-module"] {
+            let path = root.join("commands").join(format!("{name}.md"));
+            let command = crate::commands::load_command_file(&path).unwrap();
+            assert_eq!(command.name, name);
+            assert!(!command.template.trim().is_empty());
+        }
+        let skill = crate::skills::load_skill_file(
+            &root.join("skills").join("release-notes").join("SKILL.md"),
+        )
+        .unwrap();
+        assert_eq!(skill.name, "release-notes");
+        assert!(!skill.instructions.trim().is_empty());
+    }
+
+    #[test]
     fn env_var_names_are_provider_based() {
         assert_eq!(env_var_for_provider("anthropic"), "ANTHROPIC_API_KEY");
         assert_eq!(env_var_for_provider("openai"), "OPENAI_API_KEY");

@@ -46,6 +46,10 @@ update staging. No XDG or home-directory paths are used.
 
 ## `config.toml`
 
+A fully commented sample listing every section and key with its default lives
+at `examples/config.toml`; see [examples.md](examples.md). `tipple init
+--global` writes a minimal starter file instead.
+
 ### `config_version`
 
 `config_version` is a top-level integer marking the schema version of the file
