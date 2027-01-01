@@ -84,6 +84,8 @@ pub struct ToolOutput {
     pub is_error: bool,
     pub display: ToolDisplay,
     pub images: Vec<tipple_provider::ImageContent>,
+    pub usage: Option<tipple_provider::TokenUsage>,
+    pub cost_usd: Option<f64>,
 }
 
 impl ToolOutput {
@@ -93,6 +95,8 @@ impl ToolOutput {
             is_error: false,
             display,
             images: Vec::new(),
+            usage: None,
+            cost_usd: None,
         }
     }
 
@@ -103,6 +107,8 @@ impl ToolOutput {
             is_error: true,
             display: ToolDisplay::new(kind, title).with_preview(message),
             images: Vec::new(),
+            usage: None,
+            cost_usd: None,
         }
     }
 }

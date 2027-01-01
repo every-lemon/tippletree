@@ -6,7 +6,7 @@ use std::sync::Arc;
 use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tipple_config::{AgentDefinition, AgentLoader, Permission};
-use tipple_provider::{Message, Provider, Role, StopReason};
+use tipple_provider::{Message, Provider, Role, StopReason, TokenUsage};
 use tipple_session::{Session, SessionStore};
 use tipple_tools::{
     Tool, ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolRegistry,
@@ -142,6 +142,8 @@ impl SubagentTool {
         child.max_tokens = self.config.max_tokens;
         child.temperature = self.config.temperature;
         child.thinking_budget_tokens = self.config.thinking_budget_tokens;
+        child.input_cost_per_million = self.config.input_cost_per_million;
+        child.output_cost_per_million = self.config.output_cost_per_million;
         child.max_turns = max_turns;
         child.compaction_enabled = self.config.compaction_enabled;
         child.compaction_threshold = self.config.compaction_threshold;
@@ -216,6 +218,13 @@ impl Tool for SubagentTool {
             is_error: run.is_error,
             display,
             images: Vec::new(),
+            usage: Some(TokenUsage {
+                input_tokens: run.input_tokens,
+                output_tokens: run.output_tokens,
+                cache_creation_input_tokens: run.cache_creation_input_tokens,
+                cache_read_input_tokens: run.cache_read_input_tokens,
+            }),
+            cost_usd: run.cost_usd,
         })
     }
 }
@@ -227,6 +236,8 @@ struct SubagentRun {
     turns: usize,
     input_tokens: u32,
     output_tokens: u32,
+    cache_creation_input_tokens: u32,
+    cache_read_input_tokens: u32,
     cost_usd: Option<f64>,
     status: &'static str,
     is_error: bool,
@@ -351,10 +362,51 @@ impl SubagentTool {
             }
         });
 
+        let child_cancel = Cancellation::new();
+        if self.cancel.is_cancelled() {
+            child_cancel.cancel();
+        }
+        let parent_cancel = self.cancel.clone();
+        let child_cancel_signal = child_cancel.clone();
+        let cancel_watcher = tokio::spawn(async move {
+            parent_cancel.cancelled().await;
+            child_cancel_signal.cancel();
+        });
+        let timeout_secs = self.config.subagent_timeout_secs.max(1);
         let messages = vec![Message::user(prompt)];
-        let outcome = child_loop.run(messages, &child_sink, &self.cancel).await;
+        let mut timed_out = false;
+        let outcome = {
+            let run_future = child_loop.run(messages, &child_sink, &child_cancel);
+            tokio::pin!(run_future);
+            tokio::select! {
+                result = &mut run_future => Some(result),
+                _ = tokio::time::sleep(std::time::Duration::from_secs(timeout_secs)) => {
+                    timed_out = true;
+                    child_cancel.cancel();
+                    tokio::time::timeout(std::time::Duration::from_millis(500), &mut run_future)
+                        .await
+                        .ok()
+                }
+            }
+        };
+        cancel_watcher.abort();
         drop(child_sink);
         let _ = forwarder.await;
+        let Some(outcome) = outcome else {
+            return Ok(SubagentRun {
+                subagent_id,
+                kind_label,
+                final_text: format!("subagent timed out after {timeout_secs}s"),
+                turns: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+                cost_usd: None,
+                status: "timeout",
+                is_error: true,
+            });
+        };
 
         let mut final_text = outcome
             .messages
@@ -367,10 +419,17 @@ impl SubagentTool {
         if final_text.trim().is_empty() && cancelled {
             final_text = "subagent cancelled".to_string();
         }
-        let status = match outcome.stop_reason {
-            StopReason::Cancelled => "cancelled",
-            StopReason::Unknown | StopReason::PauseTurn => "error",
-            _ => "ok",
+        if timed_out {
+            final_text = format!("subagent timed out after {timeout_secs}s");
+        }
+        let status = if timed_out {
+            "timeout"
+        } else {
+            match outcome.stop_reason {
+                StopReason::Cancelled => "cancelled",
+                StopReason::Unknown | StopReason::PauseTurn => "error",
+                _ => "ok",
+            }
         };
         Ok(SubagentRun {
             subagent_id,
@@ -379,6 +438,8 @@ impl SubagentTool {
             turns: outcome.turns,
             input_tokens: outcome.usage.input_tokens,
             output_tokens: outcome.usage.output_tokens,
+            cache_creation_input_tokens: outcome.usage.cache_creation_input_tokens,
+            cache_read_input_tokens: outcome.usage.cache_read_input_tokens,
             cost_usd: outcome.cost_usd,
             status,
             is_error: status != "ok",
@@ -516,18 +577,31 @@ impl Tool for ParallelTasksTool {
         });
         let results = join_all(futures).await;
         let mut entries = Vec::new();
+        let mut total_usage = TokenUsage::default();
+        let mut total_cost = 0.0;
+        let mut has_cost = false;
         for (index, subagent_id, result) in results {
             match result {
-                Ok(run) => entries.push(json!({
-                    "index": index,
-                    "status": run.status,
-                    "subagent_id": run.subagent_id,
-                    "final_answer": run.final_text,
-                    "turns": run.turns,
-                    "input_tokens": run.input_tokens,
-                    "output_tokens": run.output_tokens,
-                    "cost_usd": run.cost_usd
-                })),
+                Ok(run) => {
+                    total_usage.input_tokens += run.input_tokens;
+                    total_usage.output_tokens += run.output_tokens;
+                    total_usage.cache_creation_input_tokens += run.cache_creation_input_tokens;
+                    total_usage.cache_read_input_tokens += run.cache_read_input_tokens;
+                    if let Some(cost) = run.cost_usd {
+                        total_cost += cost;
+                        has_cost = true;
+                    }
+                    entries.push(json!({
+                        "index": index,
+                        "status": run.status,
+                        "subagent_id": run.subagent_id,
+                        "final_answer": run.final_text,
+                        "turns": run.turns,
+                        "input_tokens": run.input_tokens,
+                        "output_tokens": run.output_tokens,
+                        "cost_usd": run.cost_usd
+                    }));
+                }
                 Err(err) => entries.push(child_error_entry(index, subagent_id, err.to_string())),
             }
         }
@@ -540,6 +614,8 @@ impl Tool for ParallelTasksTool {
         let display = ToolDisplay::new(ToolKind::Other, "parallel_tasks").with_preview(preview);
         let mut output = ToolOutput::new(content, display);
         output.is_error = is_error;
+        output.usage = Some(total_usage);
+        output.cost_usd = if has_cost { Some(total_cost) } else { None };
         Ok(output)
     }
 }
@@ -728,6 +804,23 @@ mod tests {
                 text_events(&format!("answer:{prompt}"))
             };
             Ok(futures_util::stream::iter(events).boxed())
+        }
+    }
+
+    struct HangingProvider;
+
+    #[async_trait::async_trait]
+    impl Provider for HangingProvider {
+        fn name(&self) -> &str {
+            "anthropic"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            Ok(futures_util::stream::pending::<Result<StreamEvent, ProviderError>>().boxed())
         }
     }
 
@@ -1251,6 +1344,88 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert!(entries.iter().all(|entry| entry["status"] != "ok"));
         assert!(output.content.contains("cancelled"));
+    }
+
+    #[tokio::test]
+    async fn subagent_timeout_cancels_hung_child() {
+        let provider = Arc::new(HangingProvider);
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut config = LoopConfig::new("parent-model");
+        config.subagent_timeout_secs = 1;
+        let tool = SubagentTool::new(
+            provider,
+            registry_with(&["echo"]),
+            config,
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tokio::time::timeout(
+            Duration::from_secs(3),
+            tool.execute(json!({"prompt": "hang"}), &context),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("timed out"), "content: {}", output.content);
+    }
+
+    #[tokio::test]
+    async fn child_usage_and_cost_are_accounted_into_parent() {
+        let provider = Arc::new(MockProvider::new(vec![
+            tool_events("call_1", "task", json!({"prompt": "sub", "type": "general"})),
+            text_events("child done"),
+            text_events("parent final"),
+        ]));
+        let registry = Arc::new(ToolRegistry::new());
+        let config = LoopConfig::new("parent-model").with_pricing(1.0, 1.0);
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            config,
+            PathBuf::from("."),
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(outcome.usage.input_tokens, 200);
+        assert_eq!(outcome.usage.output_tokens, 100);
+        let cost = outcome.cost_usd.unwrap();
+        assert!((cost - 0.0003).abs() < 1e-9, "cost: {cost}");
+        let _ = provider.requests().len();
+    }
+
+    #[tokio::test]
+    async fn child_cannot_use_task_or_parallel_tasks_for_nested_depth() {
+        let provider = Arc::new(PromptProvider::new());
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = SubagentTool::new(
+            provider.clone(),
+            registry_with(&["task", "parallel_tasks", "echo"]),
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tool
+            .execute(json!({"prompt": "nested"}), &context)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        let names: Vec<String> = provider.requests()[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
+        assert!(!names.contains(&"task".to_string()), "tools: {names:?}");
+        assert!(!names.contains(&"parallel_tasks".to_string()), "tools: {names:?}");
+        assert_eq!(names, vec!["echo".to_string()]);
     }
 
     #[tokio::test]
