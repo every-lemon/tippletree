@@ -741,6 +741,24 @@ See [shell.md](shell.md).
 
 See [debugging.md](debugging.md).
 
+### `[lsp]` and `[[lsp.server]]`
+
+Map file extensions to language server commands for the `lsp` tool and
+automatic diagnostics.
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `servers` | array | `[]` | list of `[[lsp.server]]` entries checked in order |
+| `timeout_secs` | integer | `30` | request timeout for a language server call |
+| `diagnostics_timeout_secs` | integer | `15` | reserved for diagnostics waits |
+
+Each `[[lsp.server]]` entry has `command` (required), `args`, `extensions`
+(lowercased, with or without a leading dot), and optional `env` key/value
+pairs. The first matching entry wins; when nothing matches, the built-in
+detection for TypeScript, Python, Go, and Rust runs. See
+[lsp.md](lsp.md) for the client handshake, cancellation, and shutdown
+behavior.
+
 ### `[mcp.<name>]`
 
 MCP servers are keyed by name directly under `[mcp]` (the older

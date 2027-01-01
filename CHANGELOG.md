@@ -502,6 +502,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- LSP client hardening and server map: `[[lsp.server]]` entries map file
+  extensions to language server commands, args, and env with a configurable
+  request timeout; the initialize handshake advertises references, rename, and
+  code-action capabilities; timed-out requests send `$/cancelRequest` while the
+  session stays usable; shutdown performs the `shutdown` request and `exit`
+  notification with a bounded wait before killing the process; files with no
+  configured or detected server get a message pointing at `[[lsp.server]]`.
 - Hotspot analysis: the `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]`
   CLI rank source files by git churn times cyclomatic complexity computed from
   tree-sitter branch nodes for Rust, TypeScript/JavaScript, Python, and Go;

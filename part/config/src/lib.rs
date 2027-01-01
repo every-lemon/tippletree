@@ -1380,6 +1380,23 @@ impl Default for LocalConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LspServerConfig {
+    pub command: String,
+    pub args: Vec<String>,
+    pub extensions: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LspConfig {
+    pub servers: Vec<LspServerConfig>,
+    pub timeout_secs: Option<u64>,
+    pub diagnostics_timeout_secs: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -1420,6 +1437,7 @@ pub struct Config {
     pub remote: RemoteConfig,
     pub semantic_search: SemanticSearchConfig,
     pub secrets: SecretsConfig,
+    pub lsp: LspConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -1432,6 +1450,7 @@ impl Default for Config {
             providers: BTreeMap::new(),
             local: LocalConfig::default(),
             secrets: SecretsConfig::default(),
+            lsp: LspConfig::default(),
             tools: ToolsConfig::default(),
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),

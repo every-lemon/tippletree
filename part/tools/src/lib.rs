@@ -101,7 +101,8 @@ pub use issues::{
     IssueTrackerOptions,
 };
 pub use lsp_support::{
-    detect_server, diagnostics_for_files, language_for_path, Language, LspClient, ServerSpec,
+    detect_server, diagnostics_for_files, language_for_path, missing_server_for_path,
+    resolve_server_for_path, server_spec_for_path, Language, LspClient, ServerSpec,
 };
 pub use mcp::{
     load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,
