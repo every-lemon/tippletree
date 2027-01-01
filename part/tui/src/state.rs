@@ -8142,7 +8142,7 @@ mod tests {
         state.apply(Event::App(AppEvent::PermissionRequested {
             request_id: 1,
             tool: "shell".to_string(),
-            input: serde_json::json!({"command": "ls"}),
+            input: "{\"command\":\"ls\"}".to_string(),
         }));
         let notice = state.take_completion_notice().expect("expected notice");
         assert!(notice.contains("shell"));
@@ -8151,7 +8151,7 @@ mod tests {
         focused.apply(Event::App(AppEvent::PermissionRequested {
             request_id: 2,
             tool: "shell".to_string(),
-            input: serde_json::json!({"command": "ls"}),
+            input: "{\"command\":\"ls\"}".to_string(),
         }));
         assert!(focused.take_completion_notice().is_none());
     }
