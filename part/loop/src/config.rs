@@ -40,6 +40,7 @@ pub struct LoopConfig {
     pub safeguard: tipple_config::SafeguardConfig,
     pub safeguard_confirmer: tipple_safeguard::ConfirmerRef,
     pub safeguard_audit_path: Option<std::path::PathBuf>,
+    pub audit_log: Option<std::path::PathBuf>,
 }
 
 impl LoopConfig {
@@ -79,6 +80,7 @@ impl LoopConfig {
             safeguard: tipple_config::SafeguardConfig::default(),
             safeguard_confirmer: tipple_safeguard::ConfirmerRef::default(),
             safeguard_audit_path: None,
+            audit_log: None,
         }
     }
 
@@ -237,6 +239,28 @@ impl LoopConfig {
         if !mode.trim().is_empty() {
             self.agent_mode = Some(mode);
         }
+        self
+    }
+
+    pub fn with_audit(mut self, audit: &tipple_config::AuditConfig) -> Self {
+        self.audit_log = if audit.enabled {
+            Some(
+                audit
+                    .path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| {
+                        tipple_config::paths()
+                            .state_dir
+                            .join("audit")
+                            .join("tool-calls.jsonl")
+                    }),
+            )
+        } else {
+            None
+        };
         self
     }
 

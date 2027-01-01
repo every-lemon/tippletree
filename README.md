@@ -113,6 +113,9 @@ writes `config.toml` for you.
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
+- Policy presets (`strict` / `balanced` / `yolo`) that set a baseline for tool
+  permissions, Safeguard mode, subagents, and auto-PR, plus a JSONL tool-call
+  audit log (`tipple audit log`); see [docs/policy.md](docs/policy.md).
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.

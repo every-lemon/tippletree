@@ -536,6 +536,27 @@ pub fn apply_config_set(
             config.compaction.keep_recent_turns = parsed;
             Ok(format!("compaction.keep_recent_turns = {parsed}"))
         }
+        "policy.preset" => {
+            let parsed = tipple_config::PolicyPreset::parse(value)
+                .ok_or_else(|| format!("invalid value for {key}: use strict, balanced, or yolo"))?;
+            config.policy.preset = parsed;
+            Ok(format!("policy.preset = {}", parsed.label()))
+        }
+        "audit.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.audit.enabled = parsed;
+            Ok(format!("audit.enabled = {parsed}"))
+        }
+        "audit.path" => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                config.audit.path = None;
+                Ok("audit.path = (unset)".to_string())
+            } else {
+                config.audit.path = Some(trimmed.to_string());
+                Ok(format!("audit.path = {trimmed}"))
+            }
+        }
         "subagents.enabled" => {
             let parsed = parse_bool(key, value)?;
             config.subagents.enabled = parsed;

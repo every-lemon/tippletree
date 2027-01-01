@@ -1,5 +1,6 @@
 pub mod agent_commands;
 pub mod attach_commands;
+pub mod audit_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
@@ -933,6 +934,8 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(about = "Read the tool-call audit log")]
+    Audit(AuditArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "Attach to a running session from another terminal")]
@@ -977,6 +980,25 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct AuditArgs {
+    #[command(subcommand)]
+    pub action: Option<AuditAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AuditAction {
+    #[command(about = "Show recent tool calls and their permission decisions")]
+    Log {
+        #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
+        tail: usize,
+        #[arg(long, help = "Emit raw entries as JSON")]
+        json: bool,
+        #[arg(long, help = "Only show entries for one tool")]
+        tool: Option<String>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2229,6 +2251,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         loop_config(&provider_name, &model, max_turns)
             .with_model_roles(&config.roles)
             .with_second_opinion_config(&config.second_opinion)
+            .with_audit(&config.audit)
             .with_fallback_models(config.general.fallback_models.clone()),
         &tools,
         &selection,
@@ -3834,6 +3857,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Audit(args)) => audit_commands::audit_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),

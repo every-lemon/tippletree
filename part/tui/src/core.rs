@@ -1134,6 +1134,7 @@ impl Worker {
                 })),
             )
             .with_second_opinion_config(&self.config.second_opinion)
+            .with_audit(&self.config.audit)
             .with_fallback_models(self.config.general.fallback_models.clone());
         let spec = self.resolve_agent_spec(name);
         if let Some(extra) = spec.instructions {

@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod audit;
 pub mod cancel;
 pub mod checkpoints;
 pub mod compaction;

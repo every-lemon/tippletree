@@ -196,10 +196,12 @@ pub fn load_detailed_from(
 ) -> Result<LoadedConfig, ConfigError> {
     let base = load_from(&paths.config_file)?;
     let (profile, project_profile) = resolve_active_profile(&base, cwd, lookup);
-    let config = match &profile {
+    let mut config = match &profile {
         Some(name) => apply_profile(&base, paths, name)?,
         None => base,
     };
+    let policy = config.policy.clone();
+    policy.apply(&mut config);
     Ok(LoadedConfig {
         config,
         config_path: paths.config_file.clone(),

@@ -516,6 +516,30 @@ impl AgentLoop {
         let _ = session.set_title(&title);
     }
 
+    fn audit_tool_call(
+        &self,
+        tool: &str,
+        decision: &str,
+        args: &Value,
+        session_id: Option<&str>,
+        error: Option<&str>,
+    ) {
+        let Some(path) = &self.config.audit_log else {
+            return;
+        };
+        crate::audit::record(
+            path,
+            &crate::audit::AuditEntry {
+                ts_ms: crate::audit::now_ms(),
+                tool: tool.to_string(),
+                decision: decision.to_string(),
+                session_id: session_id.map(str::to_string),
+                args: crate::audit::summarize_args(args),
+                error: error.map(str::to_string),
+            },
+        );
+    }
+
     fn persist_message(&self, sink: &EventSink, message: &Message) {
         if let Some(session) = &self.session {
             if let Err(err) = session.append_message(message) {
@@ -1794,6 +1818,13 @@ impl AgentLoop {
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
+                        self.audit_tool_call(
+                            &call.name,
+                            "allow",
+                            &call.arguments(),
+                            session_id_text.as_deref(),
+                            None,
+                        );
                         if let Some(child_usage) = output.usage.take() {
                             total_usage.input_tokens += child_usage.input_tokens;
                             total_usage.output_tokens += child_usage.output_tokens;
@@ -1910,6 +1941,13 @@ impl AgentLoop {
                         self.persist_message(sink, &tool_message);
                     }
                     Execution::PermissionRequired { tool, input, .. } => {
+                        self.audit_tool_call(
+                            &call.name,
+                            "ask",
+                            &call.arguments(),
+                            session_id_text.as_deref(),
+                            None,
+                        );
                         let _ = sink.send(AgentEvent::PermissionRequired {
                             id: call.id.clone(),
                             tool: tool.clone(),
@@ -1925,6 +1963,13 @@ impl AgentLoop {
                         stop_reason = StopReason::PauseTurn;
                     }
                     Execution::Denied { tool, reason } => {
+                        self.audit_tool_call(
+                            &call.name,
+                            "deny",
+                            &call.arguments(),
+                            session_id_text.as_deref(),
+                            Some(&reason),
+                        );
                         if !hooks.is_empty() {
                             let outcome = hooks
                                 .run(
