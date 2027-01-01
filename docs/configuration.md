@@ -1228,11 +1228,13 @@ Points this machine at a shared team workspace folder (`tipple workspace`).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, and `sessions/` |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, `members.toml`, and `sessions/` |
+| `user` | string | unset | member name used when checking workspace roles (falls back to `TIPPLE_WORKSPACE_USER`, then `$USER`) |
 
 ```toml
 [workspace]
 path = "/shared/team-workspace"
+user = "alice"
 ```
 
 `tipple workspace init <name>` writes this key for you; the default location

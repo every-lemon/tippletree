@@ -1460,19 +1460,41 @@ share work into it or apply what others shared.
 | `tipple workspace sessions [--import]` | list shared sessions, or import them into the local session store |
 | `tipple workspace memory [--add "<text>"]` | list shared memory entries, or add one |
 | `tipple workspace permissions [<tool> <allow\|ask\|deny>]` | show the shared tool permissions, or set one |
+| `tipple workspace members [add <name> <role> \| set <name> <role> \| remove <name>]` | list workspace members and their roles, or manage them |
 | `tipple workspace apply` | import new shared sessions, merge shared memory into global memory, and apply shared permissions |
 
 The folder holds `workspace.toml` (name and description), `memory.md` (one
 `- entry` per line), `permissions.toml` (`default` and a `[permissions]` table
-of tool to `allow`, `ask`, or `deny`), and `sessions/` with JSONL transcripts.
+of tool to `allow`, `ask`, or `deny`), `members.toml` (`[[members]]` with
+`name` and `role`), and `sessions/` with JSONL transcripts.
 
 ```sh
 tipple workspace init acme
+tipple workspace members add bob editor
 tipple workspace share 1a2cd91e9c3f34405
 tipple workspace memory --add "run cargo fmt before pushing"
 tipple workspace permissions write allow
 tipple workspace apply
 ```
+
+### Workspace roles
+
+Every workspace action resolves the acting user and checks their role.
+`tipple workspace init` records the initializing user as `owner` in
+`members.toml`; a workspace without `members.toml` entries still acts as
+single-user with the current user as owner. Outside that case only listed
+members can use the workspace.
+
+| Role | Allowed |
+| --- | --- |
+| `owner` | everything, including `permissions <tool> <level>` and `members add\|set\|remove` |
+| `editor` | read the workspace, `share`, and `memory --add` |
+| `viewer` | read only: `status`, `sessions`, `memory`, `permissions`, `members`, and `apply` |
+
+The acting user comes from `TIPPLE_WORKSPACE_USER`, then `[workspace] user`
+in `config.toml`, then `$USER`. A denied action exits non-zero and names the
+user's role and the role the action requires. The last owner cannot be removed
+or demoted.
 
 `apply` copies shared sessions that are not present locally and rebuilds the
 session search index, adds shared memory entries to

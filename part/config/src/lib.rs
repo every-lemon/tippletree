@@ -741,6 +741,7 @@ pub struct SessionsConfig {
 #[serde(default)]
 pub struct WorkspaceConfig {
     pub path: Option<String>,
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
