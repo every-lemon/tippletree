@@ -571,3 +571,117 @@ mod tests {
         assert!(encoded["results"][0].get("cost_usd").is_none());
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_spec_builders_set_fields_and_serialize_optional_limits() {
+        let spec = WorkerSpec::new("worker-1", "do work")
+            .kind("explore")
+            .max_turns(3)
+            .budget_tokens(500);
+        assert_eq!(spec.id, "worker-1");
+        assert_eq!(spec.prompt, "do work");
+        assert_eq!(spec.kind, "explore");
+        assert_eq!(spec.max_turns, Some(3));
+        assert_eq!(spec.budget_tokens, Some(500));
+        let value = serde_json::to_value(&spec).unwrap();
+        assert_eq!(value["budget_tokens"], 500);
+        assert_eq!(value["max_turns"], 3);
+
+        let default = WorkerSpec::new("w2", "p");
+        assert_eq!(default.kind, "general");
+        let value = serde_json::to_value(&default).unwrap();
+        assert!(value.get("max_turns").is_none());
+        assert!(value.get("budget_tokens").is_none());
+    }
+
+    #[test]
+    fn pool_budget_builders_and_defaults() {
+        let default = PoolBudget::default();
+        assert_eq!(default.max_parallel, 4);
+        assert_eq!(default.per_worker_tokens, None);
+        assert_eq!(default.total_tokens, None);
+        let budget = PoolBudget::new(0).per_worker_tokens(100).total_tokens(400);
+        assert_eq!(budget.max_parallel, 1);
+        assert_eq!(budget.per_worker_tokens, Some(100));
+        assert_eq!(budget.total_tokens, Some(400));
+    }
+
+    #[test]
+    fn report_counts_completed_results_and_totals() {
+        let completed = WorkerResult {
+            id: "ok".to_string(),
+            subagent_id: Some("s1".to_string()),
+            status: WorkerStatus::Completed,
+            final_text: "done".to_string(),
+            error: None,
+            turns: 2,
+            input_tokens: 10,
+            output_tokens: 5,
+            cost_usd: Some(0.01),
+            steered: 1,
+        };
+        let failed = WorkerResult {
+            id: "bad".to_string(),
+            status: WorkerStatus::Failed,
+            ..WorkerResult::blank(&WorkerSpec::new("bad", "x"), WorkerStatus::Failed)
+        };
+        let report = PoolReport {
+            results: vec![completed, failed],
+            total_input_tokens: 10,
+            total_output_tokens: 5,
+            total_cost_usd: Some(0.01),
+            budget_exhausted: false,
+            cancelled: 0,
+        };
+        assert_eq!(report.completed(), 1);
+        assert!(report.result("ok").is_some());
+        assert!(report.result("missing").is_none());
+        assert_eq!(report.result("ok").unwrap().turns, 2);
+    }
+
+    #[test]
+    fn handle_cancels_and_steers_only_known_workers() {
+        let specs = vec![
+            WorkerSpec::new("b", "second"),
+            WorkerSpec::new("a", "first"),
+        ];
+        let (_pool, handle) = WorkerPool::new(specs, PoolBudget::new(2));
+        assert_eq!(handle.worker_ids(), vec!["a".to_string(), "b".to_string()]);
+        assert!(!handle.cancel_worker("unknown"));
+        assert!(!handle.is_cancelled("a"));
+        assert!(handle.cancel_worker("a"));
+        assert!(handle.is_cancelled("a"));
+        assert!(!handle.is_cancelled("b"));
+        handle.cancel_all();
+        assert!(handle.is_cancelled("b"));
+
+        assert!(!handle.steer("unknown", "hello"));
+        assert!(!handle.steer("b", "   "));
+        assert!(handle.steer("b", "first steer"));
+        assert!(handle.steer("b", "second steer"));
+        assert_eq!(handle.take_steer("b"), vec!["first steer", "second steer"]);
+        assert!(handle.take_steer("b").is_empty());
+        assert!(handle.take_steer("unknown").is_empty());
+    }
+
+    #[test]
+    fn blank_result_has_expected_defaults_and_status_serializes() {
+        let spec = WorkerSpec::new("w", "prompt");
+        let blank = WorkerResult::blank(&spec, WorkerStatus::BudgetExhausted);
+        assert_eq!(blank.id, "w");
+        assert_eq!(blank.status, WorkerStatus::BudgetExhausted);
+        assert_eq!(blank.final_text, "");
+        assert_eq!(blank.turns, 0);
+        assert_eq!(blank.input_tokens, 0);
+        assert_eq!(blank.output_tokens, 0);
+        assert_eq!(blank.cost_usd, None);
+        assert_eq!(blank.steered, 0);
+        assert_eq!(
+            serde_json::to_value(WorkerStatus::BudgetExhausted).unwrap(),
+            "budget_exhausted"
+        );
+    }
+}
