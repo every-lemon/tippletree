@@ -179,6 +179,10 @@ writes `config.toml` for you.
   `budget.warn_at` threshold (default 80%) and stop the turn at the cap.
   `tipple usage` prints the same breakdown and `tipple doctor` lists
   configured caps.
+- Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true`
+  blocks network tools (`web_search`, `web_fetch`, issue trackers), skips
+  update checks, and registers only local model providers (`ollama` or a
+  localhost `base_url`).
 - `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
   (time, tool, path) and lets you pick one to revert to.
 - Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is

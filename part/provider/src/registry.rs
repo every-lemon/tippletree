@@ -35,6 +35,26 @@ pub fn known_providers() -> &'static [&'static str] {
     KNOWN_PROVIDERS
 }
 
+fn url_is_local(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .map(|host| {
+            matches!(
+                host.to_ascii_lowercase().as_str(),
+                "localhost" | "127.0.0.1" | "::1" | "[::1]"
+            )
+        })
+        .unwrap_or(false)
+}
+
+fn provider_is_local(name: &str, base_url: Option<&str>) -> bool {
+    match base_url {
+        Some(url) => url_is_local(url),
+        None => name == "ollama",
+    }
+}
+
 fn build_openai_provider(
     name: String,
     api_key: Option<String>,
@@ -68,6 +88,7 @@ pub struct ProviderCatalog {
 pub struct ProviderRegistry {
     config: Config,
     adapters: BTreeMap<String, Arc<dyn Provider>>,
+    offline: bool,
 }
 
 impl ProviderRegistry {
@@ -77,6 +98,7 @@ impl ProviderRegistry {
 
     pub fn from_config_with_env(config: &Config, lookup: &dyn Fn(&str) -> Option<String>) -> Self {
         let secret_store = tipple_config::default_store();
+        let offline = tipple_config::offline_mode(config);
         let mut adapters: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
         let mut names: BTreeSet<String> = known_providers()
             .iter()
@@ -110,6 +132,9 @@ impl ProviderRegistry {
                     }
                 });
             let prompt_cache = entry.map(|provider| provider.prompt_cache).unwrap_or(true);
+            if offline && !provider_is_local(&name, base_url.as_deref()) {
+                continue;
+            }
             if name == "anthropic" {
                 if let Some(api_key) = api_key {
                     adapters.insert(
@@ -192,6 +217,7 @@ impl ProviderRegistry {
         Self {
             config: config.clone(),
             adapters,
+            offline,
         }
     }
 
@@ -210,9 +236,26 @@ impl ProviderRegistry {
             .cloned()
     }
 
+    fn base_url_for(&self, name: &str) -> Option<String> {
+        self.config
+            .providers
+            .get(name)
+            .or_else(|| self.config.providers.get(&name.to_lowercase()))
+            .and_then(|provider| provider.base_url.clone())
+    }
+
+    pub fn is_offline(&self) -> bool {
+        self.offline
+    }
+
     pub fn availability(&self, name: &str) -> Option<String> {
         if self.get(name).is_some() {
             return None;
+        }
+        if self.offline && !provider_is_local(name, self.base_url_for(name).as_deref()) {
+            return Some(format!(
+                "offline mode: provider `{name}` requires network access; use a local model such as ollama"
+            ));
         }
         Some(match name {
             "bedrock" => "missing AWS credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_REGION) or configure [providers.bedrock]".to_string(),
@@ -233,6 +276,11 @@ impl ProviderRegistry {
     pub fn resolve(&self, name: &str) -> Result<Arc<dyn Provider>, ProviderError> {
         if let Some(provider) = self.get(name) {
             return Ok(provider);
+        }
+        if self.offline && !provider_is_local(name, self.base_url_for(name).as_deref()) {
+            return Err(ProviderError::Config(format!(
+                "offline mode: provider `{name}` requires network access; use a local model such as ollama"
+            )));
         }
         if name.eq_ignore_ascii_case("vertex") {
             if let Some(reason) = self.availability("vertex") {
@@ -328,6 +376,50 @@ mod tests {
 
     fn no_env(_: &str) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn offline_mode_keeps_only_local_providers() {
+        let mut config = config_with(vec![
+            (
+                "anthropic",
+                ProviderConfig {
+                    api_key: Some("sk-ant".to_string()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "openai",
+                ProviderConfig {
+                    base_url: Some("http://localhost:1234/v1".to_string()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "openrouter",
+                ProviderConfig {
+                    api_key: Some("key".to_string()),
+                    base_url: Some("https://openrouter.ai/api/v1".to_string()),
+                    ..Default::default()
+                },
+            ),
+        ]);
+        config.general.offline = true;
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        assert!(registry.is_offline());
+        assert!(registry.get("anthropic").is_none());
+        assert!(registry.get("openrouter").is_none());
+        assert!(registry.get("ollama").is_some());
+        assert!(registry.get("openai").is_some());
+        let error = match registry.resolve("anthropic") {
+            Ok(_) => panic!("offline mode should reject remote provider"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("offline mode"));
+        assert!(registry
+            .availability("openrouter")
+            .unwrap_or_default()
+            .contains("offline mode"));
     }
 
     #[test]
