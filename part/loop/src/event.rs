@@ -89,6 +89,15 @@ pub enum AgentEvent {
         reason: String,
         delay_ms: u64,
     },
+    LongSessionUpdate {
+        status: String,
+        tick: usize,
+        started_at_ms: u64,
+        min_end_at_ms: u64,
+        max_end_at_ms: u64,
+        total_cost_usd: Option<f64>,
+        report_path: Option<String>,
+    },
     Error {
         message: String,
     },

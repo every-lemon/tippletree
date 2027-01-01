@@ -330,6 +330,24 @@ command = "/home/me/.config/tippletree/hooks/deny-secrets.sh"
 timeout = 2000
 ```
 
+### `[long_session]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | run bounded long sessions from `tipple run`/TUI |
+| `start_at` | string | `now` | when the session may begin (`now`, `HH:MM`, `in 30m`) |
+| `min_duration_secs` | integer | `0` | minimum autonomous runtime |
+| `max_duration_secs` | integer | `3600` | hard stop time |
+| `tick_secs` | integer | `5` | delay between autonomous ticks |
+| `check_in_every_secs` | integer | `300` | cadence for check-in log entries |
+| `max_idle_ticks` | integer | `3` | repeated-output stop threshold |
+| `max_error_ticks` | integer | `3` | repeated-error stop threshold |
+| `max_turns_per_tick` | integer | `12` | per-tick turn budget |
+| `turn_budget_usd` | number | unset | per-tick spend cap |
+| `total_budget_usd` | number | unset | total session spend cap |
+
+See [long-session.md](long-session.md) for logs, reports, and resuming.
+
 ### `[review]`
 
 | Key | Type | Default | Meaning |

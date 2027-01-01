@@ -418,6 +418,7 @@ pub async fn stream_agent_with_history_cancel(
                 AgentEvent::Error { .. } => {
                     saw_error = true;
                 }
+                AgentEvent::LongSessionUpdate { .. } => {}
             }
         }
         if let AgentEvent::Error { message } = &event {
@@ -454,6 +455,128 @@ pub async fn stream_agent_with_history_cancel(
     }
     if saw_error && exit_code == 0 {
         exit_code = 1;
+    }
+    exit_code
+}
+
+pub async fn stream_long_session(
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
+    history: Vec<Message>,
+    options: tipple_loop::LongSessionOptions,
+    json: bool,
+    mcp_config: Option<Config>,
+    cancel: Cancellation,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let provider_name = provider.name().to_string();
+    let mut agent = AgentLoop::new(provider, tools, config, cwd);
+    if let Some(session) = options.session.clone() {
+        agent = agent.with_session(session);
+    }
+    if let Some(mcp_config) = mcp_config {
+        agent = agent.with_mcp_config(mcp_config);
+    }
+    let (sink, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let runner = tokio::spawn(async move {
+        tipple_loop::run_long_session(agent, history, options, sink, cancel).await
+    });
+    let mut exit_code = 0;
+    let mut need_newline = false;
+    let mut last_tick = 0usize;
+    while let Some(event) = rx.recv().await {
+        if json {
+            if let Ok(line) = serde_json::to_string(&event) {
+                let _ = writeln!(out, "{line}");
+            }
+        } else {
+            match &event {
+                AgentEvent::TextDelta { text } => {
+                    let _ = write!(out, "{text}");
+                    let _ = out.flush();
+                    need_newline = !text.ends_with('\n');
+                }
+                AgentEvent::ToolStart { name, input, .. } => {
+                    if need_newline {
+                        let _ = writeln!(out);
+                        need_newline = false;
+                    }
+                    let _ = writeln!(out, "→ {name} {}", compact_input(input));
+                }
+                AgentEvent::ToolOutput {
+                    name,
+                    content,
+                    is_error,
+                    ..
+                } => {
+                    let marker = if *is_error { "✗" } else { "✓" };
+                    let _ = writeln!(out, "{marker} {name}: {}", first_line(content, 120));
+                }
+                AgentEvent::LongSessionUpdate {
+                    status,
+                    tick,
+                    started_at_ms,
+                    min_end_at_ms,
+                    max_end_at_ms,
+                    total_cost_usd,
+                    report_path,
+                } => {
+                    if need_newline {
+                        let _ = writeln!(out);
+                        need_newline = false;
+                    }
+                    let now = tipple_loop::now_ms();
+                    let elapsed = now.saturating_sub(*started_at_ms) / 1000;
+                    let remaining = max_end_at_ms.saturating_sub(now) / 1000;
+                    let min_remaining = min_end_at_ms.saturating_sub(now) / 1000;
+                    let cost = total_cost_usd
+                        .map(|value| format!(" · ${value:.4}"))
+                        .unwrap_or_default();
+                    let _ = writeln!(
+                        err,
+                        "[long] {} · tick {} · elapsed {}s · {remaining}s left · min {}s{cost}",
+                        status, tick, elapsed, min_remaining
+                    );
+                    if let Some(path) = report_path {
+                        let _ = writeln!(err, "[long] report: {path}");
+                    }
+                    if *tick != last_tick {
+                        last_tick = *tick;
+                    }
+                }
+                AgentEvent::Error { message } => {
+                    let friendly = tipple_tui::errors::classify_error(message, Some(&provider_name));
+                    let _ = writeln!(err, "error: {}", friendly.one_line());
+                }
+                AgentEvent::Done { .. } => {}
+                _ => {}
+            }
+        }
+    }
+    match runner.await {
+        Ok(outcome) => {
+            let reason = outcome.state.stop_reason.as_deref().unwrap_or("unknown");
+            if !json {
+                let _ = writeln!(
+                    err,
+                    "[long] finished ({}): {} tick(s), ${:.4}, report {}",
+                    reason,
+                    outcome.state.ticks,
+                    outcome.state.total_cost_usd,
+                    outcome.report_path.display()
+                );
+            }
+            if matches!(reason, "error_loop" | "cancelled" | "permission_required") {
+                exit_code = 1;
+            }
+        }
+        Err(join_err) => {
+            let _ = writeln!(err, "error: long session task failed: {join_err}");
+            exit_code = 1;
+        }
     }
     exit_code
 }
@@ -674,6 +797,7 @@ mod tests {
             verbose,
             resume,
             rewind,
+            ..
         })) = cli.command
         else {
             panic!("expected run command");

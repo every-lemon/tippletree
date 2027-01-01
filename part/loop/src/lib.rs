@@ -6,6 +6,7 @@ pub mod config;
 pub mod event;
 pub mod git_context;
 pub mod hooks;
+pub mod long_session;
 pub mod skills;
 pub mod subagent;
 
@@ -19,6 +20,10 @@ pub use config::{default_system_prompt, LoopConfig, DEFAULT_MAX_TURNS};
 pub use event::{AgentEvent, PermissionRequest};
 pub use hooks::{
     matcher_matches, HookEngine, HookOutcome, HookReport, HookStatus, MAX_HOOK_OUTPUT_BYTES,
+};
+pub use long_session::{
+    load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
+    LongSessionOptions, LongSessionOutcome, LongSessionState, GOAL_MARKER,
 };
 pub use skills::{register_skill_tool, SkillTool};
 pub use subagent::{ParallelTasksTool, SubagentTool, SubagentType};

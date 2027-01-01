@@ -16,6 +16,7 @@ First release of TippleTree, a terminal coding agent.
   `--model` / `--since` filters, `sessions export` (JSON or markdown),
   `sessions import`, and `sessions prune --older-than <days>`.
 - `tipple skills [show <name>]` and `tipple hooks list`.
+- Long Session mode (`[long_session]`, `tipple run --long`, `tipple sessions long <id>`): bounded autonomous runs with start time, minimum/maximum duration, tick cadence, check-ins, per-turn/total budget caps, goal/no-progress/error-loop stops, persistent JSONL logs and markdown reports, resumable state, and a TUI status-bar countdown.
 - `tipple init [path] [--global] [--force]` scaffolds project `.tippletree/` directories, `memory.md`, and `AGENTS.md` (or global config files) without overwriting existing files unless forced.
 - Review mode (`[review]`): hunk-by-hunk approve / reject / edit of pending `write`/`edit` changes before they land, with a TUI overlay and an interactive `tipple chat` gate, plus `auto_approve` to skip the prompt.
 - Lifecycle hooks (`[[hooks.entries]]`) for session start, prompt submit, pre/post tool use, permission decisions, and agent stop, with JSON stdin payloads, tool matchers, exit-code pass/block/warn semantics, stdout context injection, timeouts and output caps, and `tipple hooks test <event> [--tool <name>]`.

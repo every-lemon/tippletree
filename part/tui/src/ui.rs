@@ -1362,6 +1362,26 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
                 })
                 .add_modifier(Modifier::BOLD),
         ),
+        if let Some(long) = &state.long_session {
+            if long.status != "finished" {
+                let remaining = format_duration_secs(long.remaining_secs);
+                let min_left = format_duration_secs(long.min_remaining_secs);
+                Span::styled(
+                    format!(
+                        "long {} {} left (min {})  ",
+                        long.tick, remaining, min_left
+                    ),
+                    Style::default()
+                        .fg(theme.background)
+                        .bg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Span::raw("")
+            }
+        } else {
+            Span::raw("")
+        },
         Span::raw(" "),
         Span::styled(
             format!(
@@ -2583,6 +2603,19 @@ fn draw_error_card(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     }
     frame.render_widget(Paragraph::new(lines).block(block), rect);
+}
+
+fn format_duration_secs(secs: u64) -> String {
+    let hours = secs / 3600;
+    let minutes = (secs % 3600) / 60;
+    let seconds = secs % 60;
+    if hours > 0 {
+        format!("{hours}h{minutes:02}m")
+    } else if minutes > 0 {
+        format!("{minutes}m{seconds:02}s")
+    } else {
+        format!("{seconds}s")
+    }
 }
 
 fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
