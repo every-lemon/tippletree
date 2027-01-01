@@ -163,8 +163,21 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn staging_dir_for(dest: &Path, label: &str) -> PathBuf {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    parent.join(format!(".tipple-{label}-{}-{nanos}", std::process::id()))
+}
+
 fn replace_dir(staged_src: &Path, dest: &Path, label: &str) -> Result<(), String> {
-    let staging = unique_temp_dir(&format!("{label}-dst"));
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+    }
+    let staging = staging_dir_for(dest, &format!("{label}-dst"));
     copy_tree(staged_src, &staging)?;
     if dest.exists() {
         if dest.is_dir() {
@@ -174,10 +187,6 @@ fn replace_dir(staged_src: &Path, dest: &Path, label: &str) -> Result<(), String
             fs::remove_file(dest)
                 .map_err(|err| format!("cannot replace {}: {err}", dest.display()))?;
         }
-    }
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
     }
     if let Err(err) = fs::rename(&staging, dest) {
         let _ = fs::remove_dir_all(&staging);
@@ -555,6 +564,47 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn stages_replacement_beside_the_destination() {
+        let root = temp_root("staging");
+        let dest = root.join("config").join("plugins").join("demo");
+        let staging = staging_dir_for(&dest, "plugin-copy-dst");
+        assert_eq!(staging.parent(), dest.parent());
+        assert!(staging
+            .file_name()
+            .map(|name| name
+                .to_string_lossy()
+                .starts_with(".tipple-plugin-copy-dst-"))
+            .unwrap_or(false));
+
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("file.txt"), "payload").unwrap();
+        replace_dir(&source, &dest, "plugin-copy").unwrap();
+        assert_eq!(
+            fs::read_to_string(dest.join("file.txt")).unwrap(),
+            "payload"
+        );
+        let leftovers: Vec<PathBuf> = fs::read_dir(dest.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().starts_with(".tipple-"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        fs::write(source.join("file.txt"), "updated").unwrap();
+        replace_dir(&source, &dest, "plugin-copy").unwrap();
+        assert_eq!(
+            fs::read_to_string(dest.join("file.txt")).unwrap(),
+            "updated"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn write_skill(dir: &Path, name: &str) {

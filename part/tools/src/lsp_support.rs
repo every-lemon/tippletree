@@ -402,15 +402,20 @@ impl LspClient {
     async fn send(&mut self, value: &Value) -> Result<(), String> {
         let body = serde_json::to_vec(value).map_err(|err| err.to_string())?;
         let header = format!("Content-Length: {}\r\n\r\n", body.len());
-        self.stdin
-            .write_all(header.as_bytes())
-            .await
-            .map_err(|err| err.to_string())?;
-        self.stdin
-            .write_all(&body)
-            .await
-            .map_err(|err| err.to_string())?;
-        self.stdin.flush().await.map_err(|err| err.to_string())
+        let command = self.spec.command.clone();
+        let timeout = self.timeout;
+        let write = async {
+            self.stdin.write_all(header.as_bytes()).await?;
+            self.stdin.write_all(&body).await?;
+            self.stdin.flush().await
+        };
+        match tokio::time::timeout(timeout, write).await {
+            Ok(result) => result.map_err(|err| err.to_string()),
+            Err(_) => Err(format!(
+                "lsp server {command} did not accept the request within {}ms",
+                timeout.as_millis()
+            )),
+        }
     }
 
     pub async fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
@@ -1795,6 +1800,59 @@ while True:
         let message = result.unwrap_err();
         assert!(message.contains("no language server configured for .txt files"));
         assert!(message.contains("[[lsp.server]]"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stdin_writes_are_bounded_when_the_server_stops_reading() {
+        if find_executable("python3").is_none() {
+            return;
+        }
+        let dir = temp_dir("lsp-stalled-stdin");
+        let spec = ServerSpec {
+            language: Language::TypeScript,
+            command: "python3".to_string(),
+            args: vec!["-c".to_string(), "import time; time.sleep(30)".to_string()],
+            env: Vec::new(),
+        };
+        let mut command = tokio::process::Command::new(&spec.command);
+        command
+            .args(&spec.args)
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let mut child = command.spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut client = LspClient {
+            child,
+            stdin,
+            reader: BufReader::new(stdout),
+            next_id: 1,
+            versions: HashMap::new(),
+            spec,
+            timeout: Duration::from_millis(200),
+        };
+        let started = std::time::Instant::now();
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "method": "demo/stalled",
+            "params": {"blob": "y".repeat(1_000_000)}
+        });
+        let result = client.send(&payload).await;
+        let elapsed = started.elapsed();
+        assert!(result.is_err(), "a stalled stdin write must not succeed");
+        assert!(
+            result.unwrap_err().contains("did not accept"),
+            "expected a clear timeout error"
+        );
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "stdin write blocked for {elapsed:?}"
+        );
+        let _ = client.child.kill().await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

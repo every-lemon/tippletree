@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +10,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::dashboard::{self, DashboardOptions};
+use tipple_config::workspace::{workspace_role, workspace_user, WorkspaceRole};
+use tipple_config::Config;
 use tipple_session::SessionStore;
 use tipple_tools::health::{self, HealthOptions};
 
@@ -24,6 +26,7 @@ pub struct DashboardServerState {
     pub session_limit: usize,
     pub skip_issues: bool,
     pub started_at_ms: u64,
+    pub config: Config,
 }
 
 impl DashboardServerState {
@@ -45,11 +48,37 @@ impl DashboardServerState {
             session_limit: session_limit.clamp(1, 100),
             skip_issues,
             started_at_ms,
+            config: Config::default(),
         }
+    }
+
+    pub fn with_config(mut self, config: Config) -> Self {
+        self.config = config;
+        self
     }
 
     pub fn url(&self, port: u16) -> String {
         format!("http://127.0.0.1:{port}/?token={}", self.token)
+    }
+}
+
+fn request_role(state: &DashboardServerState) -> Result<WorkspaceRole, String> {
+    let Some(root) = state
+        .config
+        .workspace
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    else {
+        return Ok(WorkspaceRole::Owner);
+    };
+    let Some(user) = workspace_user(&state.config) else {
+        return Ok(WorkspaceRole::Owner);
+    };
+    match workspace_role(Path::new(root), &user)? {
+        Some(role) => Ok(role),
+        None => Ok(WorkspaceRole::Owner),
     }
 }
 
@@ -286,6 +315,23 @@ fn authorized(
     false
 }
 
+fn whoami_value(state: &DashboardServerState, role: WorkspaceRole) -> Value {
+    let workspace = state
+        .config
+        .workspace
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    json!({
+        "user": workspace_user(&state.config),
+        "role": role.as_str(),
+        "workspace": workspace,
+        "can_act": role >= WorkspaceRole::Editor,
+    })
+}
+
 fn query_days(query: &HashMap<String, String>, default: u64) -> u64 {
     query
         .get("days")
@@ -366,9 +412,6 @@ pub async fn handle_request(
     request: &HttpRequest,
     port: u16,
 ) -> HttpResponse {
-    if request.method != "GET" {
-        return HttpResponse::json(405, json!({"error": "method not allowed"}));
-    }
     let host = request.header("host").unwrap_or("");
     if !host_allowed(host, port) {
         return HttpResponse::json(403, json!({"error": "host not allowed"}));
@@ -391,6 +434,26 @@ pub async fn handle_request(
                 "hint": "open the URL printed by `tipple dashboard serve`",
             }),
         );
+    }
+    let role = match request_role(state) {
+        Ok(role) => role,
+        Err(err) => return HttpResponse::json(403, json!({"error": err})),
+    };
+    if request.method != "GET" {
+        if role < WorkspaceRole::Editor {
+            let user = workspace_user(&state.config).unwrap_or_default();
+            return HttpResponse::json(
+                403,
+                json!({
+                    "error": format!(
+                        "user `{user}` has role {} in this workspace; acting on the dashboard requires {}",
+                        role.as_str(),
+                        WorkspaceRole::Editor.as_str()
+                    ),
+                }),
+            );
+        }
+        return HttpResponse::json(405, json!({"error": "method not allowed"}));
     }
     match path {
         "/" => {
@@ -453,6 +516,7 @@ pub async fn handle_request(
             let days = query_days(&query, state.days);
             HttpResponse::json(200, activity_value(state, days))
         }
+        "/api/whoami" => HttpResponse::json(200, whoami_value(state, role)),
         _ => HttpResponse::json(404, json!({"error": "not found"})),
     }
 }
@@ -729,6 +793,165 @@ mod tests {
         assert!(PAGE.contains("Sessions"));
         assert!(!PAGE.contains("http://"));
         assert!(!PAGE.contains("https://"));
+    }
+
+    fn workspace_state(members: &str, user: &str) -> (DashboardServerState, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-dashboard-role-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("members.toml"), members).unwrap();
+        let mut config = Config::default();
+        config.workspace.path = Some(dir.display().to_string());
+        config.workspace.user = Some(user.to_string());
+        (state().with_config(config), dir)
+    }
+
+    #[tokio::test]
+    async fn viewer_can_read_but_not_act_in_a_workspace() {
+        let members = "[[members]]\nname = \"alice\"\nrole = \"owner\"\n[[members]]\nname = \"carol\"\nrole = \"viewer\"\n";
+        let (server_state, dir) = workspace_state(members, "carol");
+        let port = 8788u16;
+        let response = handle_request(
+            &server_state,
+            &request(
+                "/api/whoami",
+                &[
+                    ("host", "127.0.0.1:8788"),
+                    ("authorization", "Bearer secret-token"),
+                ],
+            ),
+            port,
+        )
+        .await;
+        assert_eq!(response.status, 200);
+        let payload: Value = serde_json::from_str(&response.body).expect("whoami json");
+        assert_eq!(payload["role"], "viewer");
+        assert_eq!(payload["user"], "carol");
+        assert_eq!(payload["can_act"], false);
+        assert_eq!(payload["workspace"], dir.display().to_string());
+        let read = handle_request(
+            &server_state,
+            &request(
+                "/api/stats",
+                &[
+                    ("host", "127.0.0.1:8788"),
+                    ("authorization", "Bearer secret-token"),
+                ],
+            ),
+            port,
+        )
+        .await;
+        assert_eq!(read.status, 200);
+        let post = HttpRequest::new(
+            "POST",
+            "/api/dashboard",
+            &[
+                ("host", "127.0.0.1:8788"),
+                ("authorization", "Bearer secret-token"),
+            ],
+        );
+        let response = handle_request(&server_state, &post, port).await;
+        assert_eq!(response.status, 403);
+        let payload: Value = serde_json::from_str(&response.body).expect("error json");
+        let message = payload["error"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("carol") && message.contains("requires editor"),
+            "{message}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn editors_and_owners_can_act_but_unknown_actions_stay_405() {
+        let members = "[[members]]\nname = \"alice\"\nrole = \"owner\"\n[[members]]\nname = \"ed\"\nrole = \"editor\"\n";
+        let port = 8788u16;
+        for user in ["ed", "alice"] {
+            let (server_state, dir) = workspace_state(members, user);
+            let whoami = handle_request(
+                &server_state,
+                &request(
+                    "/api/whoami",
+                    &[
+                        ("host", "127.0.0.1:8788"),
+                        ("authorization", "Bearer secret-token"),
+                    ],
+                ),
+                port,
+            )
+            .await;
+            assert_eq!(whoami.status, 200);
+            let payload: Value = serde_json::from_str(&whoami.body).expect("whoami json");
+            assert_eq!(
+                payload["role"],
+                if user == "alice" { "owner" } else { "editor" }
+            );
+            assert_eq!(payload["can_act"], true);
+            let post = HttpRequest::new(
+                "POST",
+                "/api/dashboard",
+                &[
+                    ("host", "127.0.0.1:8788"),
+                    ("authorization", "Bearer secret-token"),
+                ],
+            );
+            let response = handle_request(&server_state, &post, port).await;
+            assert_eq!(
+                response.status, 405,
+                "editors and owners pass the role gate"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn non_members_are_rejected_and_legacy_workspaces_stay_owner() {
+        let members = "[[members]]\nname = \"alice\"\nrole = \"owner\"\n";
+        let (server_state, dir) = workspace_state(members, "mallory");
+        let port = 8788u16;
+        let response = handle_request(
+            &server_state,
+            &request(
+                "/api/stats",
+                &[
+                    ("host", "127.0.0.1:8788"),
+                    ("authorization", "Bearer secret-token"),
+                ],
+            ),
+            port,
+        )
+        .await;
+        assert_eq!(response.status, 403);
+        let payload: Value = serde_json::from_str(&response.body).expect("error json");
+        assert!(payload["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not a member"));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let legacy = state();
+        let whoami = handle_request(
+            &legacy,
+            &request(
+                "/api/whoami",
+                &[
+                    ("host", "127.0.0.1:8788"),
+                    ("authorization", "Bearer secret-token"),
+                ],
+            ),
+            port,
+        )
+        .await;
+        assert_eq!(whoami.status, 200);
+        let payload: Value = serde_json::from_str(&whoami.body).expect("whoami json");
+        assert_eq!(payload["role"], "owner");
+        assert_eq!(payload["can_act"], true);
+        assert!(payload["workspace"].is_null());
     }
 
     #[tokio::test]
