@@ -29,7 +29,7 @@ it from the address bar, and keeps all API and event calls authenticated.
 | `--port <port>` | `8787` | Listen port; `0` chooses a free port |
 | `--token <token>` | generated | Fixed access token instead of a per-process random token |
 | `--model`, `--provider`, `--agent` | config defaults | Defaults for new sessions |
-| `--cwd` | current directory | Workspace root used by new sessions |
+| `--cwd <dir>` (global) | current directory | Workspace root used by new sessions; pass before `serve` (`tipple --cwd /repo serve --web`) |
 
 `tipple serve` without `--web` keeps the existing stdin/stdout JSON-RPC
 transport for editors and IDEs.

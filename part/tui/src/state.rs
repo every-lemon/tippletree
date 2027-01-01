@@ -6386,6 +6386,36 @@ impl TuiState {
             "/new" => {
                 return vec![Effect::NewSession];
             }
+            "/snippet" => {
+                let raw = argument.trim();
+                let mut parts = raw.splitn(2, char::is_whitespace);
+                let name = parts.next().unwrap_or("").trim();
+                let args = parts.next().unwrap_or("").trim();
+                let report = tipple_config::SnippetLoader::from_env(&self.cwd).load();
+                if name.is_empty() {
+                    let names: Vec<String> = report
+                        .snippets
+                        .iter()
+                        .map(|snippet| format!("{}: {}", snippet.name, snippet.description))
+                        .collect();
+                    self.info = Some(names.join(" | "));
+                    return Vec::new();
+                }
+                match report.get(name) {
+                    Some(snippet) => {
+                        self.input = tipple_config::expand_snippet(snippet, args);
+                        self.cursor = self.input.len();
+                        self.refresh_mention();
+                    }
+                    None => {
+                        self.info = Some(format!(
+                            "no snippet named `{name}` (available: {})",
+                            report.names().join(", ")
+                        ));
+                    }
+                }
+                return Vec::new();
+            }
             "/fork" => {
                 let label = argument.trim();
                 return vec![Effect::ForkSession(if label.is_empty() {

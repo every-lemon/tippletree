@@ -241,7 +241,7 @@ pub fn compress_output(text: &str, id: &str, config: &CompressConfig) -> String 
         out.push('\n');
     }
     out.push_str(&format!(
-        "[tool output compressed: {chars} chars, {total_lines} lines; full text saved as {id}. Use tool_output {{\"id\":\"{id}\",\"grep\":\"<pattern>\"}} to search it or tool_output {{\"id\":\"{id}\",\"offset\":<line>,\"limit\":<count>}} to read specific lines.]"
+        "[tool output compressed: {chars} chars, {total_lines} lines; full text saved as {id}. Use tool_output {{\"id\":\"{id}\",\"action\":\"grep\",\"pattern\":\"<pattern>\"}} to search it or tool_output {{\"id\":\"{id}\",\"action\":\"read\",\"offset\":<line>,\"limit\":<count>}} to read specific lines.]"
     ));
     out
 }
@@ -307,6 +307,8 @@ mod tests {
         assert!(compressed.contains("omitted"));
         assert!(compressed.contains("out-abc"));
         assert!(compressed.contains("tool_output"));
+        assert!(compressed.contains("\"action\":\"grep\",\"pattern\":\"<pattern>\""));
+        assert!(compressed.contains("\"action\":\"read\",\"offset\":<line>,\"limit\":<count>"));
         assert!(compressed.chars().count() < text.chars().count());
         assert!(compressed.chars().count() <= config.max_chars + 600);
     }
