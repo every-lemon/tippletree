@@ -119,7 +119,8 @@ pub fn parse_location(raw: &str) -> Option<(String, usize, Option<usize>)> {
     }
     let text = text
         .trim()
-        .trim_matches(|ch: char| matches!(ch, ')' | ']' | ',' | ';' | '"' | '\'' | '.' | ':'));
+        .trim_matches(|ch: char| matches!(ch, ')' | ']' | '}' | '"' | '\''));
+    let text = text.trim_end_matches(|ch: char| matches!(ch, ',' | ';' | ':'));
     let parts: Vec<&str> = text.split(':').collect();
     if parts.len() < 2 {
         return None;
