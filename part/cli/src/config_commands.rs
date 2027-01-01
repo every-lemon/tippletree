@@ -91,6 +91,33 @@ pub fn validate_config(
         ));
     }
 
+    if !matches!(
+        config
+            .safeguard
+            .egress
+            .mode
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "strict" | "standard" | "off"
+    ) {
+        issues.push(ConfigIssue::error(
+            "safeguard.egress.mode",
+            format!(
+                "unknown safeguard egress mode '{}' (use strict, standard, or off)",
+                config.safeguard.egress.mode
+            ),
+        ));
+    }
+    for pattern in &config.safeguard.egress.secret_patterns {
+        if regex::Regex::new(pattern).is_err() {
+            issues.push(ConfigIssue::error(
+                "safeguard.egress.secret_patterns",
+                format!("invalid secret pattern '{pattern}'"),
+            ));
+        }
+    }
+
     if let Some(provider) = config
         .general
         .default_provider

@@ -571,6 +571,7 @@ pub struct SafeguardConfig {
     pub mode: String,
     pub authorized_security_testing: bool,
     pub exempt_hosts: Vec<String>,
+    pub egress: EgressConfig,
 }
 
 impl Default for SafeguardConfig {
@@ -584,8 +585,57 @@ impl Default for SafeguardConfig {
                 "::1".to_string(),
                 "scanme.nmap.org".to_string(),
             ],
+            egress: EgressConfig::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EgressConfig {
+    pub mode: String,
+    pub allow_hosts: Vec<String>,
+    pub deny_hosts: Vec<String>,
+    pub secret_patterns: Vec<String>,
+    pub max_auto_approve_bytes: u64,
+}
+
+impl Default for EgressConfig {
+    fn default() -> Self {
+        Self {
+            mode: "standard".to_string(),
+            allow_hosts: default_egress_allow_hosts(),
+            deny_hosts: Vec::new(),
+            secret_patterns: Vec::new(),
+            max_auto_approve_bytes: 65_536,
+        }
+    }
+}
+
+pub fn default_egress_allow_hosts() -> Vec<String> {
+    [
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "raw.githubusercontent.com",
+        "crates.io",
+        "index.crates.io",
+        "static.crates.io",
+        "registry.npmjs.org",
+        "pypi.org",
+        "upload.pypi.org",
+        "files.pythonhosted.org",
+        "proxy.golang.org",
+        "rubygems.org",
+        "registry-1.docker.io",
+        "hub.docker.com",
+    ]
+    .iter()
+    .map(|host| (*host).to_string())
+    .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

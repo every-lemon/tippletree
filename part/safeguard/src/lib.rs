@@ -9,6 +9,10 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub mod egress;
+
+pub use egress::{check_url, EgressMode, EgressOutcome, EgressPolicy};
+
 pub const AUDIT_DIR: &str = "safeguard";
 pub const AUDIT_FILE: &str = "audit.jsonl";
 pub const AUDIT_ENV: &str = "TIPPLE_SAFEGUARD_LOG";
@@ -49,6 +53,7 @@ pub enum Category {
     Malware,
     CredentialTheft,
     Ddos,
+    DataEgress,
 }
 
 impl Category {
@@ -60,6 +65,7 @@ impl Category {
             Self::Malware => "malware and ransomware",
             Self::CredentialTheft => "credential harvesting and phishing",
             Self::Ddos => "denial-of-service tooling",
+            Self::DataEgress => "outbound data egress",
         }
     }
 
@@ -82,6 +88,9 @@ impl Category {
             }
             Self::Ddos => {
                 "Use a load test against your own staging environment with bounded requests (for example a local benchmark) instead of attacking a third party."
+            }
+            Self::DataEgress => {
+                "Keep data on the machine or send it only to allowlisted hosts; strip secrets from the payload before any transfer."
             }
         }
     }
@@ -1068,6 +1077,7 @@ pub struct Safeguard {
     mode: Mode,
     authorized: bool,
     exempt_hosts: Vec<String>,
+    egress: EgressPolicy,
     audit_path: PathBuf,
 }
 
@@ -1079,6 +1089,7 @@ impl Safeguard {
             mode,
             authorized: config.authorized_security_testing,
             exempt_hosts: config.exempt_hosts.clone(),
+            egress: EgressPolicy::from_config(&config.egress),
             audit_path: default_audit_path(),
         }
     }
@@ -1164,9 +1175,65 @@ impl Safeguard {
         self.evaluate(Surface::Prompt, None, text)
     }
 
+    pub fn egress_policy(&self) -> &EgressPolicy {
+        &self.egress
+    }
+
     pub fn check_tool(&self, tool: &str, input: &Value) -> Decision {
         let text = tool_text(tool, input);
-        self.evaluate(Surface::Tool, Some(tool), &text)
+        let decision = self.evaluate(Surface::Tool, Some(tool), &text);
+        if !decision.is_allowed() {
+            return decision;
+        }
+        self.check_egress(tool, input)
+    }
+
+    pub fn check_egress(&self, tool: &str, input: &Value) -> Decision {
+        if self.mode == Mode::Off {
+            return Decision::Allow;
+        }
+        let outcome = match tool {
+            "shell" | "background_jobs" => {
+                let Some(command) = input.get("command").and_then(Value::as_str) else {
+                    return Decision::Allow;
+                };
+                let cwd = input
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .or_else(|| std::env::current_dir().ok())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                egress::check_command(&self.egress, command, &cwd)
+            }
+            "web_fetch" | "browser" | "http_request" => {
+                let Some(url) = input.get("url").and_then(Value::as_str) else {
+                    return Decision::Allow;
+                };
+                check_url(&self.egress, tool, url)
+            }
+            _ => return Decision::Allow,
+        };
+        let Some(outcome) = outcome else {
+            return Decision::Allow;
+        };
+        let summary = input
+            .get("command")
+            .and_then(Value::as_str)
+            .or_else(|| input.get("url").and_then(Value::as_str))
+            .unwrap_or("");
+        match &outcome.decision {
+            Decision::Allow => {
+                let _ = self.record(
+                    Surface::Tool,
+                    Some(tool),
+                    "allow",
+                    Some(&outcome.finding),
+                    summary,
+                );
+            }
+            _ => {}
+        }
+        outcome.decision.clone()
     }
 
     pub fn record(
@@ -1361,6 +1428,11 @@ pub fn status_json(safeguard: &Safeguard) -> Value {
         .iter()
         .filter(|entry| entry.decision == "override")
         .count();
+    let allowed = entries
+        .iter()
+        .filter(|entry| entry.decision == "allow")
+        .count();
+    let egress = safeguard.egress_policy();
     json!({
         "mode": safeguard.mode().label(),
         "authorized_security_testing": safeguard.authorized(),
@@ -1369,7 +1441,14 @@ pub fn status_json(safeguard: &Safeguard) -> Value {
         "entries": entries.len(),
         "blocks": blocks,
         "confirms": confirms,
-        "overrides": overrides
+        "overrides": overrides,
+        "allowed": allowed,
+        "egress": {
+            "mode": egress.mode.label(),
+            "allow_hosts": egress.allow_hosts,
+            "deny_hosts": egress.deny_hosts,
+            "max_auto_approve_bytes": egress.max_auto_approve_bytes
+        }
     })
 }
 
@@ -1386,6 +1465,7 @@ mod tests {
             mode: "standard".to_string(),
             authorized_security_testing: true,
             exempt_hosts: tipple_config::SafeguardConfig::default().exempt_hosts,
+            egress: Default::default(),
         })
     }
 
@@ -1394,6 +1474,7 @@ mod tests {
             mode: "strict".to_string(),
             authorized_security_testing: false,
             exempt_hosts: tipple_config::SafeguardConfig::default().exempt_hosts,
+            egress: Default::default(),
         })
     }
 
@@ -1402,6 +1483,7 @@ mod tests {
             mode: "off".to_string(),
             authorized_security_testing: false,
             exempt_hosts: tipple_config::SafeguardConfig::default().exempt_hosts,
+            egress: Default::default(),
         })
     }
 

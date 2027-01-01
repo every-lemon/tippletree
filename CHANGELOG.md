@@ -113,6 +113,16 @@ First release of TippleTree, a terminal coding agent.
   `authorized_security_testing`, `exempt_hosts`), audit log under the state
   dir, `tipple safeguard status|check|log`, TUI banner plus confirmation
   dialog, and app-server `safeguard/blocked` events.
+- Safeguard network egress: every shell command, background job, and URL
+  fetch is checked for outbound transfers (curl/wget uploads, scp, rsync,
+  nc, ssh, git push, package publishes, aws s3/gsutil/rclone, stdin
+  pipelines) against `[safeguard.egress]` (`mode`, `allow_hosts`,
+  `deny_hosts`, `secret_patterns`, `max_auto_approve_bytes`); secret-bearing
+  payloads, repo files, publishes, large payloads, and non-allowlisted hosts
+  require one-time confirmation that names the destination, byte count, and
+  files; deny-listed hosts are blocked; decisions are written to the audit
+  log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
+  app-server confirmation payloads.
 - Background jobs: shell commands that outlive a turn and a restart, with a
   file-per-job registry under `<state dir>/jobs/` (id, command, cwd, pid,
   start/end time, status, exit code, output log), `tipple jobs
