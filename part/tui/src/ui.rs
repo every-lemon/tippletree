@@ -2158,6 +2158,70 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                 }
             }
         }
+        SideTab::Map => {
+            let Some(map) = &state.map else {
+                lines.push(Line::from(Span::styled(
+                    "  building repo map",
+                    Style::default().fg(theme.muted),
+                )));
+                lines.push(Line::from(Span::styled(
+                    "  press 8 or pick Panel: Map",
+                    Style::default().fg(theme.muted),
+                )));
+                return lines;
+            };
+            lines.push(Line::from(Span::styled(
+                format!(
+                    " {} files · {} symbols · {} links",
+                    map.total_files, map.total_symbols, map.edges
+                ),
+                Style::default().fg(theme.muted),
+            )));
+            if map.files.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  no supported source files",
+                    Style::default().fg(theme.muted),
+                )));
+            }
+            for (index, file) in map.files.iter().enumerate() {
+                let mut head = format!(" {:>2}. ", index + 1);
+                head.push_str(&file.path);
+                for chunk in wrap_text(&head, width.max(4)) {
+                    lines.push(Line::from(Span::styled(
+                        chunk,
+                        Style::default().fg(theme.foreground),
+                    )));
+                }
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "     {} · {:.4} · {} deps · {} used",
+                        file.language,
+                        file.rank_micros as f64 / 1_000_000.0,
+                        file.deps.len(),
+                        file.dependents
+                    ),
+                    Style::default().fg(theme.muted),
+                )));
+                if !file.symbols.is_empty() {
+                    let joined = file.symbols.join("  ");
+                    for chunk in wrap_text(&format!("     {joined}"), width.max(4)) {
+                        lines.push(Line::from(Span::styled(
+                            chunk,
+                            Style::default().fg(theme.accent),
+                        )));
+                    }
+                }
+                if !file.deps.is_empty() {
+                    let joined = file.deps.join(", ");
+                    for chunk in wrap_text(&format!("     → {joined}"), width.max(4)) {
+                        lines.push(Line::from(Span::styled(
+                            chunk,
+                            Style::default().fg(theme.muted),
+                        )));
+                    }
+                }
+            }
+        }
         SideTab::Usage => {
             let cost = state.cost_micros as f64 / 1_000_000.0;
             let rows = [
@@ -2328,6 +2392,7 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         SideTab::Git,
         SideTab::Sessions,
         SideTab::Jobs,
+        SideTab::Map,
     ];
     let full_labels: Vec<&str> = tabs.iter().map(|tab| tab.label()).collect();
     let short_labels: Vec<&str> = tabs
@@ -4940,6 +5005,36 @@ mod tests {
         assert!(text.contains("src/lib.rs"));
         assert!(text.contains("staged diff"));
         assert!(text.contains("added staged line"));
+    }
+
+    #[test]
+    fn map_panel_lists_ranked_files_with_symbols_and_deps() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.tab = SideTab::Map;
+        let empty = render(&mut state, 140, 30);
+        assert!(empty.contains("building repo map"));
+        state.apply(Event::App(AppEvent::MapUpdated(crate::state::MapView {
+            files: vec![crate::state::MapFileView {
+                path: "src/lib.rs".to_string(),
+                language: "rust".to_string(),
+                rank_micros: 123_456,
+                symbols: vec!["fn entry:12".to_string(), "struct Config:40".to_string()],
+                deps: vec!["src/util.rs".to_string()],
+                dependents: 3,
+            }],
+            total_files: 1,
+            total_symbols: 2,
+            edges: 1,
+        })));
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("Map"));
+        assert!(text.contains("src/lib.rs"));
+        assert!(text.contains("1 files"));
+        assert!(text.contains("2 symbols"));
+        assert!(text.contains("0.1235"));
+        assert!(text.contains("fn entry:12"));
+        assert!(text.contains("src/util.rs"));
     }
 
     #[test]

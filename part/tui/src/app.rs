@@ -6,7 +6,9 @@ use crate::backend::TermBackend;
 use crate::core::{CoreCommand, CoreRuntime};
 use crate::mock::MockFeed;
 use crate::prefs::{load_prefs, save_prefs, TuiPrefs};
-use crate::state::{AppEvent, Effect, Event, JobOutput, JobView, SideTab, TuiState};
+use crate::state::{
+    AppEvent, Effect, Event, JobOutput, JobView, MapFileView, MapView, SideTab, TuiState,
+};
 use crate::terminal::TerminalGuard;
 use crate::ui;
 use crossterm::event::{self as ct_event, Event as CtEvent, KeyEventKind};
@@ -120,6 +122,7 @@ impl Backend {
                         Effect::SaveTheme { theme } => CoreCommand::SaveTheme { theme },
                         Effect::RefreshUsage => continue,
                         Effect::RefreshJobs => continue,
+                        Effect::RefreshMap => continue,
                         Effect::ChangeWorkspace(path) => {
                             let _ = crate::workspaces::remember(&path);
                             CoreCommand::ChangeWorkspace(path)
@@ -260,6 +263,38 @@ pub fn refresh_jobs(state: &mut TuiState) {
     state.apply(Event::App(AppEvent::JobsUpdated { jobs, output }));
 }
 
+pub fn refresh_map(state: &mut TuiState) {
+    let cwd = if state.cwd.trim().is_empty() {
+        std::env::current_dir().unwrap_or_default()
+    } else {
+        std::path::PathBuf::from(&state.cwd)
+    };
+    let repo_map = tipple_tools::build_repo_map(&cwd);
+    let files = repo_map
+        .files
+        .iter()
+        .map(|file| MapFileView {
+            path: file.path.clone(),
+            language: file.language.clone(),
+            rank_micros: (file.rank * 1_000_000.0).round() as u64,
+            symbols: file
+                .symbols
+                .iter()
+                .take(24)
+                .map(|symbol| format!("{} {}:{}", symbol.kind, symbol.name, symbol.line))
+                .collect(),
+            deps: file.deps.clone(),
+            dependents: file.dependents.len(),
+        })
+        .collect();
+    state.apply(Event::App(AppEvent::MapUpdated(MapView {
+        files,
+        total_files: repo_map.files.len(),
+        total_symbols: repo_map.total_symbols(),
+        edges: repo_map.edges,
+    })));
+}
+
 pub fn sync_backends(state: &TuiState, backends: &mut HashMap<u64, Backend>) {
     let ids: Vec<u64> = state.session_tabs.iter().map(|tab| tab.id).collect();
     let stale: Vec<u64> = backends
@@ -289,7 +324,12 @@ pub fn drive(
     let returned = effects.clone();
     let refresh = effects.iter().any(|effect| *effect == Effect::RefreshUsage);
     let refresh_jobs_now = effects.iter().any(|effect| *effect == Effect::RefreshJobs);
-    effects.retain(|effect| *effect != Effect::RefreshUsage && *effect != Effect::RefreshJobs);
+    let refresh_map_now = effects.iter().any(|effect| *effect == Effect::RefreshMap);
+    effects.retain(|effect| {
+        *effect != Effect::RefreshUsage
+            && *effect != Effect::RefreshJobs
+            && *effect != Effect::RefreshMap
+    });
     let active_id = state.active_tab_id();
     if let Some(backend) = backends.get_mut(&active_id) {
         backend.dispatch(effects);
@@ -306,6 +346,9 @@ pub fn drive(
     }
     if refresh_jobs_now || (drained && state.tab == SideTab::Jobs && state.sidebar_open) {
         refresh_jobs(state);
+    }
+    if refresh_map_now {
+        refresh_map(state);
     }
     returned
 }
