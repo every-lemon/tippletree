@@ -351,6 +351,11 @@ impl ReleaseClient for GitHubClient {
             .await
             .map_err(|err| UpdateError::Network(err.to_string()))?;
         let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(UpdateError::MissingAsset(format!(
+                "download not found: {url}"
+            )));
+        }
         if !status.is_success() {
             return Err(UpdateError::Http {
                 status: status.as_u16(),
@@ -589,6 +594,29 @@ mod tests {
         assert!(parse_checksum_file("garbage", "tipple-linux-x86_64.tar.gz").is_none());
         assert!(parse_checksum_file(&text, "missing.tar.gz").is_none());
     }
+    #[tokio::test]
+    async fn download_not_found_is_reported_as_missing_asset() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        });
+        let url = format!("http://{addr}/asset.tar.gz");
+        let client = GitHubClient::new();
+        let err = client.download(&url).await.unwrap_err();
+        match err {
+            UpdateError::MissingAsset(message) => assert!(message.contains(&url), "{message}"),
+            other => panic!("unexpected error: {other}"),
+        }
+        server.abort();
+    }
+
     #[tokio::test]
     async fn download_stops_at_the_size_cap() {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
