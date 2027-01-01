@@ -1,3 +1,6 @@
+pub const MAX_EVENT_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const MAX_EVENT_BUFFER_BYTES: usize = MAX_EVENT_FRAME_BYTES + 64 * 1024;
+
 #[derive(Debug, Default)]
 pub struct EventStreamDecoder {
     buffer: Vec<u8>,
@@ -24,7 +27,10 @@ impl EventStreamDecoder {
                 self.buffer[6],
                 self.buffer[7],
             ]) as usize;
-            if total_length < 16 || headers_length + 16 > total_length {
+            if total_length < 16
+                || headers_length + 16 > total_length
+                || total_length > MAX_EVENT_FRAME_BYTES
+            {
                 self.buffer.clear();
                 break;
             }
@@ -34,7 +40,12 @@ impl EventStreamDecoder {
             let frame: Vec<u8> = self.buffer.drain(..total_length).collect();
             let payload_start = 12 + headers_length;
             let payload_end = total_length - 4;
-            payloads.push(frame[payload_start..payload_end].to_vec());
+            if let Some(payload) = frame.get(payload_start..payload_end) {
+                payloads.push(payload.to_vec());
+            }
+        }
+        if self.buffer.len() > MAX_EVENT_BUFFER_BYTES {
+            self.buffer.clear();
         }
         payloads
     }
@@ -94,5 +105,32 @@ mod tests {
         let payloads = decoder.push(&frame[split..]);
         assert_eq!(payloads.len(), 1);
         assert_eq!(payloads[0], b"{\"chunk\":true}".to_vec());
+    }
+
+    #[test]
+    fn rejects_oversized_frame_header_and_recovers() {
+        let mut decoder = EventStreamDecoder::new();
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&((MAX_EVENT_FRAME_BYTES + 1) as u32).to_be_bytes());
+        frame.extend_from_slice(&0u32.to_be_bytes());
+        frame.extend_from_slice(&0u32.to_be_bytes());
+        assert!(decoder.push(&frame).is_empty());
+        let valid = build_frame(&string_header(":event-type", "chunk"), b"ok");
+        let payloads = decoder.push(&valid);
+        assert_eq!(payloads, vec![b"ok".to_vec()]);
+    }
+
+    #[test]
+    fn drops_oversized_partial_buffer() {
+        let mut decoder = EventStreamDecoder::new();
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&100u32.to_be_bytes());
+        frame.extend_from_slice(&0u32.to_be_bytes());
+        frame.extend_from_slice(&0u32.to_be_bytes());
+        assert!(decoder.push(&frame).is_empty());
+        let _ = decoder.push(&vec![b'x'; MAX_EVENT_BUFFER_BYTES + 1]);
+        let valid = build_frame(&string_header(":event-type", "chunk"), b"ok");
+        let payloads = decoder.push(&valid);
+        assert_eq!(payloads, vec![b"ok".to_vec()]);
     }
 }

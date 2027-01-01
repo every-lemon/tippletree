@@ -1,0 +1,25 @@
+# Core hardening
+
+The core crates avoid panics on untrusted or malformed input. Run the static check after core changes:
+
+```sh
+python3 scripts/check-core-panics.py
+```
+
+## Input limits
+
+- The app-server accepts NDJSON lines and Content-Length frames up to 64 KiB per header line and 16 MiB per frame. Oversized input returns an `InvalidData` I/O error instead of allocating an unbounded buffer.
+- The provider event-stream decoder rejects frame declarations larger than 16 MiB, clears malformed buffers, and caps partial buffer accumulation.
+- The SSE parser caps a partial unterminated line buffer at 16 MiB and accumulated event data at 8 MiB, dropping oversized malformed events and recovering on the next frame.
+- Tool output, file reads, image reads, update downloads, and provider response decoding keep their existing explicit input and output caps.
+
+## Reviewed panic-capable sites
+
+The core check allows the following justified residuals:
+
+- Mutex and RwLock lock acquisition unwraps. These panic only if another thread already panicked while holding the same in-process lock, which is a poisoned-lock invariant rather than malformed-input behavior.
+- Static regular expressions in web search parsing. The regex literals are fixed at compile time and cannot fail to compile.
+- HMAC construction in SigV4 signing. HMAC accepts keys of any length, so the call cannot fail.
+- Test modules and integration test fixtures are excluded from the production scan.
+
+Application code uses checked slicing or capped buffers for external protocol data, git porcelain output, front matter values, update arguments, and patch parsing. Snippet extraction clamps character ranges after case folding.

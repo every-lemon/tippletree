@@ -124,7 +124,7 @@ pub fn sign_headers(
     payload: &[u8],
     amz_date: &str,
 ) -> Vec<(String, String)> {
-    let date = &amz_date[..8];
+    let date = amz_date.get(..8).unwrap_or(amz_date);
     let payload_hash = sha256_hex(payload);
     let mut headers: Vec<(String, String)> = Vec::new();
     headers.push(("host".to_string(), host.to_string()));
