@@ -75,6 +75,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "/theme",
         "Pick a theme by name, edit one with `editor`, or cycle with no name",
     ),
+    (
+        "/images",
+        "Preview the attached PNG inline with kitty or sixel",
+    ),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
@@ -242,6 +246,24 @@ pub struct ThemeEditor {
     pub dir: std::path::PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageOverlay {
+    pub path: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePlacement {
+    pub path: String,
+    pub x: u16,
+    pub y: u16,
+    pub cols: u16,
+    pub rows: u16,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideTab {
     Files,
@@ -385,6 +407,7 @@ pub struct VisualState {
 pub struct CopyBlock {
     pub label: String,
     pub text: String,
+    pub message_index: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,6 +495,9 @@ pub struct SessionEntry {
     pub model: String,
     pub messages: usize,
     pub updated_at: u64,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1050,6 +1076,7 @@ pub enum AppEvent {
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
     JumpToTurn(usize),
+    SessionBookmarks(Vec<usize>),
     PrCreated {
         url: Option<String>,
         branch: String,
@@ -1172,6 +1199,25 @@ pub enum Effect {
     AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
+    SetSessionPinned {
+        id: String,
+        pinned: bool,
+    },
+    SetSessionTags {
+        id: String,
+        tags: Vec<String>,
+    },
+    SetSessionFolder {
+        id: String,
+        folder: Option<String>,
+    },
+    AddBookmark {
+        message_index: usize,
+        label: String,
+    },
+    RemoveBookmark {
+        message_index: usize,
+    },
     SaveProvider {
         provider: String,
         api_key: String,
@@ -1279,6 +1325,8 @@ pub struct TuiState {
     pub wrap: bool,
     pub hooks_count: usize,
     pub session_rename: Option<String>,
+    pub session_tagging: Option<String>,
+    pub session_folder_edit: Option<String>,
     pub agent: String,
     pub agents: Vec<(String, String)>,
     pub permission_mode: String,
@@ -1320,6 +1368,8 @@ pub struct TuiState {
     pub session_search: String,
     pub session_search_results: Vec<SessionSearchEntry>,
     pub jump_target: Option<usize>,
+    pub bookmarks: Vec<usize>,
+    pub bookmark_cursor: usize,
     pub last_pr: Option<String>,
     pub ci_watch: Option<String>,
     pub session_import: Option<String>,
@@ -1335,6 +1385,9 @@ pub struct TuiState {
     pub permissions_overlay: Option<PermissionsOverlay>,
     pub permissions: Vec<PermissionEntry>,
     pub theme_editor: Option<ThemeEditor>,
+    pub image_protocol: crate::canvas::ImageProtocol,
+    pub image_overlay: Option<ImageOverlay>,
+    pub image_placement: Option<ImagePlacement>,
 }
 
 impl Default for TuiState {
@@ -1436,6 +1489,8 @@ impl TuiState {
             wrap: true,
             hooks_count: 0,
             session_rename: None,
+            session_tagging: None,
+            session_folder_edit: None,
             agent: "general".to_string(),
             agents: BUILTIN_AGENTS
                 .iter()
@@ -1480,6 +1535,8 @@ impl TuiState {
             session_search: String::new(),
             session_search_results: Vec::new(),
             jump_target: None,
+            bookmarks: Vec::new(),
+            bookmark_cursor: 0,
             last_pr: None,
             ci_watch: None,
             session_import: None,
@@ -1495,6 +1552,9 @@ impl TuiState {
             permissions_overlay: None,
             permissions: Vec::new(),
             theme_editor: None,
+            image_protocol: crate::canvas::ImageProtocol::detect(),
+            image_overlay: None,
+            image_placement: None,
         }
     }
 
@@ -1916,6 +1976,13 @@ impl TuiState {
                 &["theme", "editor", "custom", "colour", "color", "palette"],
             ),
             PaletteItem::new(
+                "cmd:/images",
+                "Preview attached image",
+                "Show an attached PNG inline with kitty or sixel",
+                "/images",
+                &["image", "preview", "picture", "inline", "kitty", "sixel"],
+            ),
+            PaletteItem::new(
                 "cmd:/mouse",
                 "Toggle mouse capture",
                 "Turn mouse capture on or off",
@@ -2188,6 +2255,76 @@ impl TuiState {
             .find(|message| message.role == Role::Assistant)
             .map(|message| message.text())
             .filter(|text| !text.trim().is_empty())
+    }
+
+    fn toggle_latest_bookmark(&mut self) -> Vec<Effect> {
+        let target = self.messages.iter().rposition(|message| {
+            message.role == Role::Assistant && !message.text().trim().is_empty()
+        });
+        match target {
+            Some(index) => self.toggle_bookmark(index),
+            None => {
+                self.info = Some("no assistant message to bookmark".to_string());
+                Vec::new()
+            }
+        }
+    }
+
+    fn toggle_bookmark(&mut self, index: usize) -> Vec<Effect> {
+        if index >= self.messages.len() {
+            return Vec::new();
+        }
+        if let Some(position) = self.bookmarks.iter().position(|value| *value == index) {
+            self.bookmarks.remove(position);
+            self.bookmark_cursor = 0;
+            self.info = Some(format!("removed bookmark on message {}", index + 1));
+            return vec![Effect::RemoveBookmark {
+                message_index: index,
+            }];
+        }
+        self.bookmarks.push(index);
+        self.bookmarks.sort_unstable();
+        self.bookmark_cursor = 0;
+        let label: String = self.messages[index]
+            .text()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(48)
+            .collect();
+        self.info = Some(format!("bookmarked message {}", index + 1));
+        vec![Effect::AddBookmark {
+            message_index: index,
+            label,
+        }]
+    }
+
+    fn jump_next_bookmark(&mut self) -> Vec<Effect> {
+        let valid: Vec<usize> = self
+            .bookmarks
+            .iter()
+            .copied()
+            .filter(|index| *index < self.messages.len())
+            .collect();
+        if valid.is_empty() {
+            self.info = Some("no bookmarks in this transcript (b to add one)".to_string());
+            return Vec::new();
+        }
+        let position = self.bookmark_cursor % valid.len();
+        let index = valid[position];
+        self.bookmark_cursor = position + 1;
+        self.jump_target = Some(index);
+        self.scroll_from_bottom = 0;
+        self.focus = Focus::Transcript;
+        self.info = Some(format!(
+            "bookmark {}/{} · message {}",
+            position + 1,
+            valid.len(),
+            index + 1
+        ));
+        Vec::new()
     }
 
     fn copy_last_reply(&mut self) {
@@ -2755,6 +2892,7 @@ impl TuiState {
             || self.memory_overlay.is_some()
             || self.permissions_overlay.is_some()
             || self.theme_editor.is_some()
+            || self.image_overlay.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -2769,7 +2907,7 @@ impl TuiState {
 
     pub fn copy_blocks(&self) -> Vec<CopyBlock> {
         let mut blocks = Vec::new();
-        for message in &self.messages {
+        for (message_index, message) in self.messages.iter().enumerate() {
             for part in &message.parts {
                 match part {
                     Part::Text(text) => {
@@ -2777,6 +2915,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: role_label_for_copy(message.role),
                                 text: text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2785,6 +2924,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: "thinking".to_string(),
                                 text: text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2793,6 +2933,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: format!("tool:{}", call.name),
                                 text: call.output.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2801,6 +2942,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: format!("subagent:{}", subagent.id),
                                 text: subagent.text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -3318,6 +3460,10 @@ impl TuiState {
                 self.jump_target = Some(index);
                 self.scroll_from_bottom = 0;
                 self.focus = Focus::Transcript;
+            }
+            AppEvent::SessionBookmarks(indices) => {
+                self.bookmarks = indices;
+                self.bookmark_cursor = 0;
             }
             AppEvent::PrCreated {
                 url,
@@ -4038,6 +4184,13 @@ impl TuiState {
         if self.theme_editor.is_some() {
             return self.handle_theme_editor_key(key);
         }
+        if self.image_overlay.is_some() {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+                self.image_overlay = None;
+                self.image_placement = None;
+            }
+            return Vec::new();
+        }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
         }
@@ -4519,6 +4672,8 @@ impl TuiState {
             KeyCode::Char('G') => self.follow_tail(),
             KeyCode::Char('j') => self.scroll_down(1),
             KeyCode::Char('k') => self.scroll_up(1),
+            KeyCode::Char('b') => return self.toggle_latest_bookmark(),
+            KeyCode::Char('B') => return self.jump_next_bookmark(),
             KeyCode::Char('[') => {
                 self.cycle_selection(false);
             }
@@ -4626,6 +4781,63 @@ impl TuiState {
         }
         self.onboarding = Some(onboarding);
         Vec::new()
+    }
+
+    pub fn open_image_overlay(&mut self, attachments: Vec<std::path::PathBuf>) {
+        if self.image_protocol == crate::canvas::ImageProtocol::Off {
+            self.messages.push(Message::new(
+                Role::System,
+                "inline images need a kitty or sixel terminal (set TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel to override)".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return;
+        }
+        let Some(path) = attachments.last() else {
+            self.messages.push(Message::new(
+                Role::System,
+                "no image attached — add one with @path.png or Ctrl+V".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return;
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("cannot read {}: {err}", path.display()),
+                ));
+                self.scroll_from_bottom = 0;
+                return;
+            }
+        };
+        match tipple_term::png_dimensions(&bytes) {
+            Some((width, height)) => {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("image")
+                    .to_string();
+                self.image_overlay = Some(ImageOverlay {
+                    path: path.display().to_string(),
+                    name,
+                    width,
+                    height,
+                    bytes: bytes.len(),
+                });
+                self.image_placement = None;
+            }
+            None => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "only PNG images can be previewed inline ({})",
+                        path.display()
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+        }
     }
 
     pub fn open_theme_editor(&mut self) {
@@ -5104,6 +5316,16 @@ impl TuiState {
                     return self.explain_text(&text);
                 }
             }
+            KeyCode::Char('b') => {
+                if let Some((low, _)) = self.visual_range() {
+                    let blocks = self.copy_blocks();
+                    if let Some(block) = blocks.get(low) {
+                        let index = block.message_index;
+                        self.visual = None;
+                        return self.toggle_bookmark(index);
+                    }
+                }
+            }
             _ => {}
         }
         Vec::new()
@@ -5391,6 +5613,83 @@ impl TuiState {
             }
             return Vec::new();
         }
+        if let Some(mut buffer) = self.session_tagging.clone() {
+            match key.code {
+                KeyCode::Esc => self.session_tagging = None,
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    self.session_tagging = Some(buffer);
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    if buffer.chars().count() < 120 {
+                        buffer.push(ch);
+                    }
+                    self.session_tagging = Some(buffer);
+                }
+                KeyCode::Enter => {
+                    self.session_tagging = None;
+                    if selected == 0 {
+                        return Vec::new();
+                    }
+                    let tags: Vec<String> = buffer
+                        .split(|ch: char| ch == ',' || ch.is_whitespace())
+                        .map(|tag| tag.trim().trim_start_matches('#').to_string())
+                        .filter(|tag| !tag.is_empty())
+                        .collect();
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.tags = tags.clone();
+                        return vec![Effect::SetSessionTags {
+                            id: entry.id.clone(),
+                            tags,
+                        }];
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
+        if let Some(mut buffer) = self.session_folder_edit.clone() {
+            match key.code {
+                KeyCode::Esc => self.session_folder_edit = None,
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    self.session_folder_edit = Some(buffer);
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    if buffer.chars().count() < 80 {
+                        buffer.push(ch);
+                    }
+                    self.session_folder_edit = Some(buffer);
+                }
+                KeyCode::Enter => {
+                    self.session_folder_edit = None;
+                    if selected == 0 {
+                        return Vec::new();
+                    }
+                    let folder = buffer.trim().to_string();
+                    let folder = if folder.is_empty() {
+                        None
+                    } else {
+                        Some(folder)
+                    };
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.folder = folder.clone();
+                        return vec![Effect::SetSessionFolder {
+                            id: entry.id.clone(),
+                            folder,
+                        }];
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
         if let Some(mut buffer) = self.session_rename.clone() {
             match key.code {
                 KeyCode::Esc => {
@@ -5454,9 +5753,42 @@ impl TuiState {
             KeyCode::Esc => {
                 self.session_picker = None;
                 self.session_rename = None;
+                self.session_tagging = None;
+                self.session_folder_edit = None;
                 self.session_search.clear();
                 self.session_search_results.clear();
                 self.session_import = None;
+            }
+            KeyCode::Char('p') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.pinned = !entry.pinned;
+                        let pinned = entry.pinned;
+                        self.info = Some(if pinned {
+                            format!("pinned session {}", entry.id)
+                        } else {
+                            format!("unpinned session {}", entry.id)
+                        });
+                        return vec![Effect::SetSessionPinned {
+                            id: entry.id.clone(),
+                            pinned,
+                        }];
+                    }
+                }
+            }
+            KeyCode::Char('t') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get(selected - 1) {
+                        self.session_tagging = Some(entry.tags.join(" "));
+                    }
+                }
+            }
+            KeyCode::Char('f') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get(selected - 1) {
+                        self.session_folder_edit = Some(entry.folder.clone().unwrap_or_default());
+                    }
+                }
             }
             KeyCode::Char('e') => {
                 if selected > 0 {
@@ -5724,6 +6056,8 @@ impl TuiState {
             Some((name, rest)) => (name, rest.trim()),
             None => (input, ""),
         };
+        let attachments =
+            crate::mentions::image_attachment_paths(&self.input, std::path::Path::new(&self.cwd));
         self.input.clear();
         self.cursor = 0;
         self.palette_selected = 0;
@@ -5974,6 +6308,9 @@ impl TuiState {
                     format!("unknown theme `{}` (available: {available})", argument),
                 ));
                 return Vec::new();
+            }
+            "/images" => {
+                self.open_image_overlay(attachments);
             }
             "/mouse" => {
                 self.mouse_enabled = !self.mouse_enabled;
@@ -7563,6 +7900,65 @@ mod tests {
     }
 
     #[test]
+    fn images_command_previews_attached_png_and_closes_on_escape() {
+        let root = std::env::temp_dir().join(format!("tipple-images-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut png = vec![0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&640u32.to_be_bytes());
+        png[20..24].copy_from_slice(&480u32.to_be_bytes());
+        let path = root.join("shot.png");
+        std::fs::write(&path, &png).unwrap();
+        std::fs::write(root.join("clip.gif"), b"GIF89a").unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        state.image_protocol = crate::canvas::ImageProtocol::Kitty;
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("no image attached"));
+        state.input = "@shot.png".to_string();
+        state.execute_command("/images");
+        let overlay = state.image_overlay.as_ref().expect("overlay");
+        assert_eq!(overlay.name, "shot.png");
+        assert_eq!(overlay.width, 640);
+        assert_eq!(overlay.height, 480);
+        assert_eq!(overlay.bytes, 24);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.image_overlay.is_none());
+        state.input = "@clip.gif".to_string();
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("only PNG images"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn images_command_reports_unsupported_terminals() {
+        let mut state = TuiState::new();
+        state.image_protocol = crate::canvas::ImageProtocol::Off;
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("kitty or sixel terminal"));
+    }
+
+    #[test]
     fn palette_lists_theme_editor_action() {
         let state = TuiState::new();
         let items = state.command_palette_items();
@@ -7617,6 +8013,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,
@@ -7690,6 +8089,81 @@ mod tests {
         assert!(copied.contains("tool output"));
         assert!(copied.contains("second block"));
         assert_eq!(state.take_clipboard(), None);
+    }
+
+    #[test]
+    fn session_picker_pin_tag_and_folder_edits_emit_effects() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "s1".to_string(),
+            title: Some("Fix".to_string()),
+            model: "m".to_string(),
+            messages: 1,
+            updated_at: 10,
+            tags: vec!["bug".to_string()],
+            pinned: false,
+            folder: None,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let effects = state.apply(key(KeyCode::Char('p')));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionPinned {
+                id: "s1".to_string(),
+                pinned: true
+            }]
+        );
+        assert!(state.sessions[0].pinned);
+        state.apply(key(KeyCode::Char('t')));
+        assert_eq!(state.session_tagging.as_deref(), Some("bug"));
+        typed(&mut state, " shell");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionTags {
+                id: "s1".to_string(),
+                tags: vec!["bug".to_string(), "shell".to_string()]
+            }]
+        );
+        state.apply(key(KeyCode::Char('f')));
+        typed(&mut state, "release");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionFolder {
+                id: "s1".to_string(),
+                folder: Some("release".to_string())
+            }]
+        );
+        assert_eq!(state.sessions[0].folder.as_deref(), Some("release"));
+    }
+
+    #[test]
+    fn transcript_bookmarks_toggle_and_jump() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first reply".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("second reply".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Tab));
+        let effects = state.apply(key(KeyCode::Char('b')));
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::AddBookmark { message_index, label })
+                if *message_index == 1 && label.contains("second reply")
+        ));
+        assert_eq!(state.bookmarks, vec![1]);
+        let effects = state.apply(key(KeyCode::Char('B')));
+        assert!(effects.is_empty());
+        assert_eq!(state.jump_target, Some(1));
+        let effects = state.apply(key(KeyCode::Char('b')));
+        assert_eq!(effects, vec![Effect::RemoveBookmark { message_index: 1 }]);
+        assert!(state.bookmarks.is_empty());
     }
 
     #[test]
@@ -7850,6 +8324,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_id = "abc".to_string();
         assert_eq!(state.session_title().as_deref(), Some("Fix compile"));
@@ -7889,6 +8366,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,
@@ -8301,6 +8781,9 @@ mod tests {
             model: "m".to_string(),
             messages: 1,
             updated_at: 1,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         assert_eq!(state.terminal_title(), "TippleTree · Cache pass");
     }
@@ -8526,6 +9009,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 0,
@@ -8604,6 +9090,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,

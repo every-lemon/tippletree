@@ -74,7 +74,32 @@ pub struct PluginHook {
     pub timeout: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginTool {
+    pub name: String,
+    pub description: String,
+    pub wasm: String,
+    #[serde(default)]
+    pub input_schema: Option<toml::Value>,
+    #[serde(default = "default_tool_timeout")]
+    pub timeout_ms: u64,
+}
+
+fn default_tool_timeout() -> u64 {
+    5000
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginToolSpec {
+    pub plugin: String,
+    pub name: String,
+    pub description: String,
+    pub wasm_path: PathBuf,
+    pub input_schema: Option<serde_json::Value>,
+    pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginManifest {
     pub name: String,
     pub version: String,
@@ -84,6 +109,8 @@ pub struct PluginManifest {
     pub skills: Option<String>,
     #[serde(default)]
     pub hooks: Vec<PluginHook>,
+    #[serde(default)]
+    pub tools: Vec<PluginTool>,
 }
 
 impl PluginManifest {
@@ -120,6 +147,21 @@ impl PluginManifest {
             safe_relative_path("hook command", &hook.command)?;
             if hook.timeout == 0 {
                 return Err("hook timeout must be at least 1 ms".to_string());
+            }
+        }
+        for tool in &self.tools {
+            validate_extension_name("tool", &tool.name)?;
+            if tool.description.trim().is_empty() {
+                return Err(format!("tool `{}` needs a description", tool.name));
+            }
+            safe_relative_path("wasm", &tool.wasm)?;
+            if tool.timeout_ms == 0 {
+                return Err("tool timeout must be at least 1 ms".to_string());
+            }
+            if let Some(schema) = &tool.input_schema {
+                if !schema.is_table() {
+                    return Err(format!("tool `{}` input_schema must be a table", tool.name));
+                }
             }
         }
         Ok(())
@@ -218,6 +260,44 @@ pub fn effective_hooks(hooks: &crate::HooksConfig, config_dir: &Path) -> crate::
     let mut combined = hooks.clone();
     combined.entries.extend(plugin_hooks(config_dir));
     combined
+}
+
+pub fn plugin_tool_specs(config_dir: &Path) -> Vec<PluginToolSpec> {
+    let registry = InstallRegistry::load(config_dir);
+    let mut specs = Vec::new();
+    for (name, record) in &registry.plugins {
+        if !record.enabled {
+            continue;
+        }
+        let plugin_dir = config_dir.join(PLUGINS_DIR).join(name);
+        let Ok(manifest) = PluginManifest::load(&plugin_dir) else {
+            continue;
+        };
+        if manifest.name != *name {
+            continue;
+        }
+        for tool in &manifest.tools {
+            let Ok(wasm_path) = resolve_within(&plugin_dir, "wasm", &tool.wasm) else {
+                continue;
+            };
+            if !wasm_path.is_file() {
+                continue;
+            }
+            let input_schema = tool
+                .input_schema
+                .as_ref()
+                .and_then(|value| serde_json::to_value(value).ok());
+            specs.push(PluginToolSpec {
+                plugin: name.clone(),
+                name: tool.name.clone(),
+                description: tool.description.clone(),
+                wasm_path,
+                input_schema,
+                timeout_ms: tool.timeout_ms,
+            });
+        }
+    }
+    specs
 }
 
 pub fn plugin_hooks(config_dir: &Path) -> Vec<HookEntry> {

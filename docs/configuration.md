@@ -459,6 +459,19 @@ previous theme. The saved file is a plain token table, so it can be shared by
 copying it into another machine's user themes folder or into
 `.tippletree/themes/` for a project.
 
+### Inline images
+
+The TUI previews attached PNG images inline through the terminal's graphics
+protocol: kitty graphics (kitty, Ghostty, WezTerm, or any `*kitty*` `TERM`)
+or sixel (foot, mlterm, yaft, or a `*sixel*` `TERM`). Attach an image with
+`@shot.png` or `Ctrl+V`, then run `/images` to open the preview overlay; the
+overlay shows the file name, dimensions, size, and detected protocol, and
+`Esc` closes it. Only PNG images can be previewed inline: the kitty path
+transmits the PNG bytes directly and the sixel path decodes 8-bit
+non-interlaced PNG in-tree and quantises it to a 216-colour cube. Override
+detection with `TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel|off` (or the
+`TIPPLETREE_` alias).
+
 ### `[providers.<name>]`
 
 One table per provider. Known providers: `anthropic`, `openai`,
@@ -814,6 +827,22 @@ See [review.md](review.md#second-opinion-review-gate) for controls.
 See [subagents.md](subagents.md) for child sessions, permissions, events, and
 CLI usage.
 
+### `[policy]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `preset` | string | `balanced` | `strict`, `balanced`, or `yolo` posture applied when config loads |
+
+See [policy.md](policy.md) for what each preset changes.
+
+### `[audit]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | append every tool call and its decision to the audit log |
+| `path` | string | state dir `audit/tool-calls.jsonl` | where the JSONL audit log is written |
+
+See [policy.md](policy.md#tool-call-audit-log) and `tipple audit log`.
 ### `[teams.<name>]`
 
 | Key | Type | Default | Meaning |
@@ -1027,6 +1056,21 @@ desktop client shows the resolution; the approval link and the phone page are
 served by the same `--web` server, so the phone must be able to reach
 `public_url`. Push delivery uses the `curl` binary.
 
+### `[changelog]`
+
+Changelog generation for `tipple changelog`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `file` | string | `"CHANGELOG.md"` | changelog file `tipple changelog --write` prepends to |
+| `repo_url` | string | unset | base repository URL used to link `(#123)` pull request numbers |
+
+```toml
+[changelog]
+file = "CHANGELOG.md"
+repo_url = "https://github.com/every-lemon/tippletree"
+```
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |
@@ -1100,5 +1144,6 @@ Read the diff and report concrete issues.
 | `TIPPLETREE_SECRETS_FILE` | path of the fallback `secrets.toml` file |
 | `TIPPLETREE_MOUSE=0` | disable mouse capture for this run |
 | `TIPPLETREE_ANIMATIONS=0` | reduced motion for this run |
+| `TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel|off` (or `TIPPLETREE_IMAGE_PROTOCOL`) | force or disable inline image protocol detection |
 | `TIPPLE_TREE_THEME=<name>` (or `TIPPLETREE_THEME`) | TUI theme override (same as `--theme`) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` | change where config and state are read and written |

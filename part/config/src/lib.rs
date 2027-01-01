@@ -36,8 +36,9 @@ pub use install::{
     set_plugin_enabled, update_skill, InstalledPluginOutcome, InstalledSkillOutcome, PluginSummary,
 };
 pub use plugins::{
-    effective_hooks, plugin_hooks, InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook,
-    PluginManifest, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+    effective_hooks, plugin_hooks, plugin_tool_specs, InstallRegistry, InstalledPlugin,
+    InstalledSkill, PluginHook, PluginManifest, PluginTool, PluginToolSpec, MANIFEST_FILE,
+    PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
@@ -611,6 +612,102 @@ impl TeamConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyPreset {
+    Strict,
+    Balanced,
+    Yolo,
+}
+
+impl Default for PolicyPreset {
+    fn default() -> Self {
+        Self::Balanced
+    }
+}
+
+impl PolicyPreset {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "strict" => Some(Self::Strict),
+            "balanced" => Some(Self::Balanced),
+            "yolo" => Some(Self::Yolo),
+            _ => None,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::Balanced => "balanced",
+            Self::Yolo => "yolo",
+        }
+    }
+
+    pub fn describe(&self) -> &'static str {
+        match self {
+            Self::Strict => "every mutating or network tool asks first, safeguard runs in strict mode, autonomous subagents and auto-PR are off",
+            Self::Balanced => "read-only tools run freely, mutating and network tools ask, safeguard standard",
+            Self::Yolo => "tools run without asking; safeguard still blocks offensive security work",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyConfig {
+    pub preset: PolicyPreset,
+}
+
+impl PolicyConfig {
+    pub fn apply(&self, config: &mut Config) {
+        match self.preset {
+            PolicyPreset::Balanced => {}
+            PolicyPreset::Strict => {
+                config.tools.default = Permission::Ask;
+                for tool in [
+                    "shell",
+                    "write",
+                    "edit",
+                    "apply_patch",
+                    "background_jobs",
+                    "git_commit",
+                    "pr_create",
+                    "issue_create",
+                ] {
+                    config
+                        .tools
+                        .permissions
+                        .entry(tool.to_string())
+                        .or_insert(Permission::Ask);
+                }
+                config.safeguard.mode = "strict".to_string();
+                config.subagents.enabled = false;
+                config.auto_pr.enabled = false;
+            }
+            PolicyPreset::Yolo => {
+                config.tools.default = Permission::Allow;
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuditLogConfig {
+    pub enabled: bool,
+    pub path: Option<String>,
+}
+
+impl Default for AuditLogConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionsConfig {
@@ -973,6 +1070,22 @@ impl Default for ApprovalPushConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ChangelogConfig {
+    pub file: String,
+    pub repo_url: Option<String>,
+}
+
+impl Default for ChangelogConfig {
+    fn default() -> Self {
+        Self {
+            file: "CHANGELOG.md".to_string(),
+            repo_url: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
     pub repo: Option<String>,
@@ -1210,9 +1323,12 @@ pub struct Config {
     pub ci_watch: CiWatchConfig,
     pub commit: CommitConfig,
     pub approval_push: ApprovalPushConfig,
+    pub changelog: ChangelogConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
+    pub policy: PolicyConfig,
+    pub audit: AuditLogConfig,
     pub remote: RemoteConfig,
     pub semantic_search: SemanticSearchConfig,
     #[serde(default)]
@@ -1244,9 +1360,12 @@ impl Default for Config {
             ci_watch: CiWatchConfig::default(),
             commit: CommitConfig::default(),
             approval_push: ApprovalPushConfig::default(),
+            changelog: ChangelogConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
+            policy: PolicyConfig::default(),
+            audit: AuditLogConfig::default(),
             remote: RemoteConfig::default(),
             semantic_search: SemanticSearchConfig::default(),
             keys: BTreeMap::new(),
@@ -1893,6 +2012,50 @@ mod tests {
         assert_eq!(critic.agent, "general");
         assert_eq!(critic.model.as_deref(), Some("claude-haiku-4-5"));
         assert_eq!(critic.max_turns, Some(3));
+    }
+
+    #[test]
+    fn policy_presets_apply_baseline() {
+        let mut config = Config::default();
+        assert_eq!(config.policy.preset, PolicyPreset::Balanced);
+        assert_eq!(config.safeguard.mode, "standard");
+        config
+            .tools
+            .permissions
+            .insert("write".to_string(), Permission::Allow);
+        config.policy.preset = PolicyPreset::Strict;
+        let policy = config.policy.clone();
+        policy.apply(&mut config);
+        assert_eq!(config.safeguard.mode, "strict");
+        assert!(!config.subagents.enabled);
+        assert!(!config.auto_pr.enabled);
+        assert_eq!(
+            config.tools.permissions.get("write"),
+            Some(&Permission::Allow)
+        );
+        assert_eq!(
+            config.tools.permissions.get("shell"),
+            Some(&Permission::Ask)
+        );
+
+        let mut yolo = Config::default();
+        yolo.policy.preset = PolicyPreset::Yolo;
+        let policy = yolo.policy.clone();
+        policy.apply(&mut yolo);
+        assert_eq!(yolo.tools.default, Permission::Allow);
+        assert_eq!(yolo.safeguard.mode, "standard");
+        assert!(yolo.subagents.enabled);
+
+        let parsed = parse(
+            "[policy]\npreset = \"strict\"\n\n[audit]\npath = \"/tmp/audit.jsonl\"\n",
+            std::path::Path::new("test.toml"),
+        )
+        .unwrap();
+        assert_eq!(parsed.policy.preset, PolicyPreset::Strict);
+        assert!(parsed.audit.enabled);
+        assert_eq!(parsed.audit.path.as_deref(), Some("/tmp/audit.jsonl"));
+        assert_eq!(PolicyPreset::parse("YOLO"), Some(PolicyPreset::Yolo));
+        assert_eq!(PolicyPreset::parse("bogus"), None);
     }
 
     #[test]
