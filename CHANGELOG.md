@@ -532,6 +532,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- The slash palette executes the highlighted full command when Enter is pressed on a partial filter (for example `/he` runs `/help`) and keeps typed arguments for commands that take them.
 - Concurrent tool approval requests are queued instead of overwriting the approval overlay; answering one shows the next pending request in turn, and Ctrl+C cancels the turn and clears queued prompts.
 - Notifications and sound: the TUI sends an OSC 777 desktop notification and
   rings the terminal bell when a long turn finishes or a tool approval is

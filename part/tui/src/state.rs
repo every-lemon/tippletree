@@ -6195,15 +6195,23 @@ impl TuiState {
             }
             KeyCode::Enter => {
                 if let Some((name, _)) = matches.get(self.palette_index()) {
-                    if is_builtin_command(name) {
-                        let input = self.input.trim().to_string();
-                        return self.execute_command(&input);
-                    }
                     let input = self.input.trim().to_string();
+                    let command_line = if input
+                        .split_once(char::is_whitespace)
+                        .map(|(_, args)| !args.trim().is_empty())
+                        .unwrap_or(false)
+                    {
+                        input
+                    } else {
+                        name.clone()
+                    };
+                    if is_builtin_command(name) {
+                        return self.execute_command(&command_line);
+                    }
                     self.input.clear();
                     self.cursor = 0;
                     self.palette_selected = 0;
-                    return vec![Effect::SubmitTemplate(input)];
+                    return vec![Effect::SubmitTemplate(command_line)];
                 }
                 let input = self.input.trim().to_string();
                 if input
@@ -7556,6 +7564,18 @@ mod tests {
         assert_eq!(state.palette_matches()[0].0, "/help");
         state.apply(key(KeyCode::Tab));
         assert_eq!(state.input, "/help");
+    }
+
+    #[test]
+    fn palette_enter_runs_selected_partial_command() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/he");
+        assert!(state.palette_active());
+        assert_eq!(state.palette_matches()[0].0, "/help");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.help_open);
+        assert!(state.input.is_empty());
     }
 
     #[test]
