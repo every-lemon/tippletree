@@ -29,6 +29,23 @@ pub fn composer_height(state: &TuiState) -> u16 {
     (lines + chip + 3).clamp(4, 9)
 }
 
+fn composer_height_for(state: &TuiState, area_width: u16) -> u16 {
+    let inner_width = area_width.saturating_sub(2) as usize;
+    let rows = composer_layout(&state.input, state.cursor, inner_width)
+        .0
+        .len()
+        .max(1) as u16;
+    let chip =
+        if crate::mentions::image_attachment_paths(&state.input, std::path::Path::new(&state.cwd))
+            .is_empty()
+        {
+            0
+        } else {
+            1
+        };
+    (rows + chip + 3).clamp(4, 9)
+}
+
 pub fn layout(
     area: Rect,
     composer_height: u16,
@@ -87,7 +104,7 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     }
     let rects = layout(
         area,
-        composer_height(state),
+        composer_height_for(state, area.width),
         state.sidebar_open,
         state.sidebar_width,
     );
@@ -5351,6 +5368,17 @@ mod tests {
         state.cursor = state.input.chars().count();
         let text = render(&mut state, 30, 24);
         assert!(text.contains("TAIL"));
+    }
+
+    #[test]
+    fn composer_height_grows_for_wrapped_rows() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.input = "a".repeat(100);
+        state.cursor = state.input.chars().count();
+        assert_eq!(composer_height(&state), 4);
+        assert_eq!(composer_height_for(&state, 40), 6);
+        assert_eq!(composer_height_for(&state, 120), 4);
     }
 
     #[test]
