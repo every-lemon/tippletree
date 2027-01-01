@@ -1568,6 +1568,11 @@ When no `[sync] remote` is configured but a sync hub is (`tipple sync connect`),
 `tipple sync` downloads then uploads, and `status` reports pending uploads and
 downloads against the hub. A configured git remote always wins.
 
+Project memory (`.tippletree/memory.md` at the repository root) is synced too,
+as the record `projects/<project>/memory.md` where `<project>` is the
+repository directory name in kebab-case, so the same project shares its memory
+across machines without mixing it with another project's.
+
 ### Sync hub: `tipple sync serve`, `connect`, `upload`, `download`
 
 A machine can act as the sync hub for other machines.
