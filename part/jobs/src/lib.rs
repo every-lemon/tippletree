@@ -625,6 +625,7 @@ mod tests {
     #[test]
     fn tail_and_tail_after_respect_offsets_and_caps() {
         let (_root, registry) = registry("tail");
+        fs::create_dir_all(registry.root()).unwrap();
         fs::write(registry.log_path("job-tail"), "0123456789").unwrap();
         assert_eq!(registry.tail("job-tail", 4).unwrap(), "6789");
         assert_eq!(registry.tail("job-tail", 100).unwrap(), "0123456789");
