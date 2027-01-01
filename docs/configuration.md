@@ -350,6 +350,18 @@ permission = "allow"
 
 See [snapshots.md](snapshots.md).
 
+#### Lint and coverage: `[tools.lint]` and `[tools.coverage]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `lint.auto_after_edit` | bool | `false` | append lint issues to `write`/`edit`/`apply_patch` results |
+| `lint.command` | string | `""` | override the auto-detected linter command |
+| `lint.timeout` | milliseconds | `120000` | linter timeout |
+| `coverage.command` | string | `""` | override the auto-detected coverage command |
+| `coverage.timeout` | milliseconds | `120000` | coverage run timeout |
+
+See [quality.md](quality.md).
+
 ### `[mcp.<name>]`
 
 MCP servers are keyed by name directly under `[mcp]` (the older

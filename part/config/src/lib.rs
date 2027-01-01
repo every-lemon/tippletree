@@ -247,6 +247,40 @@ impl Default for SnapshotConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct LintConfig {
+    pub auto_after_edit: bool,
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for LintConfig {
+    fn default() -> Self {
+        Self {
+            auto_after_edit: false,
+            command: String::new(),
+            timeout: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoverageConfig {
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for CoverageConfig {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            timeout: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -255,6 +289,8 @@ pub struct ToolsConfig {
     pub web_search: WebSearchConfig,
     pub diagnostics: DiagnosticsConfig,
     pub snapshot: SnapshotConfig,
+    pub lint: LintConfig,
+    pub coverage: CoverageConfig,
 }
 
 impl Default for ToolsConfig {
@@ -267,6 +303,8 @@ impl Default for ToolsConfig {
             web_search: WebSearchConfig::default(),
             diagnostics: DiagnosticsConfig::default(),
             snapshot: SnapshotConfig::default(),
+            lint: LintConfig::default(),
+            coverage: CoverageConfig::default(),
         }
     }
 }
