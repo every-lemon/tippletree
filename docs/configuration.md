@@ -19,6 +19,8 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |
 | `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
 | `$XDG_STATE_HOME/tippletree/usage/ledger.jsonl` | usage ledger with one record per model turn (provider, model, tokens, cost) |
+| `$XDG_STATE_HOME/tippletree/jobs/` | background job records and output logs (override with `TIPPLE_JOBS_DIR`) |
+| `$XDG_STATE_HOME/tippletree/safeguard/audit.jsonl` | Safeguard audit log of blocks, confirmations, and overrides (override with `TIPPLE_SAFEGUARD_LOG`) |
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
@@ -184,7 +186,7 @@ Actions: `quit`, `command_palette`, `new_tab`, `close_tab`, `next_tab`,
 `prev_tab`, `toggle_sidebar`, `cycle_agent`, `copy_last_reply`, `find`,
 `workspace_search`, `settings`, `clear_transcript`, `focus_toggle`,
 `expand_reasoning`, `expand_tools`, `expand_subagents`, `visual_mode`,
-`copy_code`, `help`, `files_tab`, `diff_tab`, `todo_tab`, `usage_tab`, and
+`copy_code`, `help`, `files_tab`, `diff_tab`, `todo_tab`, `usage_tab`, `git_tab`, `jobs_tab`, and
 `open_file`. `tipple keys` lists the effective chords and `tipple keys set
 <action> <chord>` writes one to config.
 

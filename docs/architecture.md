@@ -12,7 +12,8 @@ core, config
    ├── session
    └── tools        (config, sandbox, provider)
           └── loop (config, provider, tools, sandbox, session)
-                 └── cli, tui
+                 └── cli, tui, server
+jobs (config)
 updater (standalone)
 ```
 
@@ -35,6 +36,9 @@ updater (standalone)
 - **`part/loop`** — `AgentLoop`, event stream, compaction, lifecycle hooks,
   subagent tool, git context snapshots, model fallback, auto-continue, and
   session title generation.
+- **`part/jobs`** — background job registry: detached shell processes that
+  outlive a turn, file-per-job records plus output logs under the state dir,
+  status reconciliation, output tailing, wait, and process-group kill.
 - **`part/session`** — JSONL session store, resume/fork, usage and cost
   persistence, compaction snapshots, image references, titles, and custom
   events.

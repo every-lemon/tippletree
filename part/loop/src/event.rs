@@ -105,4 +105,11 @@ pub enum AgentEvent {
     Error {
         message: String,
     },
+    SafeguardBlocked {
+        rule: String,
+        category: String,
+        message: String,
+        decision: String,
+        tool: Option<String>,
+    },
 }

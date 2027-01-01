@@ -171,7 +171,12 @@ pub fn apply_agent_instructions(
 }
 
 pub fn loop_config(provider: &str, model: &str, max_turns: usize) -> LoopConfig {
-    LoopConfig::for_provider(provider, model).with_max_turns(max_turns.max(1))
+    LoopConfig::for_provider(provider, model)
+        .with_max_turns(max_turns.max(1))
+        .with_safeguard(
+            &tipple_config::SafeguardConfig::default(),
+            tipple_safeguard::ConfirmerRef::new(Arc::new(crate::safeguard_commands::CliConfirmer)),
+        )
 }
 
 fn compact_input(input: &serde_json::Value) -> String {
@@ -228,6 +233,9 @@ pub fn format_subagent_status(subagent_id: &str, event: &AgentEvent) -> Option<S
             ))
         }
         AgentEvent::Error { message } => Some(format!("[{subagent_id}] error: {}", first_line(message, 160))),
+        AgentEvent::SafeguardBlocked { rule, decision, .. } => {
+            Some(format!("[{subagent_id}] safeguard {decision}: {rule}"))
+        }
         AgentEvent::ModelFallback { from, to, .. } => {
             Some(format!("[{subagent_id}] fallback: {from} → {to}"))
         }
@@ -451,13 +459,34 @@ pub async fn stream_agent_with_history_cancel(
                 AgentEvent::Error { .. } => {
                     saw_error = true;
                 }
+                AgentEvent::SafeguardBlocked {
+                    rule,
+                    decision,
+                    message,
+                    ..
+                } => {
+                    if decision == "block" {
+                        exit_code = 2;
+                    }
+                    if !json {
+                        let _ = writeln!(
+                            err,
+                            "safeguard {decision} ({rule}): {}",
+                            first_line(&message, 240)
+                        );
+                    }
+                }
                 AgentEvent::LongSessionUpdate { .. } => {}
             }
         }
         if let AgentEvent::Error { message } = &event {
             let friendly = tipple_tui::errors::classify_error(message, Some(&provider_name));
             let _ = friendly.class.exit_code();
-            exit_code = friendly.class.exit_code();
+            if message.contains("TippleTree Safeguard") {
+                exit_code = 2;
+            } else {
+                exit_code = friendly.class.exit_code();
+            }
             if !json {
                 let _ = writeln!(err, "error: {}", friendly.one_line());
                 if verbose && !friendly.raw.trim().is_empty() {

@@ -224,6 +224,8 @@ impl SubagentTool {
         child.subagents_enabled = false;
         child.fallback_models = self.effective_fallbacks();
         child.roles = Some(self.effective_roles());
+        child.safeguard = self.config.safeguard.clone();
+        child.safeguard_confirmer = self.config.safeguard_confirmer.clone();
         child
     }
 }

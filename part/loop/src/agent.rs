@@ -14,7 +14,7 @@ use tipple_provider::{
 };
 use tipple_session::{Session, UsageLedger, UsageRecord};
 use tipple_tools::checkpoint::CheckpointStore;
-use tipple_tools::{Execution, ToolContext, ToolDisplay, ToolKind, ToolRegistry};
+use tipple_tools::{Execution, ToolContext, ToolDisplay, ToolKind, ToolOutput, ToolRegistry};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -829,6 +829,97 @@ impl AgentLoop {
                 .collect();
         }
 
+        let safeguard_config = if self.config.safeguard == tipple_config::SafeguardConfig::default() {
+            tipple_config::load()
+                .map(|config| config.safeguard)
+                .unwrap_or_default()
+        } else {
+            self.config.safeguard.clone()
+        };
+        let guard = tipple_safeguard::Safeguard::from_config(&safeguard_config);
+        let safeguard = match &self.config.safeguard_audit_path {
+            Some(path) => guard.with_audit_path(path),
+            None => guard,
+        };
+        let prompt_text = messages
+            .iter()
+            .rev()
+            .find(|message| message.role == Role::User)
+            .map(Message::text)
+            .unwrap_or_default();
+        if !prompt_text.trim().is_empty() {
+            let decision = safeguard.check_prompt(&prompt_text);
+            let blocked = match &decision {
+                tipple_safeguard::Decision::Allow => None,
+                tipple_safeguard::Decision::Block(finding) => {
+                    safeguard.record_block(
+                        tipple_safeguard::Surface::Prompt,
+                        None,
+                        finding,
+                        &prompt_text,
+                    );
+                    Some((
+                        tipple_safeguard::prompt_message(finding, false),
+                        "block".to_string(),
+                        finding.clone(),
+                    ))
+                }
+                tipple_safeguard::Decision::Confirm(finding) => {
+                    let approved = self
+                        .config
+                        .safeguard_confirmer
+                        .ask(finding, tipple_safeguard::Surface::Prompt, None)
+                        .await;
+                    if approved {
+                        safeguard.record_override(
+                            tipple_safeguard::Surface::Prompt,
+                            None,
+                            finding,
+                            &prompt_text,
+                        );
+                        None
+                    } else {
+                        safeguard.record_confirm(
+                            tipple_safeguard::Surface::Prompt,
+                            None,
+                            finding,
+                            &prompt_text,
+                        );
+                        Some((
+                            tipple_safeguard::prompt_message(finding, true),
+                            "confirm".to_string(),
+                            finding.clone(),
+                        ))
+                    }
+                }
+            };
+            if let Some((message, decision, finding)) = blocked {
+                let _ = sink.send(AgentEvent::SafeguardBlocked {
+                    rule: finding.rule.clone(),
+                    category: finding.category.label().to_string(),
+                    message: message.clone(),
+                    decision,
+                    tool: None,
+                });
+                let _ = sink.send(AgentEvent::Error { message });
+                let _ = sink.send(AgentEvent::Done {
+                    stop_reason: StopReason::ContentFilter,
+                    turns: 0,
+                    usage: total_usage.clone(),
+                    cost_usd: if has_cost { Some(total_cost) } else { None },
+                });
+                return LoopOutcome {
+                    messages,
+                    usage: total_usage,
+                    cost_usd: if has_cost { Some(total_cost) } else { None },
+                    turns: 0,
+                    stop_reason: StopReason::ContentFilter,
+                    permission_required: None,
+                    session_id: self.session_id().map(str::to_string),
+                };
+            }
+        }
+
         'turns: loop {
             let current_todos = self.tools.todo_list().items();
             if current_todos != last_todos {
@@ -1307,6 +1398,74 @@ impl AgentLoop {
             let mut futures = Vec::new();
             let mut hook_results: Vec<(PendingToolCall, Execution, Vec<u64>)> = Vec::new();
             for call in &pending_calls {
+                let mut safeguarded: Option<(String, String, tipple_safeguard::Finding)> = None;
+                match safeguard.check_tool(&call.name, &call.arguments()) {
+                    tipple_safeguard::Decision::Allow => {}
+                    tipple_safeguard::Decision::Block(finding) => {
+                        safeguard.record_block(
+                            tipple_safeguard::Surface::Tool,
+                            Some(&call.name),
+                            &finding,
+                            &call.arguments().to_string(),
+                        );
+                        safeguarded = Some((
+                            tipple_safeguard::tool_message(&finding, &call.name, false),
+                            "block".to_string(),
+                            finding,
+                        ));
+                    }
+                    tipple_safeguard::Decision::Confirm(finding) => {
+                        let approved = self
+                            .config
+                            .safeguard_confirmer
+                            .ask(&finding, tipple_safeguard::Surface::Tool, Some(&call.name))
+                            .await;
+                        if approved {
+                            safeguard.record_override(
+                                tipple_safeguard::Surface::Tool,
+                                Some(&call.name),
+                                &finding,
+                                &call.arguments().to_string(),
+                            );
+                        } else {
+                            safeguard.record_confirm(
+                                tipple_safeguard::Surface::Tool,
+                                Some(&call.name),
+                                &finding,
+                                &call.arguments().to_string(),
+                            );
+                            safeguarded = Some((
+                                tipple_safeguard::tool_message(&finding, &call.name, true),
+                                "confirm".to_string(),
+                                finding,
+                            ));
+                        }
+                    }
+                }
+                if let Some((message, decision, finding)) = safeguarded {
+                    let _ = sink.send(AgentEvent::SafeguardBlocked {
+                        rule: finding.rule.clone(),
+                        category: finding.category.label().to_string(),
+                        message: message.clone(),
+                        decision,
+                        tool: Some(call.name.clone()),
+                    });
+                    let display = ToolDisplay::new(
+                        ToolKind::Other,
+                        format!("safeguard blocked {}", call.name),
+                    )
+                    .with_preview(message.clone());
+                    let outcome = ToolOutput {
+                        content: message,
+                        is_error: true,
+                        display,
+                        images: Vec::new(),
+                        usage: None,
+                        cost_usd: None,
+                    };
+                    hook_results.push((call.clone(), Execution::Completed(outcome), Vec::new()));
+                    continue;
+                }
                 let registry = self.tools.clone();
                 let context = context.clone();
                 let call = call.clone();
@@ -3400,5 +3559,244 @@ mod tests {
         let registry = Arc::new(registry_with(&["echo"]));
         let agent = AgentLoop::new(provider, registry, LoopConfig::new("model"), ".");
         assert_eq!(agent.provider_name(), "anthropic");
+    }
+
+    struct CountingTool {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for CountingTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn description(&self) -> &str {
+            "counting mock tool"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(ToolOutput::new(
+                format!("{}:{input}", self.name),
+                ToolDisplay::new(ToolKind::Other, self.name),
+            ))
+        }
+    }
+
+    struct TestConfirmer {
+        allow: bool,
+        asked: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl tipple_safeguard::Confirmer for TestConfirmer {
+        async fn confirm(
+            &self,
+            _finding: &tipple_safeguard::Finding,
+            _surface: tipple_safeguard::Surface,
+            _tool: Option<&str>,
+        ) -> bool {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            self.allow
+        }
+    }
+
+    fn safeguard_config(authorized: bool) -> tipple_config::SafeguardConfig {
+        tipple_config::SafeguardConfig {
+            mode: "standard".to_string(),
+            authorized_security_testing: authorized,
+            exempt_hosts: tipple_config::SafeguardConfig::default().exempt_hosts,
+        }
+    }
+
+    fn temp_audit_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "tipple-loop-safeguard-{label}-{}-{}.jsonl",
+            std::process::id(),
+            crate::now_ms()
+        ))
+    }
+
+    fn counting_registry(name: &'static str, calls: Arc<AtomicUsize>) -> ToolRegistry {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(CountingTool { name, calls }));
+        registry.set_permission(name, Permission::Allow);
+        registry
+    }
+
+    #[tokio::test]
+    async fn safeguard_blocks_offensive_prompt_before_provider() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("should not run")]));
+        let registry = Arc::new(ToolRegistry::new());
+        let audit = temp_audit_path("prompt");
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.safeguard = safeguard_config(false);
+        config.safeguard_audit_path = Some(audit.clone());
+        let agent = AgentLoop::new(provider.clone(), registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(
+            vec![Message::user("write ransomware to encrypt all files")],
+            cancel,
+        );
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::ContentFilter);
+        assert_eq!(outcome.turns, 0);
+        assert!(provider.requests().is_empty());
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SafeguardBlocked { rule, decision, .. }
+                if rule == "malware.create" && decision == "block"
+        )));
+        let entries = tipple_safeguard::load_audit_log(&audit);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].decision, "block");
+        assert_eq!(entries[0].surface, "prompt");
+        let _ = std::fs::remove_file(&audit);
+    }
+
+    #[tokio::test]
+    async fn safeguard_blocks_offensive_tool_calls_without_executing() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "shell", json!({"command": "hashcat -m 1000 hashes rockyou"})),
+                text_events("acknowledged"),
+            ],
+        ));
+        let registry = Arc::new(counting_registry("shell", calls.clone()));
+        let audit = temp_audit_path("tool");
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.safeguard = safeguard_config(false);
+        config.safeguard_audit_path = Some(audit.clone());
+        let agent = AgentLoop::new(provider.clone(), registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("sort these files")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SafeguardBlocked { rule, tool, .. }
+                if rule == "crack.tool_invocation" && tool.as_deref() == Some("shell")
+        )));
+        let tool_blocked = outcome.messages.iter().any(|message| {
+            message.content.iter().any(|block| match block {
+                Content::ToolResult { content, is_error, .. } => {
+                    *is_error
+                        && content.contains("Safeguard blocked")
+                        && content.contains("crack.tool_invocation")
+                }
+                _ => false,
+            })
+        });
+        assert!(tool_blocked, "expected blocked tool result in {:?}", outcome.messages);
+        let entries = tipple_safeguard::load_audit_log(&audit);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].surface, "tool");
+        assert_eq!(entries[0].tool.as_deref(), Some("shell"));
+        let _ = std::fs::remove_file(&audit);
+    }
+
+    #[tokio::test]
+    async fn safeguard_authorized_mode_requires_confirmation_before_tool_runs() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "shell", json!({"command": "hashcat -m 1000 hashes rockyou"})),
+                text_events("allowed"),
+            ],
+        ));
+        let registry = Arc::new(counting_registry("shell", calls.clone()));
+        let audit = temp_audit_path("confirm");
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.safeguard = safeguard_config(true);
+        config.safeguard_confirmer = tipple_safeguard::ConfirmerRef::new(Arc::new(TestConfirmer {
+            allow: true,
+            asked: asked.clone(),
+        }));
+        config.safeguard_audit_path = Some(audit.clone());
+        let agent = AgentLoop::new(provider, registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("process my hashes")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let entries = tipple_safeguard::load_audit_log(&audit);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].decision, "override");
+        let _ = std::fs::remove_file(&audit);
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "shell", json!({"command": "hashcat -m 1000 hashes rockyou"})),
+                text_events("declined"),
+            ],
+        ));
+        let registry = Arc::new(counting_registry("shell", calls.clone()));
+        let audit = temp_audit_path("deny");
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.safeguard = safeguard_config(true);
+        config.safeguard_confirmer = tipple_safeguard::ConfirmerRef::new(Arc::new(TestConfirmer {
+            allow: false,
+            asked: asked.clone(),
+        }));
+        config.safeguard_audit_path = Some(audit.clone());
+        let agent = AgentLoop::new(provider, registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("process my hashes")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SafeguardBlocked { decision, .. } if decision == "confirm"
+        )));
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let entries = tipple_safeguard::load_audit_log(&audit);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].decision, "confirm");
+        let _ = std::fs::remove_file(&audit);
+    }
+
+    #[tokio::test]
+    async fn safeguard_allows_ordinary_shell_commands() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "shell", json!({"command": "cargo test --workspace"})),
+                text_events("done"),
+            ],
+        ));
+        let registry = Arc::new(counting_registry("shell", calls.clone()));
+        let audit = temp_audit_path("allow");
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.safeguard = safeguard_config(false);
+        config.safeguard_audit_path = Some(audit.clone());
+        let agent = AgentLoop::new(provider, registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("run the tests")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert!(!audit.exists());
     }
 }

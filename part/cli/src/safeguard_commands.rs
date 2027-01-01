@@ -1,0 +1,166 @@
+use std::io::{IsTerminal, Write};
+
+use serde_json::json;
+use tipple_safeguard::{load_audit_log, status_json, Decision, Safeguard, Surface};
+
+use crate::{Output, SafeguardAction, SafeguardArgs};
+
+pub struct CliConfirmer;
+
+#[async_trait::async_trait]
+impl tipple_safeguard::Confirmer for CliConfirmer {
+    async fn confirm(
+        &self,
+        finding: &tipple_safeguard::Finding,
+        surface: Surface,
+        tool: Option<&str>,
+    ) -> bool {
+        if !std::io::stdin().is_terminal() {
+            return false;
+        }
+        let scope = tool
+            .map(|name| format!("tool {name}"))
+            .unwrap_or_else(|| surface.label().to_string());
+        let mut err = std::io::stderr();
+        let _ = writeln!(
+            err,
+            "TippleTree Safeguard requires confirmation: rule `{}` ({}) matched for {scope}",
+            finding.rule,
+            finding.category.label()
+        );
+        let _ = writeln!(err, "  reason: {}", finding.reason);
+        let _ = writeln!(err, "  legitimate alternative: {}", finding.alternative);
+        let _ = write!(err, "Allow this once? [y/N] ");
+        let _ = err.flush();
+        let allowed = tokio::task::spawn_blocking(|| {
+            let mut line = String::new();
+            std::io::stdin()
+                .read_line(&mut line)
+                .map(|_| line.trim().to_ascii_lowercase().starts_with('y'))
+                .unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false);
+        if allowed {
+            let _ = writeln!(err);
+        }
+        allowed
+    }
+}
+
+pub fn safeguard_command(args: SafeguardArgs) -> Output {
+    let safeguard = Safeguard::from_env();
+    match args.action.unwrap_or(SafeguardAction::Status) {
+        SafeguardAction::Status => {
+            let status = status_json(&safeguard);
+            let hosts = safeguard.exempt_hosts().join(", ");
+            Output::ok(format!(
+                "mode: {}\nauthorized_security_testing: {}\nexempt_hosts: {}\naudit_log: {}\nentries: {} (blocks: {}, confirms: {}, overrides: {})",
+                safeguard.mode().label(),
+                safeguard.authorized(),
+                hosts,
+                safeguard.audit_path().display(),
+                status["entries"],
+                status["blocks"],
+                status["confirms"],
+                status["overrides"]
+            ))
+        }
+        SafeguardAction::Check { text, prompt, json } => {
+            let joined = text.join(" ");
+            if joined.trim().is_empty() {
+                return Output::error("tipple safeguard check: provide text to check".to_string());
+            }
+            let decision = if prompt {
+                safeguard.check_prompt(&joined)
+            } else {
+                safeguard.check_tool("shell", &json!({ "command": joined }))
+            };
+            if json {
+                let payload = serde_json::to_string(&json!({
+                    "decision": match &decision {
+                        Decision::Allow => "allow",
+                        Decision::Confirm(_) => "confirm",
+                        Decision::Block(_) => "block"
+                    },
+                    "rule": decision.finding().map(|finding| finding.rule.clone()),
+                    "category": decision.finding().map(|finding| finding.category.label().to_string()),
+                    "matched": decision.finding().map(|finding| finding.matched.clone()),
+                    "reason": decision.finding().map(|finding| finding.reason.clone()),
+                    "alternative": decision.finding().map(|finding| finding.alternative.clone()),
+                    "mode": safeguard.mode().label(),
+                    "authorized_security_testing": safeguard.authorized()
+                }))
+                .unwrap_or_else(|_| "{}".to_string());
+                if decision.is_allowed() {
+                    return Output::ok(payload);
+                }
+                return Output {
+                    stdout: payload,
+                    stderr: String::new(),
+                    code: 2,
+                };
+            }
+            match &decision {
+                Decision::Allow => Output::ok("allowed: no offensive security intent detected".to_string()),
+                Decision::Block(finding) | Decision::Confirm(finding) => {
+                    let verdict = match &decision {
+                        Decision::Confirm(_) => "confirmation required",
+                        _ => "blocked",
+                    };
+                    let text = format!(
+                        "{}: rule `{}` ({})\nmatched: {}\nreason: {}\nauthorized_security_testing: {}\nalternative: {}",
+                        verdict,
+                        finding.rule,
+                        finding.category.label(),
+                        finding.matched,
+                        finding.reason,
+                        safeguard.authorized(),
+                        finding.alternative
+                    );
+                    Output {
+                        stdout: text,
+                        stderr: String::new(),
+                        code: 2,
+                    }
+                }
+            }
+        }
+        SafeguardAction::Log { tail, json } => {
+            let mut entries = load_audit_log(safeguard.audit_path());
+            if entries.is_empty() {
+                return Output::ok(format!(
+                    "no safeguard audit entries at {}",
+                    safeguard.audit_path().display()
+                ));
+            }
+            let skip = entries.len().saturating_sub(tail.max(1));
+            entries.drain(0..skip);
+            if json {
+                return Output::ok(
+                    entries
+                        .iter()
+                        .filter_map(|entry| serde_json::to_string(entry).ok())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
+            let lines: Vec<String> = entries
+                .iter()
+                .map(|entry| {
+                    format!(
+                        "{}  {:<8} rule={} category={} surface={} tool={} summary={}",
+                        entry.ts_ms,
+                        entry.decision,
+                        entry.rule.clone().unwrap_or_else(|| "-".to_string()),
+                        entry.category.clone().unwrap_or_else(|| "-".to_string()),
+                        entry.surface,
+                        entry.tool.clone().unwrap_or_else(|| "-".to_string()),
+                        entry.summary
+                    )
+                })
+                .collect();
+            Output::ok(lines.join("\n"))
+        }
+    }
+}

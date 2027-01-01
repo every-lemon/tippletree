@@ -76,6 +76,19 @@ pub fn validate_config(
         ));
     }
 
+    if !matches!(
+        config.safeguard.mode.trim().to_ascii_lowercase().as_str(),
+        "strict" | "standard" | "off"
+    ) {
+        issues.push(ConfigIssue::error(
+            "safeguard.mode",
+            format!(
+                "unknown safeguard mode '{}' (use strict, standard, or off)",
+                config.safeguard.mode
+            ),
+        ));
+    }
+
     if let Some(provider) = config
         .general
         .default_provider

@@ -1,0 +1,88 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use tipple_jobs::{JobRegistry, JobStatus};
+
+fn temp_root(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "tipple-jobs-cli-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("state")).unwrap();
+    fs::create_dir_all(root.join("config")).unwrap();
+    fs::create_dir_all(root.join("work")).unwrap();
+    root
+}
+
+fn run_tipple(root: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args(args)
+        .current_dir(root.join("work"))
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env_remove("TIPPLE_JOBS_DIR")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn jobs_cli_lists_shows_attaches_and_kills() {
+    let root = temp_root("empty");
+    let empty = run_tipple(&root, &["jobs", "list"]);
+    assert!(empty.status.success());
+    assert!(String::from_utf8_lossy(&empty.stdout).contains("no background jobs"));
+    let missing = run_tipple(&root, &["jobs", "show", "job-missing"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no background job"));
+
+    let work = root.join("work");
+    let jobs_dir = root.join("state").join("tippletree").join("jobs");
+    let registry = JobRegistry::new(&jobs_dir);
+    let long = registry.start("echo started; sleep 30", &work).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if registry.tail(&long.id, 4096).unwrap().contains("started") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    let listed = run_tipple(&root, &["jobs", "list"]);
+    assert!(listed.status.success());
+    let list_text = String::from_utf8_lossy(&listed.stdout);
+    assert!(list_text.contains(&long.id), "list: {list_text}");
+    assert!(list_text.contains("running"), "list: {list_text}");
+    assert!(list_text.contains("echo started; sleep 30"), "list: {list_text}");
+
+    let shown = run_tipple(&root, &["jobs", "show", &long.id, "--tail", "5"]);
+    assert!(shown.status.success());
+    let show_text = String::from_utf8_lossy(&shown.stdout);
+    assert!(show_text.contains(&long.id), "show: {show_text}");
+    assert!(show_text.contains("status: running"), "show: {show_text}");
+    assert!(show_text.contains("started"), "show: {show_text}");
+
+    let killed = run_tipple(&root, &["jobs", "kill", &long.id]);
+    assert!(killed.status.success());
+    assert!(String::from_utf8_lossy(&killed.stdout).contains("killed"));
+    let after = registry.get(&long.id).unwrap().unwrap();
+    assert_eq!(after.status, JobStatus::Killed);
+
+    let quick = registry
+        .start("echo attach-line; sleep 0.2; echo attach-tail", &work)
+        .unwrap();
+    let attached = run_tipple(&root, &["jobs", "attach", &quick.id, "--lines", "1"]);
+    assert!(attached.status.success());
+    let attach_text = String::from_utf8_lossy(&attached.stdout);
+    assert!(attach_text.contains("attach-line"), "attach: {attach_text}");
+    assert!(attach_text.contains("attach-tail"), "attach: {attach_text}");
+    assert!(attach_text.contains(&quick.id), "attach: {attach_text}");
+    assert!(attach_text.contains("exited"), "attach: {attach_text}");
+    let _ = fs::remove_dir_all(&root);
+}

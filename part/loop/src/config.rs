@@ -34,6 +34,9 @@ pub struct LoopConfig {
     pub ledger_path: Option<std::path::PathBuf>,
     pub budget: tipple_config::BudgetConfig,
     pub agent_mode: Option<String>,
+    pub safeguard: tipple_config::SafeguardConfig,
+    pub safeguard_confirmer: tipple_safeguard::ConfirmerRef,
+    pub safeguard_audit_path: Option<std::path::PathBuf>,
 }
 
 impl LoopConfig {
@@ -67,6 +70,9 @@ impl LoopConfig {
             ledger_path: None,
             budget: tipple_config::BudgetConfig::default(),
             agent_mode: None,
+            safeguard: tipple_config::SafeguardConfig::default(),
+            safeguard_confirmer: tipple_safeguard::ConfirmerRef::default(),
+            safeguard_audit_path: None,
         }
     }
 
@@ -78,6 +84,16 @@ impl LoopConfig {
             config.output_cost_per_million = info.output_cost_per_million;
         }
         config
+    }
+
+    pub fn with_safeguard(
+        mut self,
+        config: &tipple_config::SafeguardConfig,
+        confirmer: tipple_safeguard::ConfirmerRef,
+    ) -> Self {
+        self.safeguard = config.clone();
+        self.safeguard_confirmer = confirmer;
+        self
     }
 
     pub fn with_system(mut self, system: impl Into<String>) -> Self {
