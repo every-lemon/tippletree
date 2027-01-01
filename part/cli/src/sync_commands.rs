@@ -29,6 +29,41 @@ pub struct SyncState {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusReport {
+    pub remote: String,
+    pub branch: String,
+    pub clone: String,
+    pub local_files: usize,
+    pub remote_files: usize,
+    pub pending_pull: Vec<String>,
+    pub pending_push: Vec<String>,
+    pub last_synced: usize,
+}
+
+impl StatusReport {
+    fn text(&self) -> String {
+        let mut text = format!(
+            "remote: {}\nbranch: {}\nclone: {}\nlocal files: {}\nremote files: {}\npending pull: {}\npending push: {}\nlast synced files: {}",
+            self.remote,
+            self.branch,
+            self.clone,
+            self.local_files,
+            self.remote_files,
+            self.pending_pull.len(),
+            self.pending_push.len(),
+            self.last_synced
+        );
+        for item in &self.pending_pull {
+            text.push_str(&format!("\n  pull {item}"));
+        }
+        for item in &self.pending_push {
+            text.push_str(&format!("\n  push {item}"));
+        }
+        text
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub remote: String,
     pub branch: String,
@@ -122,7 +157,7 @@ pub fn sync_command(args: SyncArgs) -> Output {
                 if args.json {
                     emit_json(&report)
                 } else {
-                    Output::ok(report)
+                    Output::ok(format!("{}\n", report.text()))
                 }
             }
             Err(err) => Output::error(format!("tipple sync: {err}")),
@@ -151,7 +186,7 @@ pub fn sync_command(args: SyncArgs) -> Output {
     }
 }
 
-fn emit_json(report: &SyncReport) -> Output {
+fn emit_json<T: Serialize>(report: &T) -> Output {
     match serde_json::to_string_pretty(report) {
         Ok(text) => Output::ok(format!("{text}\n")),
         Err(err) => Output::error(format!("tipple sync: {err}")),
@@ -225,7 +260,7 @@ fn run_sync(ctx: &SyncContext, direction: Direction) -> Result<SyncReport, Strin
     Ok(report)
 }
 
-fn status_report(ctx: &SyncContext) -> Result<String, String> {
+fn status_report(ctx: &SyncContext) -> Result<StatusReport, String> {
     let dir = sync_repo_dir(&ctx.paths);
     let local = collect_local(ctx)?;
     let repo = collect_repo(&dir, ctx);
@@ -247,24 +282,16 @@ fn status_report(ctx: &SyncContext) -> Result<String, String> {
             (None, None) => {}
         }
     }
-    let mut text = format!(
-        "remote: {}\nbranch: {}\nclone: {}\nlocal files: {}\nremote files: {}\npending pull: {}\npending push: {}\nlast synced files: {}",
-        ctx.remote,
-        ctx.branch,
-        dir.display(),
-        local.len(),
-        repo.len(),
-        pending_pull.len(),
-        pending_push.len(),
-        state.files.len()
-    );
-    for item in &pending_pull {
-        text.push_str(&format!("\n  pull {item}"));
-    }
-    for item in &pending_push {
-        text.push_str(&format!("\n  push {item}"));
-    }
-    Ok(text)
+    Ok(StatusReport {
+        remote: ctx.remote.clone(),
+        branch: ctx.branch.clone(),
+        clone: dir.display().to_string(),
+        local_files: local.len(),
+        remote_files: repo.len(),
+        pending_pull,
+        pending_push,
+        last_synced: state.files.len(),
+    })
 }
 
 fn reconcile(ctx: &SyncContext, dir: &Path, direction: Direction) -> Result<SyncReport, String> {
