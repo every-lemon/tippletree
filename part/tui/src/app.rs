@@ -542,20 +542,25 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
                 }
                 let (tx, rx) = std::sync::mpsc::channel();
                 update_rx = Some(rx);
-                std::thread::spawn(move || match crate::update::check_for_update(current) {
-                    Ok(cache) => {
-                        let notice = crate::update::notice_for(&cache, current);
-                        let _ = crate::update::save_cache(&state_dir, &cache);
-                        if let Some(notice) = notice {
-                            let _ = tx.send(AppEvent::UpdateAvailable(notice));
+                let channel =
+                    tipple_updater::UpdateChannel::parse(&update_config.general.update_channel)
+                        .unwrap_or(tipple_updater::UpdateChannel::Stable);
+                std::thread::spawn(move || {
+                    match crate::update::check_for_update(current, channel) {
+                        Ok(cache) => {
+                            let notice = crate::update::notice_for(&cache, current);
+                            let _ = crate::update::save_cache(&state_dir, &cache);
+                            if let Some(notice) = notice {
+                                let _ = tx.send(AppEvent::UpdateAvailable(notice));
+                            }
                         }
-                    }
-                    Err(_) => {
-                        let cache = crate::update::UpdateCache {
-                            checked_at: crate::update::now_millis(),
-                            latest: None,
-                        };
-                        let _ = crate::update::save_cache(&state_dir, &cache);
+                        Err(_) => {
+                            let cache = crate::update::UpdateCache {
+                                checked_at: crate::update::now_millis(),
+                                latest: None,
+                            };
+                            let _ = crate::update::save_cache(&state_dir, &cache);
+                        }
                     }
                 });
             }
