@@ -573,7 +573,9 @@ mod tests {
     fn git_tools_are_checked_against_exec_and_write_rules() {
         let rules = PolicyRuleSet::from_config(&[
             config("exec", "git push*", "deny"),
+            config("exec", "git commit*", "allow"),
             config("write", "secrets/**", "deny"),
+            config("read", "*", "allow"),
         ])
         .unwrap();
         let push = rules
@@ -597,12 +599,13 @@ mod tests {
         let commit = rules
             .evaluate_tool("git_commit", &json!({"message": "x"}), &root())
             .unwrap();
-        assert!(!commit.denied());
+        assert!(commit.allowed());
         assert_eq!(commit.action, PolicyAction::Exec);
 
         let status = rules
             .evaluate_tool("git_status", &json!({}), &root())
             .unwrap();
+        assert!(status.allowed());
         assert_eq!(status.action, PolicyAction::Read);
     }
 
