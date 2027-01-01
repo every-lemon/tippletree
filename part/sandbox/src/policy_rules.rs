@@ -32,10 +32,33 @@ impl PolicyAction {
     pub fn for_tool(tool: &str) -> Option<Self> {
         match tool {
             "read" | "grep" | "glob" | "ls" => Some(Self::Read),
-            "write" | "edit" | "apply_patch" => Some(Self::Write),
+            "write" | "edit" | "apply_patch" | "patch" | "notebook" | "ast_edit" => {
+                Some(Self::Write)
+            }
             "shell" | "background_jobs" => Some(Self::Exec),
             _ => None,
         }
+    }
+}
+
+fn tool_action(tool: &str, args: &Value) -> Option<PolicyAction> {
+    match tool {
+        "notebook" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("read");
+            if action == "read" {
+                Some(PolicyAction::Read)
+            } else {
+                Some(PolicyAction::Write)
+            }
+        }
+        "ast_edit" => {
+            if args.get("write").and_then(Value::as_bool).unwrap_or(true) {
+                Some(PolicyAction::Write)
+            } else {
+                Some(PolicyAction::Read)
+            }
+        }
+        other => PolicyAction::for_tool(other),
     }
 }
 
@@ -199,8 +222,8 @@ impl PolicyRuleSet {
         if self.rules.is_empty() {
             return None;
         }
-        let action = PolicyAction::for_tool(tool)?;
-        if tool == "apply_patch" {
+        let action = tool_action(tool, args)?;
+        if tool == "apply_patch" || tool == "patch" {
             let patch = args.get("patch").and_then(Value::as_str)?;
             let paths = patch_paths(patch);
             if paths.is_empty() {
@@ -342,6 +365,12 @@ fn tool_target(tool: &str, args: &Value) -> Option<String> {
         "read" | "write" | "edit" | "grep" | "glob" | "ls" => {
             args.get("path").and_then(Value::as_str).map(str::to_string)
         }
+        "notebook" | "ast_edit" => Some(
+            args.get("path")
+                .and_then(Value::as_str)
+                .unwrap_or(".")
+                .to_string(),
+        ),
         _ => None,
     }
 }
@@ -476,6 +505,92 @@ mod tests {
             &root(),
         );
         assert!(mixed.unwrap().denied());
+    }
+
+    #[test]
+    fn patch_tool_targets_are_checked_per_file() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("write", "src/**", "allow"),
+            config("write", "secrets/**", "deny"),
+        ])
+        .unwrap();
+        let denied = rules
+            .evaluate_tool(
+                "patch",
+                &json!({"patch": "--- a/secrets/token.txt\n+++ b/secrets/token.txt\n@@ -1 +1 @@\n-a\n+b\n", "apply": true}),
+                &root(),
+            )
+            .unwrap();
+        assert!(denied.denied());
+        let allowed = rules
+            .evaluate_tool(
+                "patch",
+                &json!({"patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n", "apply": true}),
+                &root(),
+            )
+            .unwrap();
+        assert!(allowed.allowed());
+        assert!(rules
+            .evaluate_tool("patch", &json!({"patch": ""}), &root())
+            .is_none());
+    }
+
+    #[test]
+    fn notebook_and_ast_edit_map_to_read_or_write_targets() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("write", "secrets/**", "deny"),
+            config("read", "secrets/**", "deny"),
+        ])
+        .unwrap();
+        let executed = rules
+            .evaluate_tool(
+                "notebook",
+                &json!({"path": "secrets/work.ipynb", "action": "execute"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(executed.denied());
+        assert_eq!(executed.action, PolicyAction::Write);
+        let default_action = rules
+            .evaluate_tool("notebook", &json!({"path": "secrets/work.ipynb"}), &root())
+            .unwrap();
+        assert!(default_action.denied());
+        let read = rules
+            .evaluate_tool(
+                "notebook",
+                &json!({"path": "secrets/work.ipynb", "action": "read"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(read.denied());
+        assert_eq!(read.action, PolicyAction::Read);
+
+        let renamed = rules
+            .evaluate_tool(
+                "ast_edit",
+                &json!({"action": "rename", "path": "secrets/lib.rs", "from": "a", "to": "b"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(renamed.denied());
+        assert_eq!(renamed.action, PolicyAction::Write);
+        let preview = rules
+            .evaluate_tool(
+                "ast_edit",
+                &json!({"action": "rename", "path": "secrets/lib.rs", "write": false}),
+                &root(),
+            )
+            .unwrap();
+        assert!(preview.denied());
+        assert_eq!(preview.action, PolicyAction::Read);
+        let no_path = rules
+            .evaluate_tool(
+                "ast_edit",
+                &json!({"action": "rename", "write": true}),
+                &root(),
+            )
+            .unwrap();
+        assert!(no_path.target.is_empty());
     }
 
     #[test]
