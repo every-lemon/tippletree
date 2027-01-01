@@ -408,6 +408,11 @@ pub fn changed_files(cwd: &Path, base: Option<&str>) -> Vec<String> {
 
 pub fn repo_files(cwd: &Path) -> Vec<String> {
     let mut files = git_lines(cwd, &["ls-files"]);
+    for file in git_lines(cwd, &["ls-files", "--others", "--exclude-standard"]) {
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
     files.sort();
     files
 }
