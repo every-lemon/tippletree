@@ -1524,4 +1524,7 @@ Read the diff and report concrete issues.
 | `TIPPLE_TREE_SCREEN_READER=1` (or `TIPPLETREE_SCREEN_READER`) | screen reader mode: high contrast, reduced motion, reply announcements |
 | `NO_COLOR=1` | monochrome TUI theme (no colour codes; bold and underline kept) |
 | `TIPPLE_TREE_THEME=<name>` (or `TIPPLETREE_THEME`) | TUI theme override (same as `--theme`) |
+| `TIPPLETREE_NOTIFY_SOUND` | enable or disable the TUI notification sound for this run (`0`/`false` to mute) |
+| `TIPPLETREE_GITHUB_API` (or `GITHUB_API_URL`) | GitHub API base URL for the issue tools, e.g. a GitHub Enterprise host |
+| `TIPPLETREE_LINEAR_ENDPOINT` (or `LINEAR_ENDPOINT`) | Linear GraphQL endpoint for the issue tools |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` | change where config and state are read and written |
