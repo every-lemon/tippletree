@@ -183,7 +183,7 @@ fn run_agent_fix(
 pub fn watch_command(args: WatchArgs) -> Output {
     let command = args.command.join(" ");
     if command.trim().is_empty() {
-        return Output::error("tipple watch: provide a command to run".to_string());
+        return Output::usage("tipple watch: provide a command to run".to_string());
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
     let max_attempts = args.max_attempts.max(1);
