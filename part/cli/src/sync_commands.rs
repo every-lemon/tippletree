@@ -55,7 +55,9 @@ impl SyncReport {
             }
         }
         for item in &self.conflicts {
-            text.push_str(&format!("\n  conflict {item} (local kept, remote copy saved)"));
+            text.push_str(&format!(
+                "\n  conflict {item} (local kept, remote copy saved)"
+            ));
         }
         text
     }
@@ -93,7 +95,12 @@ pub fn sync_command(args: SyncArgs) -> Output {
     if let SyncAction::Remote { url } = action {
         return set_remote(&paths, &url);
     }
-    let Some(remote) = config.sync.remote.clone().filter(|value| !value.trim().is_empty()) else {
+    let Some(remote) = config
+        .sync
+        .remote
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+    else {
         return Output::error(
             "tipple sync: no sync remote configured; run `tipple sync remote <git-url>` first"
                 .to_string(),
@@ -430,10 +437,7 @@ fn collect_local(ctx: &SyncContext) -> Result<BTreeMap<String, Vec<u8>>, String>
             let text = fs::read_to_string(&ctx.paths.config_file)
                 .map_err(|err| format!("{}: {err}", ctx.paths.config_file.display()))?;
             let redacted = redact_config_text(&text);
-            files.insert(
-                "settings/config.toml".to_string(),
-                redacted.into_bytes(),
-            );
+            files.insert("settings/config.toml".to_string(), redacted.into_bytes());
         }
         for name in ["tui.toml", "memory.md"] {
             let path = config_dir.join(name);
@@ -442,7 +446,11 @@ fn collect_local(ctx: &SyncContext) -> Result<BTreeMap<String, Vec<u8>>, String>
             }
         }
         for dir in ["agents", "commands", "skills"] {
-            collect_dir(&config_dir.join(dir), &format!("settings/{dir}"), &mut files);
+            collect_dir(
+                &config_dir.join(dir),
+                &format!("settings/{dir}"),
+                &mut files,
+            );
         }
     }
     if ctx.include_sessions {
@@ -623,7 +631,10 @@ fn ensure_repo(remote: &str, branch: &str, dir: &Path) -> Result<(), String> {
         return Ok(());
     }
     git(dir, &["fetch", "origin", branch])?;
-    git(dir, &["checkout", "-B", branch, &format!("origin/{branch}")])?;
+    git(
+        dir,
+        &["checkout", "-B", branch, &format!("origin/{branch}")],
+    )?;
     Ok(())
 }
 
@@ -631,7 +642,10 @@ fn commit_and_push(dir: &Path, branch: &str) -> Result<(), String> {
     git(dir, &["add", "-A"])?;
     let status = git(dir, &["status", "--porcelain"])?;
     if !status.trim().is_empty() {
-        git(dir, &["commit", "-m", "Sync tippletree settings and sessions"])?;
+        git(
+            dir,
+            &["commit", "-m", "Sync tippletree settings and sessions"],
+        )?;
     }
     git(dir, &["push", "origin", branch]).map(|_| ())
 }
@@ -645,10 +659,8 @@ mod tests {
 
     fn temp_root(name: &str) -> PathBuf {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!(
-            "tipple-sync-{name}-{}-{id}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("tipple-sync-{name}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -684,7 +696,8 @@ mod tests {
 
     #[test]
     fn redacts_provider_keys_in_synced_config() {
-        let text = "[providers.anthropic]\napi_key = \"sk-secret\"\n\n[general]\ntheme = \"dark\"\n";
+        let text =
+            "[providers.anthropic]\napi_key = \"sk-secret\"\n\n[general]\ntheme = \"dark\"\n";
         let redacted = redact_config_text(text);
         assert!(!redacted.contains("sk-secret"));
         assert!(redacted.contains(REDACTED));
@@ -702,8 +715,10 @@ mod tests {
 
     #[test]
     fn merge_keeps_local_secrets_and_takes_remote_settings() {
-        let local = "[providers.anthropic]\napi_key = \"sk-secret\"\n\n[general]\ntheme = \"light\"\n";
-        let remote = "[providers.anthropic]\napi_key = \"<redacted>\"\n\n[general]\ntheme = \"dark\"\n";
+        let local =
+            "[providers.anthropic]\napi_key = \"sk-secret\"\n\n[general]\ntheme = \"light\"\n";
+        let remote =
+            "[providers.anthropic]\napi_key = \"<redacted>\"\n\n[general]\ntheme = \"dark\"\n";
         let merged = merge_config_text(local, remote).unwrap();
         assert!(merged.contains("sk-secret"));
         assert!(merged.contains("dark"));
@@ -824,9 +839,7 @@ mod tests {
 
         let machine_b = test_context(&root.join("b"), &url);
         let report = run_sync(&machine_b, Direction::Both).unwrap();
-        assert!(report
-            .pulled
-            .contains(&"settings/memory.md".to_string()));
+        assert!(report.pulled.contains(&"settings/memory.md".to_string()));
         assert_eq!(
             fs::read_to_string(machine_b.paths.config_dir.join("memory.md")).unwrap(),
             "- from a\n"
