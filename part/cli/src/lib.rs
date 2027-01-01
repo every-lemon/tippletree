@@ -258,8 +258,8 @@ pub struct HooksArgs {
 
 #[derive(Args, Debug)]
 pub struct UpdateArgs {
-    #[arg(long, help = "Only check for a newer release")]
-    pub check_only: bool,
+    #[arg(long = "check", visible_alias = "check-only", help = "Only check for a newer release")]
+    pub check: bool,
 }
 
 #[derive(Args, Debug)]
@@ -877,7 +877,7 @@ async fn update_command(args: UpdateArgs) -> Output {
     let outcome = match tipple_updater::prepare_update(
         &client,
         tipple_core::VERSION,
-        args.check_only,
+        args.check,
         &installed,
         &staging_dir,
         &mut stdout,
@@ -895,7 +895,7 @@ async fn update_command(args: UpdateArgs) -> Output {
                     code: 0,
                 };
             }
-            return Output::error(format!("tipple update: {err}"));
+            return friendly_error_output(&err.to_string(), Some("github"), false);
         }
     };
     match outcome {

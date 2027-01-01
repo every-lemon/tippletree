@@ -626,6 +626,21 @@ mod tests {
     }
 
     #[test]
+    fn update_check_flag_accepts_check_and_legacy_alias() {
+        use clap::Parser;
+        let cli = crate::Cli::try_parse_from(["tipple", "update", "--check"]).unwrap();
+        let Some(crate::Command::Update(crate::UpdateArgs { check })) = cli.command else {
+            panic!("expected update command");
+        };
+        assert!(check);
+        let cli = crate::Cli::try_parse_from(["tipple", "update", "--check-only"]).unwrap();
+        let Some(crate::Command::Update(crate::UpdateArgs { check })) = cli.command else {
+            panic!("expected update command");
+        };
+        assert!(check);
+    }
+
+    #[test]
     fn chat_flags_parse_via_subcommand_and_short_flag() {
         use clap::Parser;
         let cli = crate::Cli::try_parse_from([

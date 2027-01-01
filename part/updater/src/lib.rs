@@ -13,7 +13,8 @@ pub use apply::{
 };
 pub use release::{
     evaluate_release, parse_checksum_file, select_binary_asset, select_checksum_asset,
-    GitHubClient, Release, ReleaseAsset, ReleaseClient, UpdateCandidate, LATEST_RELEASE_URL, REPO,
+    GitHubClient, LocalReleaseClient, Release, ReleaseAsset, ReleaseClient, UpdateCandidate,
+    LATEST_RELEASE_URL, REPO,
 };
 pub use staging::{
     cleanup_staging, extract_binary, is_archive, sha256_hex, stage, staging_paths, verify_sha256,
@@ -121,10 +122,10 @@ pub async fn prepare_update<C: ReleaseClient + ?Sized>(
     if check_only {
         let _ = writeln!(
             out,
-            "asset: {} ({} bytes listed), run `tipple update` to install",
-            candidate.asset.name,
-            candidate.asset.browser_download_url
+            "asset: {} ({})",
+            candidate.asset.name, candidate.asset.browser_download_url
         );
+        let _ = writeln!(out, "run `tipple update` to download and install");
         return Ok(PrepareOutcome::Available(candidate));
     }
     let _ = writeln!(out, "downloading {}", candidate.checksum_asset.name);
@@ -143,13 +144,14 @@ pub async fn prepare_update<C: ReleaseClient + ?Sized>(
         .download(&candidate.asset.browser_download_url)
         .await?;
     let _ = writeln!(out, "verifying sha256");
-    let sha256 = verify_sha256(&downloaded, &expected)?;
+    verify_sha256(&downloaded, &expected)?;
     let binary = extract_binary(&candidate.asset.name, &downloaded)?;
+    let staged_sha256 = sha256_hex(&binary);
     let manifest = StagingManifest {
         version: candidate.version.to_string(),
         tag: candidate.tag.clone(),
         asset_name: candidate.asset.name.clone(),
-        sha256: sha256.clone(),
+        sha256: staged_sha256,
     };
     let fs = RealFs;
     let paths = stage(&fs, staging_dir, &manifest, &binary, &checksums_text)?;
@@ -163,10 +165,10 @@ pub async fn prepare_update<C: ReleaseClient + ?Sized>(
 }
 
 pub fn run_apply(request: &ApplyRequest) -> Result<std::process::ExitStatus, UpdateError> {
-    std::process::Command::new(&request.staged)
+    std::process::Command::new(&request.target)
         .args(format_apply_args(request))
         .status()
-        .map_err(|err| UpdateError::Io(format!("failed to launch staged updater: {err}")))
+        .map_err(|err| UpdateError::Io(format!("failed to launch updater: {err}")))
 }
 
 #[cfg(test)]
@@ -288,6 +290,10 @@ mod tests {
         .unwrap();
         assert!(matches!(outcome, PrepareOutcome::Available(_)));
         assert!(!staging_paths(&dir).binary.exists());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("update available: v0.0.2 (current 0.0.1)"));
+        assert!(text.contains("asset: tipple-linux-x86_64.tar.gz"));
+        assert!(text.contains("run `tipple update` to download and install"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -337,7 +343,7 @@ mod tests {
         assert_eq!(std::fs::read(&request.staged).unwrap(), b"new-binary");
         let manifest = staging::read_manifest(&RealFs, &dir).unwrap();
         assert_eq!(manifest.version, "0.0.2");
-        assert_eq!(manifest.sha256, hash);
+        assert_eq!(manifest.sha256, sha256_hex(b"new-binary"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -361,6 +367,66 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, UpdateError::ChecksumMismatch { .. }));
         assert!(!staging_paths(&dir).binary.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_release_fixture_stages_and_rejects_tampering() {
+        let dir = temp_dir("local-fixture");
+        let binary = b"#!/bin/sh\necho fixture\n";
+        let binary_path = dir.join("tipple-linux-x86_64");
+        let checksums_path = dir.join("SHA256SUMS");
+        std::fs::write(&binary_path, binary).unwrap();
+        std::fs::write(
+            &checksums_path,
+            format!("{}  tipple-linux-x86_64\n", sha256_hex(binary)),
+        )
+        .unwrap();
+        let release = serde_json::json!({
+            "tag_name": "v0.0.2",
+            "assets": [
+                {"name": "tipple-linux-x86_64", "browser_download_url": format!("file://{}", binary_path.display())},
+                {"name": "SHA256SUMS", "browser_download_url": format!("file://{}", checksums_path.display())}
+            ]
+        });
+        std::fs::write(
+            dir.join("release.json"),
+            serde_json::to_string_pretty(&release).unwrap(),
+        )
+        .unwrap();
+        let client = LocalReleaseClient::new(&dir);
+        let staging_dir = dir.join("update");
+        let mut out: Vec<u8> = Vec::new();
+        let outcome = block_on(prepare_update(
+            &client,
+            "0.0.1",
+            false,
+            Path::new("/bin/tipple"),
+            &staging_dir,
+            &mut out,
+        ))
+        .unwrap();
+        let PrepareOutcome::Staged(request) = outcome else {
+            panic!("expected staged fixture update");
+        };
+        assert_eq!(std::fs::read(&request.staged).unwrap(), binary);
+        let manifest = staging::read_manifest(&RealFs, &staging_dir).unwrap();
+        assert_eq!(manifest.sha256, sha256_hex(binary));
+        assert_eq!(manifest.asset_name, "tipple-linux-x86_64");
+        assert!(String::from_utf8(out).unwrap().contains("update available: v0.0.2"));
+
+        std::fs::write(&binary_path, b"tampered").unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let err = block_on(prepare_update(
+            &client,
+            "0.0.1",
+            false,
+            Path::new("/bin/tipple"),
+            &dir.join("update-tampered"),
+            &mut out,
+        ))
+        .unwrap_err();
+        assert!(matches!(err, UpdateError::ChecksumMismatch { .. }));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

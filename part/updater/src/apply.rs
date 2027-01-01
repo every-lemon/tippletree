@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::staging::cleanup_staging;
-use crate::{format_verify_args, VerifyRequest};
+use crate::staging::{cleanup_staging, read_manifest, verify_sha256, StagingManifest};
+use crate::{backup_path, format_verify_args, VerifyRequest};
 use crate::UpdateError;
 
 pub const APPLY_FLAG: &str = "--apply-update";
@@ -83,10 +83,9 @@ pub struct ApplyRequest {
 pub fn format_apply_args(request: &ApplyRequest) -> Vec<String> {
     vec![
         APPLY_FLAG.to_string(),
+        request.staged.display().to_string(),
         "--target".to_string(),
         request.target.display().to_string(),
-        "--staged".to_string(),
-        request.staged.display().to_string(),
         "--backup".to_string(),
         request.backup.display().to_string(),
         "--staging".to_string(),
@@ -107,6 +106,14 @@ pub fn parse_apply_args(args: &[String]) -> Result<ApplyRequest, UpdateError> {
     let mut index = 0;
     while index < args.len() {
         let key = args[index].as_str();
+        if !key.starts_with("--") {
+            if staged.is_some() {
+                return Err(UpdateError::Parse(format!("unexpected argument: {key}")));
+            }
+            staged = Some(PathBuf::from(key));
+            index += 1;
+            continue;
+        }
         let value = args
             .get(index + 1)
             .ok_or_else(|| UpdateError::Parse(format!("missing value for {key}")))?;
@@ -121,12 +128,26 @@ pub fn parse_apply_args(args: &[String]) -> Result<ApplyRequest, UpdateError> {
         }
         index += 2;
     }
+    let staged = staged
+        .ok_or_else(|| UpdateError::Parse("missing staged binary".to_string()))?;
+    let target = match target {
+        Some(target) => target,
+        None => std::env::current_exe().map_err(|err| {
+            UpdateError::Parse(format!("cannot locate target binary: {err}"))
+        })?,
+    };
+    let backup = backup.unwrap_or_else(|| backup_path(&target));
+    let staging_dir = staging_dir.unwrap_or_else(|| {
+        staged
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    });
     Ok(ApplyRequest {
-        target: target.ok_or_else(|| UpdateError::Parse("missing --target".to_string()))?,
-        staged: staged.ok_or_else(|| UpdateError::Parse("missing --staged".to_string()))?,
-        backup: backup.ok_or_else(|| UpdateError::Parse("missing --backup".to_string()))?,
-        staging_dir: staging_dir
-            .ok_or_else(|| UpdateError::Parse("missing --staging".to_string()))?,
+        target,
+        staged,
+        backup,
+        staging_dir,
     })
 }
 
@@ -137,6 +158,17 @@ pub fn temp_sibling(target: &Path) -> PathBuf {
         .unwrap_or_else(|| "tipple".to_string());
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     parent.join(format!("{name}.new"))
+}
+
+pub fn verify_staged(
+    fs: &dyn FileSystem,
+    staged: &Path,
+    staging_dir: &Path,
+) -> Result<StagingManifest, UpdateError> {
+    let manifest = read_manifest(fs, staging_dir)?;
+    let bytes = fs.read(staged)?;
+    verify_sha256(&bytes, &manifest.sha256)?;
+    Ok(manifest)
 }
 
 pub fn replace_binary(
@@ -235,6 +267,15 @@ pub fn apply_main(args: &[String]) -> i32 {
         }
     };
     let fs = RealFs;
+    match verify_staged(&fs, &request.staged, &request.staging_dir) {
+        Ok(manifest) => {
+            println!("verified staged update {}", manifest.version);
+        }
+        Err(err) => {
+            eprintln!("tipple update: apply verification failed: {err}");
+            return 1;
+        }
+    }
     if let Err(err) = replace_binary(&fs, &request.target, &request.staged, &request.backup) {
         eprintln!("tipple update: apply failed: {err}");
         return 1;
@@ -265,8 +306,13 @@ pub fn verify_main(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let healthy = !tipple_core::VERSION.is_empty();
     let fs = RealFs;
+    let manifest = read_manifest(&fs, &request.staging_dir).ok();
+    let manifest_matches = manifest
+        .as_ref()
+        .map(|manifest| manifest.version == tipple_core::VERSION)
+        .unwrap_or(false);
+    let healthy = !tipple_core::VERSION.is_empty() && manifest_matches;
     match finalize_verify(
         &fs,
         healthy,
@@ -275,6 +321,7 @@ pub fn verify_main(args: &[String]) -> i32 {
         &request.staging_dir,
     ) {
         Ok(_) => {
+            println!("health: ok");
             println!(
                 "tippletree {} installed and verified",
                 tipple_core::VERSION
@@ -416,6 +463,29 @@ mod tests {
         assert!(matches!(err, UpdateError::Io(_)));
         assert_eq!(fs.0.get(&target).unwrap(), b"old-binary");
         assert!(!fs.0.contains(&temp_sibling(&target)));
+    }
+
+    #[test]
+    fn verify_staged_detects_tampering_and_good_checksum() {
+        let staging = PathBuf::from("/state/update");
+        let staged = staging.join("tipple.staged");
+        let fs = MemoryFs::default();
+        let manifest = StagingManifest {
+            version: "0.0.2".to_string(),
+            tag: "v0.0.2".to_string(),
+            asset_name: "tipple-linux-x86_64".to_string(),
+            sha256: crate::sha256_hex(b"new-binary"),
+        };
+        fs.put(
+            staging.join("manifest.json"),
+            serde_json::to_string(&manifest).unwrap().as_bytes(),
+        );
+        fs.put(staged.clone(), b"new-binary");
+        let loaded = verify_staged(&fs, &staged, &staging).unwrap();
+        assert_eq!(loaded, manifest);
+        fs.put(staged.clone(), b"tampered");
+        let err = verify_staged(&fs, &staged, &staging).unwrap_err();
+        assert!(matches!(err, UpdateError::ChecksumMismatch { .. }));
     }
 
     #[test]

@@ -434,7 +434,7 @@ impl Paths {
                 portable: true,
                 config_file: portable_root.join("config.toml"),
                 sessions_dir: state_dir.join("sessions"),
-                update_staging_dir: state_dir.join("updates"),
+                update_staging_dir: state_dir.join("update"),
                 config_dir: portable_root,
                 state_dir,
             };
@@ -459,7 +459,7 @@ impl Paths {
             portable: false,
             config_file: config_dir.join("config.toml"),
             sessions_dir: state_dir.join("sessions"),
-            update_staging_dir: state_dir.join("updates"),
+            update_staging_dir: state_dir.join("update"),
             config_dir,
             state_dir,
         }
@@ -987,7 +987,7 @@ mod tests {
         );
         assert_eq!(
             paths.update_staging_dir,
-            PathBuf::from("/home/tester/.local/state/tippletree/updates")
+            PathBuf::from("/home/tester/.local/state/tippletree/update")
         );
     }
 
@@ -1027,7 +1027,7 @@ mod tests {
         assert_eq!(paths.sessions_dir, data_root.join("state").join("sessions"));
         assert_eq!(
             paths.update_staging_dir,
-            data_root.join("state").join("updates")
+            data_root.join("state").join("update")
         );
 
         let config = Config::default();
