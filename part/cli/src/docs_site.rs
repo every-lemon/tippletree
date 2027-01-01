@@ -202,9 +202,10 @@ pub fn rewrite_link(target: &str, page_output: &str) -> String {
     } else if let Some(stem) = mapped.strip_suffix(".md") {
         mapped = format!("{stem}.html");
     }
+    let href = relative_href(page_output, &mapped);
     match fragment {
-        Some(fragment) => format!("{mapped}#{fragment}"),
-        None => mapped,
+        Some(fragment) => format!("{href}#{fragment}"),
+        None => href,
     }
 }
 
