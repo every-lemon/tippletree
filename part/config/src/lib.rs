@@ -7,6 +7,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod agents;
+pub mod atomic_file;
 pub mod commands;
 pub mod context;
 pub mod custom_tools;

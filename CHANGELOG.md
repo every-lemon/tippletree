@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Knowledge store writes are locked and atomic: `KnowledgeStore::add`,
+  `remove`, and `ingest_docs` take a per-file lock and replace `knowledge.json`
+  through a temp-file rename, so concurrent writers no longer drop entries and
+  a reader never sees a half-written file.
+
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved
   per request (`/api/whoami` reports user, role and whether they can act),
