@@ -350,7 +350,10 @@ fn dashboard_and_stats_match_raw_sessions_and_ledger() {
         .values()
         .map(|(cost, _)| *cost)
         .fold(0.0f64, f64::max);
-    assert!((peak_cost - max).abs() < 1e-9, "peak day {peak}: {peak_cost} vs {max}");
+    assert!(
+        (peak_cost - max).abs() < 1e-9,
+        "peak day {peak}: {peak_cost} vs {max}"
+    );
 
     assert_eq!(payload["window_days"], 30);
     assert_eq!(stats_json["days"], 30);
