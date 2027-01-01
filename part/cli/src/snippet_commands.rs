@@ -74,7 +74,7 @@ pub fn snippet_command(args: SnippetsArgs) -> Output {
                 output.stderr = warning_text;
                 return output;
             }
-            let mut output = Output::fail(format!(
+            let mut output = Output::error(format!(
                 "no snippet named `{name}` (available: {})",
                 report.names().join(", ")
             ));
