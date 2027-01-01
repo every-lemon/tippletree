@@ -36,6 +36,8 @@ pub struct JobRecord {
     pub command: String,
     pub cwd: String,
     pub pid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid_start: Option<u64>,
     pub started_at_ms: u64,
     #[serde(default)]
     pub ended_at_ms: Option<u64>,
@@ -110,6 +112,21 @@ pub fn is_process_alive(pid: u32) -> bool {
         let _ = pid;
         false
     }
+}
+
+#[cfg(target_os = "linux")]
+pub fn process_start_ticks(pid: u32) -> Option<u64> {
+    if pid == 0 {
+        return None;
+    }
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.rsplit_once(')')?.1;
+    rest.split_whitespace().nth(19)?.parse::<u64>().ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn process_start_ticks(_pid: u32) -> Option<u64> {
+    None
 }
 
 fn valid_id(id: &str) -> bool {
@@ -207,6 +224,7 @@ impl JobRegistry {
             command: command.to_string(),
             cwd: cwd.to_string_lossy().to_string(),
             pid,
+            pid_start: process_start_ticks(pid),
             started_at_ms: now_ms(),
             ended_at_ms: None,
             status: JobStatus::Running,
@@ -251,6 +269,14 @@ impl JobRegistry {
             record.status = JobStatus::Lost;
             record.ended_at_ms = Some(now_ms());
             return true;
+        }
+        if let (Some(recorded), Some(current)) = (record.pid_start, process_start_ticks(record.pid))
+        {
+            if recorded != current {
+                record.status = JobStatus::Lost;
+                record.ended_at_ms = Some(now_ms());
+                return true;
+            }
         }
         false
     }
@@ -489,6 +515,7 @@ mod tests {
             command: "echo hi".to_string(),
             cwd: "/tmp".to_string(),
             pid,
+            pid_start: None,
             started_at_ms: 1000,
             ended_at_ms: None,
             status,
@@ -624,6 +651,25 @@ mod tests {
             registry.get("job-done").unwrap().unwrap().status,
             JobStatus::Exited
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn reused_pid_is_reported_as_lost_after_restart() {
+        let (_root, registry) = registry("pid-reuse");
+        let own_pid = std::process::id();
+        let mut reused = sample_record("job-reused", own_pid, JobStatus::Running);
+        reused.pid_start = Some(0);
+        registry.write_record(&reused).unwrap();
+        let reconciled = registry.get("job-reused").unwrap().unwrap();
+        assert_eq!(reconciled.status, JobStatus::Lost);
+        assert!(reconciled.ended_at_ms.is_some());
+
+        let mut living = sample_record("job-living", own_pid, JobStatus::Running);
+        living.pid_start = process_start_ticks(own_pid);
+        registry.write_record(&living).unwrap();
+        let reconciled = registry.get("job-living").unwrap().unwrap();
+        assert_eq!(reconciled.status, JobStatus::Running);
     }
 
     #[test]

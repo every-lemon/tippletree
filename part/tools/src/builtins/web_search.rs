@@ -109,10 +109,7 @@ impl WebSearchTool {
             .map_err(|_| "web search request timed out".to_string())?
             .map_err(|err| format!("web search request failed: {err}"))?;
         let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|err| format!("web search response failed: {err}"))?;
+        let text = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
         if !status.is_success() {
             return Err(format!(
                 "web search returned status {}: {}",
@@ -225,10 +222,7 @@ impl WebSearchTool {
         .map_err(|_| "web search request timed out".to_string())?
         .map_err(|err| format!("web search request failed: {err}"))?;
         let status = response.status();
-        let html = response
-            .text()
-            .await
-            .map_err(|err| format!("web search response failed: {err}"))?;
+        let html = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
         if !status.is_success() {
             return Err(format!(
                 "web search returned status {}: {}",
@@ -236,12 +230,25 @@ impl WebSearchTool {
                 truncate_output(&html, 200)
             ));
         }
-        if html.len() > MAX_RESPONSE_BYTES {
-            return Err("web search response too large".to_string());
-        }
         let results = parse_duckduckgo(&html);
         Ok(results.into_iter().take(limit).collect())
     }
+}
+
+async fn read_text_capped(response: reqwest::Response, cap: usize) -> Result<String, String> {
+    let mut response = response;
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| format!("web search response failed: {err}"))?
+    {
+        if body.len() + chunk.len() > cap {
+            return Err("web search response too large".to_string());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).to_string())
 }
 
 fn parse_results_array(value: Option<&Value>, snippet_key: &str) -> Vec<WebSearchResult> {
@@ -472,6 +479,8 @@ impl Tool for WebSearchTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[test]
     fn percent_decode_handles_multibyte_and_malformed_escapes() {
@@ -481,6 +490,46 @@ mod tests {
         assert_eq!(percent_decode("%2"), "%2");
         assert_eq!(percent_decode("%zz"), "%zz");
         assert_eq!(percent_decode("%€"), "%€");
+    }
+
+    async fn serve_body(head: &[u8], body: Vec<u8>) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let head = head.to_vec();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(&head).await;
+                let _ = stream.write_all(&body).await;
+                let _ = stream.flush().await;
+            }
+        });
+        format!("http://{address}/")
+    }
+
+    #[tokio::test]
+    async fn capped_reader_returns_small_bodies() {
+        let url = serve_body(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n",
+            b"hello".to_vec(),
+        )
+        .await;
+        let response = reqwest::Client::new().get(url).send().await.unwrap();
+        let text = read_text_capped(response, 1024).await.unwrap();
+        assert_eq!(text, "hello");
+    }
+
+    #[tokio::test]
+    async fn oversized_search_response_is_rejected_while_streaming() {
+        let url = serve_body(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n",
+            vec![b'a'; 200_000],
+        )
+        .await;
+        let response = reqwest::Client::new().get(url).send().await.unwrap();
+        let error = read_text_capped(response, 1024).await.unwrap_err();
+        assert!(error.contains("too large"), "{error}");
     }
 
     #[tokio::test]

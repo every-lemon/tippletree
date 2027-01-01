@@ -237,6 +237,15 @@ impl InputParser {
                 KeyCode::Esc,
                 Modifiers::none(),
             )));
+        } else if self.buffer == [0x1b, b'O'] {
+            self.buffer.clear();
+            events.push(InputEvent::Key(KeyEvent::new(
+                KeyCode::Char('O'),
+                Modifiers {
+                    alt: true,
+                    ..Modifiers::default()
+                },
+            )));
         }
         self.buffer.clear();
         events
@@ -290,7 +299,6 @@ impl InputParser {
                         break;
                     }
                     let third = self.buffer[2];
-                    self.buffer.drain(..3);
                     if let Some(code) = match third {
                         b'A' => Some(KeyCode::Up),
                         b'B' => Some(KeyCode::Down),
@@ -304,7 +312,17 @@ impl InputParser {
                         b'S' => Some(KeyCode::F(4)),
                         _ => None,
                     } {
+                        self.buffer.drain(..3);
                         events.push(InputEvent::Key(KeyEvent::new(code, Modifiers::none())));
+                    } else {
+                        self.buffer.drain(..2);
+                        events.push(InputEvent::Key(KeyEvent::new(
+                            KeyCode::Char('O'),
+                            Modifiers {
+                                alt: true,
+                                ..Modifiers::default()
+                            },
+                        )));
                     }
                     continue;
                 }
@@ -710,6 +728,37 @@ mod tests {
                     width: 120,
                     height: 40,
                 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn alt_o_without_ss3_final_does_not_swallow_following_keys() {
+        let alt_o = InputEvent::Key(KeyEvent::new(
+            KeyCode::Char('O'),
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+        ));
+        let mut parser = InputParser::new();
+        assert!(parser.feed(b"\x1bO").is_empty());
+        assert_eq!(
+            parser.feed(b"a"),
+            vec![
+                alt_o.clone(),
+                InputEvent::Key(KeyEvent::new(KeyCode::Char('a'), Modifiers::none())),
+            ]
+        );
+        let mut lone = InputParser::new();
+        assert!(lone.feed(b"\x1bO").is_empty());
+        assert_eq!(lone.finish(), vec![alt_o]);
+        let mut ss3 = InputParser::new();
+        assert_eq!(
+            ss3.feed(b"\x1bOP\x1bOA"),
+            vec![
+                InputEvent::Key(KeyEvent::new(KeyCode::F(1), Modifiers::none())),
+                InputEvent::Key(KeyEvent::new(KeyCode::Up, Modifiers::none())),
             ]
         );
     }

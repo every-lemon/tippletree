@@ -3269,6 +3269,9 @@ impl TuiState {
                     streaming: role == Role::Assistant || role == Role::Tool,
                     timestamp: now_millis(),
                 });
+                if role == Role::User {
+                    self.info = None;
+                }
                 self.scroll_from_bottom = 0;
             }
             AppEvent::Delta(text) => {
@@ -10308,6 +10311,14 @@ mod tests {
         assert!(state.approval.is_none());
         assert!(state.approval_queue.is_empty());
         assert!(!state.is_streaming());
+    }
+
+    #[test]
+    fn starting_a_user_turn_clears_stale_toast() {
+        let mut state = TuiState::new();
+        state.info = Some("copied 12 chars".to_string());
+        state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
+        assert!(state.info.is_none());
     }
 
     #[test]

@@ -9493,6 +9493,7 @@ mod tests {
             command: "sleep 1".to_string(),
             cwd: "/tmp".to_string(),
             pid: 1,
+            pid_start: None,
             started_at_ms: 0,
             ended_at_ms: None,
             status: tipple_jobs::JobStatus::Running,

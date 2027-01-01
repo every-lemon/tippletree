@@ -146,6 +146,63 @@ fn swarm_merge_lands_a_queued_branch_and_marks_it_merged() {
 }
 
 #[test]
+fn swarm_merge_completes_the_linked_board_task() {
+    let root = temp_root("linked-task");
+    let work = root.join("work");
+    git(&work, &["init", "-q", "-b", "main"]);
+    git(&work, &["config", "user.email", "test@example.com"]);
+    git(&work, &["config", "user.name", "Test"]);
+    fs::write(work.join("base.txt"), "base\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-q", "-m", "base"]);
+
+    git(&work, &["checkout", "-q", "-b", "agent/a"]);
+    fs::write(work.join("branch.txt"), "from branch\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-q", "-m", "branch work"]);
+    git(&work, &["checkout", "-q", "main"]);
+
+    let added = run_tipple(
+        &root,
+        &[
+            "swarm",
+            "add",
+            "port parser",
+            "--owner",
+            "alice",
+            "--branch",
+            "agent/a",
+        ],
+    );
+    assert!(added.status.success(), "add: {}", text(&added));
+    let pushed = run_tipple(
+        &root,
+        &[
+            "swarm", "push", "agent/a", "--task", "T-1", "--owner", "alice",
+        ],
+    );
+    assert!(pushed.status.success(), "push: {}", text(&pushed));
+
+    let merged = run_tipple(&root, &["swarm", "merge", "--once"]);
+    assert!(merged.status.success(), "merge: {}", text(&merged));
+    assert!(
+        String::from_utf8_lossy(&merged.stdout).contains("T-1 [done]"),
+        "merge output should report the closed task: {}",
+        text(&merged)
+    );
+
+    let board = run_tipple(&root, &["swarm", "board", "--json"]);
+    assert!(board.status.success());
+    let payload: serde_json::Value =
+        serde_json::from_slice(&board.stdout).expect("board json parses");
+    let task = &payload["tasks"][0];
+    assert_eq!(task["id"], "T-1");
+    assert_eq!(task["status"], "done");
+    assert_eq!(task["notes"], "merged agent/a");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn swarm_merge_records_conflicts_as_failed() {
     let root = temp_root("conflict");
     let work = root.join("work");

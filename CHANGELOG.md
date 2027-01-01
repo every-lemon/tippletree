@@ -8,13 +8,18 @@ First release of TippleTree, a terminal coding agent.
   redirect from the requested host to another host now fails with the target
   host named instead of forwarding the bearer token, basic credential, or auth
   header; anonymous requests still follow up to five hops.
+- A model-supplied `command` override passed to `lint`, `coverage`,
+  `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
+  command: `[policy]` `exec` rules and safe mode's network and install denial
+  apply to it, so those tools can no longer run an arbitrary command past the
+  approval gate.
 
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
   `add_many`, and `remove` take a per-file lock (stale locks older than 30s
   are reclaimed) and replace the file through a temp-file rename, so
   concurrent `memory` tool writes no longer drop each other's entries and a
   reader never sees a half-written `memory.md`.
-
+- Sync downloads write atomically: downloaded records, conflict copies, and the sync state file go to a temp file in the same directory and are renamed into place, so an interrupted download cannot leave a truncated settings, session, or state file.
 - Faster prompt-injection scanning: `normalize` and `has_hidden_characters`
   take an ASCII fast path, so `tipple perf run` measures `injection_scan` at
   248 us/iter instead of 284 us/iter (-12.7%) with identical findings.
@@ -56,6 +61,7 @@ First release of TippleTree, a terminal coding agent.
   sends them with `--param name=value` overrides, showing sensitive header
   values as `***` in `show` output.
 
+- Background job restart recovery: a job record keeps the wrapper's process start time (`/proc/<pid>/stat` on Linux), so after a restart a recycled pid is no longer mistaken for the job — `tipple jobs list` and `get` reconcile it to `lost` instead of reporting it `running` forever; records without the field keep the old pid-only check.
 - Usage ledger appends are crash-safe: `UsageLedger::record` starts the file on a fresh line when a crash left a partial trailing record, so the new usage entry parses instead of being glued to the broken line and dropped, and malformed or partial lines are still skipped when reading.
 - Interrupted-turn repair covers the whole history: `repair_interrupted` fills in an error tool result for every unanswered tool call in the transcript, not only the calls of the last assistant message, so a session crashed twice (or resumed after an earlier interrupted tool call with no result) no longer hands the provider a transcript with unpaired tool calls; partially answered tool turns keep their existing results and gain placeholders for the missing ones.
 - Session rewrites are atomic: `truncate_messages`, `truncate_user_messages`, and `rewind_to_turn` write the new transcript to `<session>.jsonl.tmp`, sync it, and rename it over the session file, so a crash or a failed write mid-rewrite leaves the previous session intact and resumable instead of a half-written file; the partial tail of a crashed append is still skipped on load.
@@ -81,6 +87,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- SSH remote runs keep the remote error message and exit code when the connection fails before reading the command from stdin: a broken stdin pipe no longer turns `Permission denied (publickey).` or an unreachable-host error into `Broken pipe`.
 - MCP stdio servers run with a scrubbed environment: the host environment is filtered through the same blocked-variable rules as the shell and hook spawners, and explicit `[mcp.<name>.env]` entries are still applied on top.
 - Shell allowlist rejects file redirections: a segment carrying `>`, `>>`, or `<` now asks instead of matching an allowlisted prefix, while descriptor duplications such as `2>&1` keep matching.
 - Policy rules resolve symlinks before matching: `[policy]` write/read rules now also test the canonical path of a target, so a symlink inside the workspace that points into a denied directory (`secrets/**`) no longer bypasses the rule.
@@ -552,6 +559,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Starting a new user turn clears the transient toast/notification banner so an old status message no longer outlives its turn.
 - Long lines inside transcript code blocks now wrap within the transcript width (accounting for wide glyphs and the code gutter) instead of clipping at the right edge.
 - The slash palette executes the highlighted full command when Enter is pressed on a partial filter (for example `/he` runs `/help`) and keeps typed arguments for commands that take them.
 - Concurrent tool approval requests are queued instead of overwriting the approval overlay; answering one shows the next pending request in turn, and Ctrl+C cancels the turn and clears queued prompts.
