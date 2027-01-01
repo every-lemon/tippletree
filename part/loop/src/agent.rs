@@ -68,6 +68,15 @@ impl PendingToolCall {
     }
 }
 
+const MAX_PROVIDER_RETRY_AFTER_MS: u64 = 30_000;
+
+fn provider_retry_delay(error: &ProviderError, attempt: usize) -> u64 {
+    error
+        .retry_after_ms()
+        .unwrap_or_else(|| crate::ladder::network_backoff_ms(attempt, crate::ladder::jitter_seed()))
+        .min(MAX_PROVIDER_RETRY_AFTER_MS)
+}
+
 fn route_fallback_eligible(error: &ProviderError) -> bool {
     !error.is_auth() && (error.is_context_overflow() || error.retryable())
 }
@@ -1446,12 +1455,9 @@ impl AgentLoop {
                                 .await;
                             continue 'turns;
                         }
-                        if !step.escalate && class == crate::ladder::FailureClass::Network {
+                        if !step.escalate && error.retryable() {
                             self.record_ladder_step(&step, &mut messages, sink);
-                            let delay = crate::ladder::network_backoff_ms(
-                                step.attempt,
-                                crate::ladder::jitter_seed(),
-                            );
+                            let delay = provider_retry_delay(&error, step.attempt);
                             tokio::time::sleep(Duration::from_millis(delay)).await;
                             continue 'turns;
                         }
@@ -1604,12 +1610,9 @@ impl AgentLoop {
                         tokio::time::sleep(Duration::from_millis(50 * (route_index as u64))).await;
                         continue 'turns;
                     }
-                    if !step.escalate && class == crate::ladder::FailureClass::Network {
+                    if !step.escalate && error.retryable() {
                         self.record_ladder_step(&step, &mut messages, sink);
-                        let delay = crate::ladder::network_backoff_ms(
-                            step.attempt,
-                            crate::ladder::jitter_seed(),
-                        );
+                        let delay = provider_retry_delay(&error, step.attempt);
                         tokio::time::sleep(Duration::from_millis(delay)).await;
                         continue 'turns;
                     }
@@ -5718,6 +5721,76 @@ mod tests {
                 resolved: true,
                 ..
             } if class == "network"
+        )));
+    }
+    #[tokio::test]
+    async fn failure_ladder_retries_rate_limits_before_escalating() {
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Err(ProviderError::RateLimit {
+                message: "rate limited".to_string(),
+                retry_after_ms: Some(0),
+            }),
+            Ok(text_events("recovered")),
+        ]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(provider.requests().len(), 2);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                rung: 1,
+                resolved: false,
+                escalated: false,
+                ..
+            } if class == "provider"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                resolved: true,
+                ..
+            } if class == "provider"
+        )));
+    }
+
+    #[tokio::test]
+    async fn failure_ladder_escalates_non_retryable_provider_errors_immediately() {
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Err(ProviderError::Config("missing api key".to_string())),
+            Ok(text_events("should not be requested")),
+        ]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+        assert_eq!(provider.requests().len(), 1);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                escalated: true,
+                ..
+            } if class == "provider"
         )));
     }
 }
