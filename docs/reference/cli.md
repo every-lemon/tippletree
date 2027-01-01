@@ -17,6 +17,16 @@ file by hand; rerun `tipple docs generate` after adding or changing a command or
 | `--profile <NAME>` | Use a named config profile for this run (overrides project and config selection; `none` disables) |  |
 | `--offline` | Offline mode: refuse network calls and allow only local model providers |  |
 
+## `tipple replay`
+
+Replay a recorded session fixture offline
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<FIXTURE>` | Session fixture recorded from a previous run |  |
+| `--prompt <PROMPT>` | Prompt to replay instead of the one stored in the fixture |  |
+| `--json` | Print the replay result as JSON |  |
+
 ## `tipple init`
 
 Initialize project or global TippleTree files
@@ -1263,6 +1273,16 @@ Search the plugin marketplace index
 | `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
 | `--json` | Print the matching entries as JSON |  |
 
+### `tipple plugins update`
+
+Update installed plugins from the marketplace index
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Installed plugin to update (all installed plugins when omitted) |  |
+| `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
+| `--json` | Print the results as JSON |  |
+
 ### `tipple plugins install`
 
 Install a plugin from the marketplace index
@@ -1985,6 +2005,7 @@ Write the generated reference docs into the docs directory
 | Flag | Description | Default |
 | --- | --- | --- |
 | `--dir <DIR>` | Documentation directory to write into | `docs` |
+| `--check` | Report stale reference docs and exit 1 instead of writing them |  |
 
 ### `tipple docs check`
 
