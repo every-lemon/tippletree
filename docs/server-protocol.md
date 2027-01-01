@@ -217,6 +217,7 @@ All turn notifications include `sessionId`.
 - `subagent/error` — `{ "sessionId": "...", "subagentId": "subagent-1", "message": "..." }`
 - `budget/warning` / `budget/exceeded` — `{ "sessionId": "...", "scope": "session", "spentUsd": 0.8, "capUsd": 1.0 }`
 - `context/compacted` — `{ "sessionId": "...", "savedTokens": 1200 }`
+- `context/update` — `{ "sessionId": "...", "usedTokens": 12000, "windowTokens": 200000 }`
 
 ## Permission approval
 

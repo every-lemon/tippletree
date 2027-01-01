@@ -866,6 +866,16 @@ impl Server {
                     "savedTokens": saved_tokens
                 }));
             }
+            AgentEvent::ContextUsage {
+                used_tokens,
+                window_tokens,
+            } => {
+                self.send_notification("context/update", json!({
+                    "sessionId": session_id,
+                    "usedTokens": used_tokens,
+                    "windowTokens": window_tokens
+                }));
+            }
             _ => {}
         }
     }

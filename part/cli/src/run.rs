@@ -364,7 +364,7 @@ pub async fn stream_agent_with_history_cancel(
                     exit_code = 1;
                 }
                 AgentEvent::Usage { .. } => {}
-                AgentEvent::Compacted { .. } => {}
+                AgentEvent::Compacted { .. } | AgentEvent::ContextUsage { .. } => {}
                 AgentEvent::SubagentEvent {
                     subagent_id,
                     event,
@@ -574,6 +574,7 @@ mod tests {
             assert!(value.get("TextDelta").is_some()
                 || value.get("Done").is_some()
                 || value.get("Usage").is_some()
+                || value.get("ContextUsage").is_some()
                 || value.get("TurnStarted").is_some());
         }
     }

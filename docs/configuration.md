@@ -361,7 +361,11 @@ CLI usage.
 | `threshold` | float `0..1` | `0.8` | fraction of the context window that triggers compaction |
 | `keep_recent_turns` | integer | `2` | recent turns kept verbatim alongside the summary |
 
-`/compact` in the TUI runs the same routine on demand.
+The context window comes from the active model's catalog entry (versioned and
+provider-qualified model ids resolve to the same entry) and follows model
+fallbacks. The loop reports live context usage after each provider response
+and after compaction; `/compact` in the TUI and chat mode runs the same
+compaction routine on demand.
 
 ### `[sessions]`
 

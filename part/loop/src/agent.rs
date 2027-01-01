@@ -107,9 +107,13 @@ impl AgentLoop {
     }
 
     pub fn effective_context_window(&self) -> u32 {
+        self.effective_context_window_for(&self.config.model)
+    }
+
+    pub fn effective_context_window_for(&self, model: &str) -> u32 {
         self.config
             .context_window
-            .unwrap_or_else(|| compaction::context_window_for(self.provider.name(), &self.config.model))
+            .unwrap_or_else(|| compaction::context_window_for(self.provider.name(), model))
     }
 
     pub async fn summarize_history(
@@ -117,10 +121,20 @@ impl AgentLoop {
         old_messages: &[Message],
         context_window: u32,
     ) -> Result<String, tipple_provider::ProviderError> {
+        self.summarize_history_for_model(&self.config.model, old_messages, context_window)
+            .await
+    }
+
+    async fn summarize_history_for_model(
+        &self,
+        model: &str,
+        old_messages: &[Message],
+        context_window: u32,
+    ) -> Result<String, tipple_provider::ProviderError> {
         let max_chars = ((context_window as f64) * self.config.compaction_threshold * 4.0) as usize;
         let transcript = compaction::transcript(old_messages, max_chars.max(4_000));
         let request = ChatRequest {
-            model: self.config.model.clone(),
+            model: model.to_string(),
             messages: vec![Message::user(format!(
                 "Summarize the conversation so far.\n\n{transcript}"
             ))],
@@ -187,6 +201,16 @@ impl AgentLoop {
         messages: &mut Vec<Message>,
         sink: &EventSink,
     ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
+        self.compact_now_for_model(messages, sink, &self.config.model)
+            .await
+    }
+
+    async fn compact_now_for_model(
+        &self,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+        model: &str,
+    ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
         let keep_start = match compaction::plan_compaction(
             messages,
             self.config.compaction_keep_recent_turns,
@@ -201,8 +225,10 @@ impl AgentLoop {
             }
         };
         let old_messages = messages[..keep_start].to_vec();
-        let window = self.effective_context_window();
-        let summary = self.summarize_history(&old_messages, window).await?;
+        let window = self.effective_context_window_for(model);
+        let summary = self
+            .summarize_history_for_model(model, &old_messages, window)
+            .await?;
         let before_tokens =
             compaction::estimate_messages_tokens(messages, self.config.system.as_deref(), &[]);
         let mut compacted_messages = Vec::with_capacity(messages.len() - keep_start + 1);
@@ -231,6 +257,10 @@ impl AgentLoop {
             }
         }
         let _ = sink.send(AgentEvent::Compacted { saved_tokens });
+        let _ = sink.send(AgentEvent::ContextUsage {
+            used_tokens: after_tokens,
+            window_tokens: window,
+        });
         Ok(CompactionOutcome {
             compacted: true,
             saved_tokens,
@@ -639,18 +669,22 @@ impl AgentLoop {
                 break;
             }
             if self.config.compaction_enabled && !compaction_blocked {
-                let window = self.effective_context_window();
+                let window = self.effective_context_window_for(&active_model);
                 let estimated = compaction::estimate_messages_tokens(
                     &messages,
                     self.config.system.as_deref(),
                     &tool_definitions,
                 );
+                let _ = sink.send(AgentEvent::ContextUsage {
+                    used_tokens: estimated,
+                    window_tokens: window,
+                });
                 if compaction::should_compact(
                     estimated,
                     window,
                     self.config.compaction_threshold,
                 ) {
-                    match self.compact_now(&mut messages, sink).await {
+                    match self.compact_now_for_model(&mut messages, sink, &active_model).await {
                         Ok(outcome) => {
                             if !outcome.compacted {
                                 compaction_blocked = true;
@@ -759,7 +793,7 @@ impl AgentLoop {
                         let error = tipple_provider::normalize_error(err);
                         if error.is_context_overflow() && context_overflow_retries == 0 {
                             context_overflow_retries += 1;
-                            match self.compact_now(&mut messages, sink).await {
+                            match self.compact_now_for_model(&mut messages, sink, &active_model).await {
                                 Ok(outcome) if outcome.compacted => {
                                     continue 'turns;
                                 }
@@ -900,6 +934,14 @@ impl AgentLoop {
                     turn_usage: turn_usage.clone(),
                     total_usage: total_usage.clone(),
                     cost_usd: cost_so_far,
+                });
+                let prompt_tokens = turn_usage
+                    .input_tokens
+                    .saturating_add(turn_usage.cache_creation_input_tokens)
+                    .saturating_add(turn_usage.cache_read_input_tokens);
+                let _ = sink.send(AgentEvent::ContextUsage {
+                    used_tokens: prompt_tokens.saturating_add(turn_usage.output_tokens),
+                    window_tokens: self.effective_context_window_for(&active_model),
                 });
                 self.persist_usage(sink, &total_usage, cost_so_far);
                 let record_time = tipple_session::ledger::now_millis();
@@ -2030,6 +2072,13 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ContextUsage {
+                used_tokens,
+                window_tokens
+            } if *used_tokens > 0 && *window_tokens == compaction::DEFAULT_CONTEXT_WINDOW
+        )));
     }
 
     #[tokio::test]

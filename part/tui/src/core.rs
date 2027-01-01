@@ -448,6 +448,13 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
         }],
         AgentEvent::Done { .. } => Vec::new(),
         AgentEvent::Compacted { saved_tokens } => vec![AppEvent::Compacted { saved_tokens }],
+        AgentEvent::ContextUsage {
+            used_tokens,
+            window_tokens,
+        } => vec![AppEvent::ContextUsage {
+            used_tokens: used_tokens as u64,
+            window_tokens: window_tokens as u64,
+        }],
         AgentEvent::SubagentEvent {
             subagent_id,
             event,
@@ -546,7 +553,9 @@ fn subagent_text(event: &AgentEvent) -> String {
             event,
         } => format!("[{subagent_id}] {}", subagent_text(event)),
         AgentEvent::PermissionRequired { tool, .. } => format!("\npermission required: {tool}\n"),
-        AgentEvent::Usage { .. } | AgentEvent::TurnStarted { .. } => String::new(),
+        AgentEvent::Usage { .. }
+        | AgentEvent::ContextUsage { .. }
+        | AgentEvent::TurnStarted { .. } => String::new(),
         AgentEvent::TodoUpdated { .. }
         | AgentEvent::ModelFallback { .. }
         | AgentEvent::AutoContinue { .. }

@@ -456,6 +456,8 @@ pub struct SessionTab {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_micros: u64,
+    pub context_tokens: u64,
+    pub context_window: u64,
     pub had_user_message: bool,
     pub todos: Vec<TodoItem>,
     pub streaming: bool,
@@ -476,6 +478,8 @@ impl SessionTab {
             input_tokens: 0,
             output_tokens: 0,
             cost_micros: 0,
+            context_tokens: 0,
+            context_window: 0,
             had_user_message: false,
             todos: Vec::new(),
             streaming: false,
@@ -585,6 +589,13 @@ impl SessionTab {
                 self.input_tokens = input_tokens;
                 self.output_tokens = output_tokens;
                 self.cost_micros = cost_micros;
+            }
+            AppEvent::ContextUsage {
+                used_tokens,
+                window_tokens,
+            } => {
+                self.context_tokens = used_tokens;
+                self.context_window = window_tokens;
             }
             AppEvent::TodoUpdated(items) => {
                 self.todos = items;
@@ -807,6 +818,7 @@ pub enum AppEvent {
     ToolCallCompleted { ok: bool },
     MessageCompleted,
     Usage { input_tokens: u64, output_tokens: u64, cost_micros: u64 },
+    ContextUsage { used_tokens: u64, window_tokens: u64 },
     Info(String),
     PermissionRequested { request_id: u64, tool: String, input: String },
     ReviewRequested { request_id: u64, change: tipple_tools::PendingChange },
@@ -962,6 +974,8 @@ pub struct TuiState {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cost_micros: u64,
+    pub context_tokens: u64,
+    pub context_window: u64,
     pub elapsed_ms: u64,
     pub quit: bool,
     pub had_user_message: bool,
@@ -1091,6 +1105,8 @@ impl TuiState {
             input_tokens: 0,
             output_tokens: 0,
             cost_micros: 0,
+            context_tokens: 0,
+            context_window: 0,
             elapsed_ms: 0,
             quit: false,
             had_user_message: false,
@@ -2316,6 +2332,13 @@ impl TuiState {
                 self.output_tokens = output_tokens;
                 self.cost_micros = cost_micros;
             }
+            AppEvent::ContextUsage {
+                used_tokens,
+                window_tokens,
+            } => {
+                self.context_tokens = used_tokens;
+                self.context_window = window_tokens;
+            }
             AppEvent::Info(text) => {
                 self.messages.push(Message::new(Role::System, text));
                 self.scroll_from_bottom = 0;
@@ -2799,6 +2822,8 @@ impl TuiState {
         tab.input_tokens = self.input_tokens;
         tab.output_tokens = self.output_tokens;
         tab.cost_micros = self.cost_micros;
+        tab.context_tokens = self.context_tokens;
+        tab.context_window = self.context_window;
         tab.had_user_message = self.had_user_message;
         tab.todos = self.todos.clone();
         tab.streaming = streaming;
@@ -2819,6 +2844,8 @@ impl TuiState {
         self.input_tokens = tab.input_tokens;
         self.output_tokens = tab.output_tokens;
         self.cost_micros = tab.cost_micros;
+        self.context_tokens = tab.context_tokens;
+        self.context_window = tab.context_window;
         self.had_user_message = tab.had_user_message;
         self.todos = tab.todos;
         self.status = if tab.streaming {
@@ -2855,6 +2882,8 @@ impl TuiState {
         self.input_tokens = 0;
         self.output_tokens = 0;
         self.cost_micros = 0;
+        self.context_tokens = 0;
+        self.context_window = 0;
         self.had_user_message = false;
         self.todos.clear();
         self.status = Status::Idle;
@@ -2917,6 +2946,8 @@ impl TuiState {
             self.input_tokens = 0;
             self.output_tokens = 0;
             self.cost_micros = 0;
+            self.context_tokens = 0;
+            self.context_window = 0;
             self.had_user_message = false;
             self.todos.clear();
             self.approval = None;

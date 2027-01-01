@@ -151,10 +151,12 @@ warn-continue elsewhere; malformed or timed-out hooks never crash the loop.
 
 ## Compaction and subagents
 
-Compaction estimates token usage against the model context window, summarizes
-older turns with a dedicated prompt, replaces them with a summary message, and
-persists a compaction snapshot. Context-overflow errors force immediate
-compaction and retry once. Subagents run isolated child loops with their own
+Compaction resolves the active model's context window from the catalog
+(including versioned and fallback models), tracks live prompt usage from
+provider responses, summarizes older turns with a dedicated prompt, replaces
+them with a summary message, and persists a compaction snapshot that restores
+as the checkpoint on resume. Context-overflow errors force immediate
+compaction and retry once, and manual `/compact` shares the same path. Subagents run isolated child loops with their own
 sandbox view, optional tool allowlists and permission overrides, and forward
 their events to the parent as `SubagentEvent` wrappers.
 
