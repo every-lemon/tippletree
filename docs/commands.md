@@ -988,6 +988,25 @@ exits `0` when allowed or `2` when blocked or confirmation is required;
 `--json` prints the decision payload. `log` shows the newest audit entries
 from `<state dir>/safeguard/audit.jsonl`.
 
+## `tipple docs`
+
+Generate the reference documentation from the code itself and check the docs
+for drift. `tipple docs generate` writes `docs/reference/cli.md` from the clap
+command tree, `docs/reference/tools.md` from the built-in tool registry, and
+`docs/reference/slash-commands.md` from the TUI command table. `tipple docs
+check` reports stale or missing reference docs, relative markdown links that
+point at files that do not exist, and commands that are documented without
+existing or exist without being documented in `docs/commands.md`; it exits `1`
+when anything drifted, `0` when clean, and `--json` prints the findings as
+JSON. `tipple docs` (or `tipple docs list`) names the generated files.
+
+```sh
+tipple docs generate
+tipple docs check
+tipple docs check --json
+tipple docs generate --dir site/docs
+```
+
 ## Related docs
 
 - [Safeguard](safeguard.md)
@@ -996,4 +1015,7 @@ from `<state dir>/safeguard/audit.jsonl`.
 - [Plugins and skill installs](plugins.md)
 - [Eval suites](evals.md)
 - [Install guide](install.md)
+- [Generated CLI reference](reference/cli.md)
+- [Generated tool reference](reference/tools.md)
+- [Generated slash command reference](reference/slash-commands.md)
 - [README](../README.md)
