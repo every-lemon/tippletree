@@ -60,14 +60,14 @@ impl Tool for LspTool {
     }
 
     fn description(&self) -> &str {
-        "Query language server diagnostics, hover, definition, or document symbols for TypeScript, Python, Go, or Rust files"
+        "Query language server diagnostics, hover, definition, symbols, references, rename, or code actions for TypeScript, Python, Go, or Rust files"
     }
 
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["diagnostics", "hover", "definition", "symbols"]},
+                "action": {"type": "string", "enum": ["diagnostics", "hover", "definition", "symbols", "references", "rename"]},
                 "path": {"type": "string"},
                 "files": {
                     "type": "array",
@@ -75,7 +75,9 @@ impl Tool for LspTool {
                     "description": "Files to check when action is diagnostics; each language server runs once for its files"
                 },
                 "line": {"type": "integer", "description": "1-based line number"},
-                "character": {"type": "integer", "description": "0-based character column"}
+                "character": {"type": "integer", "description": "0-based character column"},
+                "new_name": {"type": "string", "description": "New symbol name for rename"},
+                "apply": {"type": "boolean", "description": "Apply the returned workspace edits in place (default true); false returns the raw edit"}
             },
             "required": ["action"]
         })
@@ -127,7 +129,39 @@ impl Tool for LspTool {
             .get("character")
             .and_then(Value::as_u64)
             .map(|value| value as u32);
-        match lsp_support::lsp_action(&cwd, action, &path, line, character).await {
+        let result = if action == "references" || action == "rename" {
+            if line.is_none() || character.is_none() {
+                return Err(ToolError::InvalidArgs(
+                    "line and character are required for references and rename".to_string(),
+                ));
+            }
+            let new_name = input.get("new_name").and_then(Value::as_str);
+            let apply = input.get("apply").and_then(Value::as_bool).unwrap_or(true);
+            let sandbox = ctx.sandbox.clone();
+            let write_check = move |target: &Path| -> Result<(), String> {
+                match &sandbox {
+                    Some(sandbox) => sandbox
+                        .check_path(&target.to_string_lossy(), tipple_sandbox::PathMode::Write)
+                        .map(|_| ())
+                        .map_err(|err| err.to_string()),
+                    None => Ok(()),
+                }
+            };
+            lsp_support::lsp_refactor(
+                &cwd,
+                action,
+                &path,
+                line,
+                character,
+                new_name,
+                apply,
+                Some(&write_check),
+            )
+            .await
+        } else {
+            lsp_support::lsp_action(&cwd, action, &path, line, character).await
+        };
+        match result {
             Ok(result) => {
                 let content =
                     serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());

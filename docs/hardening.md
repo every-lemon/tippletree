@@ -15,6 +15,13 @@ Timing-sensitive integration tests repeat in a separate CI workflow so intermitt
 - `.github/workflows/flake.yml` reruns the CLI library tests and the pty, platform, surface-extras, experience, serve, and approvals suites five times every six hours, and on manual dispatch with a `rounds` input.
 - `scripts/flake-hunt.sh [rounds] -- <command>` repeats any test command locally and exits non-zero on the first failing round.
 
+## Soak
+
+Long-session resource growth is checked by a scheduled workflow:
+
+- `.github/workflows/soak.yml` builds the CLI and runs `scripts/soak.py` daily and on manual dispatch with a `turns` input (default 300), uploading the JSON report.
+- `scripts/soak.py --binary target/debug/tipple` drives `tipple run` against an in-process stub Anthropic provider for 300 turns with 100 KB `read` results and repeated compactions, sampling `/proc/<pid>/status` for RSS, file descriptors, and threads. It fails on a non-zero exit, a process that stalls after its last event, missing turns or compactions, peak RSS above 128 MB, more than 64 file descriptors or 32 threads, any file left in the child's `TMPDIR`, or a run over 120 seconds.
+
 ## Input limits
 
 - The web dashboard server reads request lines and headers through the bounded line reader, closing the connection as soon as a line passes 16 KiB instead of buffering to the next newline, and rejects bodies over 32 MiB.
@@ -24,6 +31,7 @@ Timing-sensitive integration tests repeat in a separate CI workflow so intermitt
 - The SSE parser caps a partial unterminated line buffer at 16 MiB and accumulated event data at 8 MiB, dropping oversized malformed events and recovering on the next frame.
 - The MCP stdio client reads server output through a bounded line reader capped at 16 MiB per line; an oversized line closes the connection instead of growing an unbounded buffer.
 - The browser DevTools websocket client caps a single frame and the reassembled message across continuation frames at 64 MiB, and each DevTools call runs against the tool timeout (`timeout_ms`, default 15 s, max 120 s) so an unresponsive page cannot hang a tool call.
+- Update downloads stream in chunks, stop with an error past 128 MiB, and carry a 120 second request timeout instead of buffering the whole asset with no limit.
 - Tool output, file reads, image reads, update downloads, and provider response decoding keep their existing explicit input and output caps.
 
 ## Reviewed panic-capable sites
