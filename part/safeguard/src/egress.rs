@@ -463,15 +463,17 @@ pub fn host_of_url(url: &str) -> Option<String> {
     let authority = authority.rsplit('@').next().unwrap_or(authority);
     let host = if authority.starts_with('[') {
         authority
+            .trim_start_matches('[')
             .split(']')
             .next()
-            .map(|value| format!("{value}]"))
-            .unwrap_or_else(|| authority.to_string())
+            .unwrap_or(authority)
+            .to_string()
     } else {
         authority.split(':').next().unwrap_or(authority).to_string()
     };
     let host = host.trim().to_ascii_lowercase();
-    if host.is_empty() || !host.contains('.') && host != "localhost" {
+    let ipv6_literal = host.contains(':');
+    if host.is_empty() || (!ipv6_literal && !host.contains('.') && host != "localhost") {
         return None;
     }
     Some(host)
@@ -479,12 +481,16 @@ pub fn host_of_url(url: &str) -> Option<String> {
 
 fn host_from_authority(authority: &str) -> Option<String> {
     let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = host
-        .split(':')
-        .next()
-        .unwrap_or(host)
-        .trim()
-        .to_ascii_lowercase();
+    let host = if host.starts_with('[') {
+        host.trim_start_matches('[')
+            .split(']')
+            .next()
+            .unwrap_or(host)
+            .to_string()
+    } else {
+        host.split(':').next().unwrap_or(host).to_string()
+    };
+    let host = host.trim().to_ascii_lowercase();
     if host.is_empty() {
         None
     } else {
@@ -1605,6 +1611,23 @@ mod tests {
         assert!(matches!(outcome.decision, Decision::Confirm(_)));
         let denied = policy_with("standard", &["unknown-host.example"], 65_536);
         let outcome = check_url(&denied, "web_fetch", "https://unknown-host.example/page").unwrap();
+        assert_eq!(outcome.rule, "egress.denied_host");
+    }
+
+    #[test]
+    fn ipv6_literal_hosts_are_parsed_and_checked() {
+        assert_eq!(host_of_url("https://[::1]:8080/x").as_deref(), Some("::1"));
+        assert_eq!(
+            host_of_url("https://[fd00::1]/x").as_deref(),
+            Some("fd00::1")
+        );
+        let pol = policy();
+        assert!(check_url(&pol, "web_fetch", "https://[::1]/x").is_none());
+        let outcome = check_url(&pol, "web_fetch", "https://[fd00::1]/x").unwrap();
+        assert_eq!(outcome.rule, "egress.unknown_host");
+        assert!(matches!(outcome.decision, Decision::Confirm(_)));
+        let denied = policy_with("standard", &["fd00::1"], 65_536);
+        let outcome = check_url(&denied, "web_fetch", "https://[fd00::1]/x").unwrap();
         assert_eq!(outcome.rule, "egress.denied_host");
     }
 
