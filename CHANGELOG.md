@@ -4,6 +4,9 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Memory writes keep hand-written content: lines in `memory.md` that are not
+  `- ` bullets (headings, notes) are preserved on the next add or remove
+  instead of being dropped by the rewrite.
 - Patch policy rules no longer skip an `ask` decision when a patch touches one allowed path and one path with an `ask` rule; the tool now requires confirmation as expected.
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved
