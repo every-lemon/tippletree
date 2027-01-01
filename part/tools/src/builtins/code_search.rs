@@ -82,3 +82,68 @@ impl Tool for CodeSearchTool {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "tipple-code-search-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_or_blank_query() {
+        let root = temp_dir("args");
+        let ctx = ToolContext::new(&root);
+        let tool = CodeSearchTool;
+        let missing = tool.execute(json!({}), &ctx).await.unwrap_err();
+        assert!(missing.to_string().contains("missing query"));
+        let blank = tool
+            .execute(json!({"query": "   "}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(blank.to_string().contains("missing query"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn searches_workspace_and_respects_limit() {
+        let root = temp_dir("search");
+        std::fs::write(
+            root.join("alpha.rs"),
+            "pub fn alpha_one() -> i32 { 1 }\npub fn alpha_two() -> i32 { 2 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("beta.py"),
+            "def alpha_three():\n    return alpha_one()\n",
+        )
+        .unwrap();
+        let ctx = ToolContext::new(&root);
+        let tool = CodeSearchTool;
+        let output = tool
+            .execute(json!({"query": "alpha", "limit": 2, "rebuild": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        let payload: Value = serde_json::from_str(&output.content).unwrap();
+        let hits = payload["hits"].as_array().unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits.len() <= 2);
+        assert_eq!(payload["query"], "alpha");
+        assert!(payload["stats"]["symbols"].as_u64().unwrap() >= 1);
+        let indexed = output.content.contains("alpha.rs");
+        assert!(indexed, "{}", output.content);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
