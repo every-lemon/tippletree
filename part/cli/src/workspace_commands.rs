@@ -233,7 +233,7 @@ fn write_members(root: &Path, members: &MembersFile) -> Result<(), String> {
 fn init(paths: &Paths, name: &str, dir: Option<PathBuf>) -> Output {
     let name = name.trim();
     if name.is_empty() {
-        return Output::error("tipple workspace: workspace name is empty".to_string());
+        return Output::usage("tipple workspace: workspace name is empty".to_string());
     }
     let user = match acting_user(paths) {
         Ok(user) => user,
@@ -333,7 +333,7 @@ fn share(paths: &Paths, session: &str) -> Output {
             character.is_ascii_alphanumeric() || character == '-' || character == '_'
         })
     {
-        return Output::error(format!("tipple workspace: invalid session id `{id}`"));
+        return Output::usage(format!("tipple workspace: invalid session id `{id}`"));
     }
     let source = paths.sessions_dir.join(format!("{id}.jsonl"));
     let bytes = match fs::read(&source) {
@@ -450,7 +450,7 @@ fn memory_add(paths: &Paths, text: &str) -> Output {
     };
     let entry = text.trim().trim_start_matches('-').trim().to_string();
     if entry.is_empty() {
-        return Output::error("tipple workspace: memory entry is empty".to_string());
+        return Output::usage("tipple workspace: memory entry is empty".to_string());
     }
     let mut entries = read_memory(&root);
     if entries.iter().any(|existing| existing == &entry) {
@@ -496,7 +496,7 @@ fn permissions_set(paths: &Paths, tool: &str, level: &str) -> Output {
         };
     let tool = tool.trim();
     if tool.is_empty() {
-        return Output::error("tipple workspace: tool name is empty".to_string());
+        return Output::usage("tipple workspace: tool name is empty".to_string());
     }
     let normalized = level.trim().to_ascii_lowercase();
     if parse_permission(&normalized).is_none() {
