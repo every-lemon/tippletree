@@ -597,6 +597,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
                 .map(|cost| (cost * 1_000_000.0) as u64)
                 .unwrap_or(0),
         }],
+        AgentEvent::RequestUsage { .. } => Vec::new(),
         AgentEvent::Done { .. } => Vec::new(),
         AgentEvent::Compacted { saved_tokens } => vec![AppEvent::Compacted { saved_tokens }],
         AgentEvent::ContextUsage {
@@ -765,6 +766,7 @@ fn subagent_text(event: &AgentEvent) -> String {
         }
         AgentEvent::PermissionRequired { tool, .. } => format!("\npermission required: {tool}\n"),
         AgentEvent::Usage { .. }
+        | AgentEvent::RequestUsage { .. }
         | AgentEvent::ContextUsage { .. }
         | AgentEvent::TurnStarted { .. } => String::new(),
         AgentEvent::SafeguardBlocked { rule, decision, .. } => {
@@ -1046,6 +1048,7 @@ impl Worker {
                     permission_required: None,
                     second_opinion: None,
                     session_id: Some(outcome.state.session_id),
+                    ledger: Default::default(),
                 })
             });
             self.emit(AppEvent::MessageStarted(Role::Assistant));
