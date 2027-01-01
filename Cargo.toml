@@ -15,6 +15,7 @@ members = [
     "part/term",
     "part/jobs",
     "part/safeguard",
+    "part/swarm",
 ]
 
 [workspace.package]
@@ -38,3 +39,4 @@ tipple-server = { path = "part/server" }
 tipple-term = { path = "part/term" }
 tipple-jobs = { path = "part/jobs" }
 tipple-safeguard = { path = "part/safeguard" }
+tipple-swarm = { path = "part/swarm" }

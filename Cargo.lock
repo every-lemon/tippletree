@@ -1418,6 +1418,7 @@ dependencies = [
  "tipple-safeguard",
  "tipple-server",
  "tipple-session",
+ "tipple-swarm",
  "tipple-tools",
  "tipple-tui",
  "tipple-updater",
@@ -1536,6 +1537,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tipple-swarm"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tipple-config",
+]
+
+[[package]]
 name = "tipple-term"
 version = "0.0.1"
 dependencies = [
@@ -1556,6 +1566,7 @@ dependencies = [
  "tipple-jobs",
  "tipple-provider",
  "tipple-sandbox",
+ "tipple-swarm",
  "tokio",
  "tree-sitter",
  "tree-sitter-go",

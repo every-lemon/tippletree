@@ -1141,6 +1141,27 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
+## `tipple swarm`
+
+Shared task board and merge queue for parallel agents (see
+[swarm.md](swarm.md)).
+
+```sh
+tipple swarm add "port the config loader" --owner alice
+tipple swarm board [--json]
+tipple swarm next
+tipple swarm claim T-1 --owner bob [--force]
+tipple swarm done T-1 [--notes "tests green"]
+tipple swarm release T-1
+tipple swarm queue [--json]
+tipple swarm push agent/alice-parser --task T-1 --owner alice
+tipple swarm merge [--once]
+tipple swarm cancel Q-2
+```
+
+`merge` runs `git merge --no-ff --no-edit <branch>` for the head of the queue
+in the current checkout, marks the item merged, and aborts plus records the
+failure on a conflict.
 ## `tipple team`
 
 Inspect configured agent teams, then run an agent as their orchestrator.

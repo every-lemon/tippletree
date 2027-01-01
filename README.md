@@ -125,6 +125,10 @@ writes `config.toml` for you.
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
+- Swarm mode: shared task board (`T-N` tasks with owner, branch, notes) and a
+  FIFO merge queue (`Q-N` items) in the state directory, driven by the
+  `swarm_board` / `swarm_queue` tools and `tipple swarm board|add|claim|done|queue|push|merge`;
+  see [docs/swarm.md](docs/swarm.md).
 - Agent teams: named teammate rosters under `[teams.<name>]` (agent type, role,
   model, turn budget) that the main agent orchestrates with `team_task` —
   teammates keep their conversation between calls — and `team_parallel`;
