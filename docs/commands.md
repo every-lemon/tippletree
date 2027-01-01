@@ -45,7 +45,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -370,6 +370,9 @@ Slash commands:
 | `/sessions` | list saved sessions |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
+| `/fork [label]` | copy the current session into an independent branch and switch to it |
+| `/forks` | list forks of the current session with last answers and token usage |
+| `/compare <a> <b>` | show two sessions' last answers, changed files, and usage side by side |
 | `/help` | show chat help |
 | `/quit` | exit chat |
 
@@ -946,6 +949,34 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 ### `tipple sessions import <file>`
 
 Import a session previously exported as JSON; prints the new session id.
+
+### `tipple sessions fork <id>`
+
+Copy a session into an independent fork up to a chosen user turn (the whole
+transcript by default), keeping the cwd, model, and agent mode. The fork gets
+its own id and label and records its origin; the parent transcript gets a
+`fork` custom event naming the child, turn, and label.
+
+| Flag | Meaning |
+| --- | --- |
+| `--at-turn <n>` | keep only the first `n` user turns (default: all turns) |
+| `--name <label>` | label for the fork (alias `--label`; default `fork-<n>`) |
+
+### `tipple sessions forks <id>`
+
+List forks of a session with id, label, message count, and timestamps;
+`--json` emits the same fields as JSON.
+
+### `tipple sessions compare <a> <b>`
+
+Compare two sessions (typically a fork and its parent or sibling) side by side:
+id, label, last assistant answer, files changed, token usage, and cost.
+
+```sh
+tipple sessions fork 1a2cd91e9c3f34405 --at-turn 2 --name plan-b
+tipple sessions forks 1a2cd91e9c3f34405
+tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
+```
 
 ### `tipple sessions prune --older-than <days>`
 
