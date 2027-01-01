@@ -1,6 +1,6 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn temp_root(label: &str) -> PathBuf {
@@ -17,7 +17,7 @@ fn temp_root(label: &str) -> PathBuf {
     root
 }
 
-fn fixture_server(root: &PathBuf) -> PathBuf {
+fn fixture_server(root: &Path) -> PathBuf {
     let script = root.join("mcp-fixture.sh");
     fs::write(
         &script,

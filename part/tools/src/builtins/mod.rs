@@ -13,16 +13,20 @@ pub mod docs_lookup;
 pub mod edit;
 pub mod failure_triage;
 pub mod git;
+pub mod git_workflow;
 pub mod glob;
 pub mod grep;
 pub mod health;
+pub mod hotspots;
 pub mod issues;
 pub mod jobs;
+pub mod kernel;
 pub mod knowledge;
 pub mod lsp;
 pub mod memory;
 pub mod notebook;
 pub mod packages;
+pub mod patch;
 pub mod plan;
 pub mod quality;
 pub mod read;
@@ -67,6 +71,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(apply_patch::ApplyPatchTool),
         Arc::new(todo::TodoTool::new(todo_list.clone())),
         Arc::new(plan::PlanTool::new(todo_list.clone())),
+        Arc::new(patch::PatchTool),
         Arc::new(web_fetch::WebFetchTool),
         Arc::new(web_search::WebSearchTool::new(Default::default())),
         Arc::new(git::GitStatusTool),
@@ -88,6 +93,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitWorktreeTool),
         Arc::new(git::GitPrTool),
         Arc::new(jobs::BackgroundJobsTool::new()),
+        Arc::new(kernel::KernelTool::new()),
         Arc::new(swarm::SwarmBoardTool::new()),
         Arc::new(swarm::SwarmQueueTool::new()),
         Arc::new(rust::RustProjectTool),
@@ -99,6 +105,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(snapshot::SnapshotTool::default()),
         Arc::new(tool_output::ToolOutputTool::default()),
         Arc::new(test_impact::TestImpactTool),
+        Arc::new(hotspots::HotspotsTool),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
@@ -133,5 +140,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(debug::DebugInspectTool::new(debug_manager.clone())),
         Arc::new(debug::DebugStopTool::new(debug_manager)),
         Arc::new(bisect::BisectTool),
+        Arc::new(git_workflow::GitStackTool),
+        Arc::new(git_workflow::GitCherryPickTool),
+        Arc::new(git_workflow::PrReviewTool),
     ]
 }

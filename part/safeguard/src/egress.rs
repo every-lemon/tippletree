@@ -247,8 +247,7 @@ fn evaluate(
             }
         }
     }
-    let repo_file = !transfer.publish && transfer.files.iter().any(|file| is_in_cwd(cwd, file))
-        || transfer.publish;
+    let repo_file = transfer.publish || transfer.files.iter().any(|file| is_in_cwd(cwd, file));
     let host = transfer.host.clone();
     let host_allowed = host
         .as_deref()
@@ -480,12 +479,15 @@ pub fn host_of_url(url: &str) -> Option<String> {
 
 fn host_from_authority(authority: &str) -> Option<String> {
     let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = host
-        .split(':')
-        .next()
-        .unwrap_or(host)
-        .trim()
-        .to_ascii_lowercase();
+    let host = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map(|value| format!("{value}]"))
+            .unwrap_or_else(|| host.to_string())
+    } else {
+        host.split(':').next().unwrap_or(host).to_string()
+    };
+    let host = host.trim().to_ascii_lowercase();
     if host.is_empty() {
         None
     } else {
@@ -500,11 +502,26 @@ fn parse_remote(spec: &str) -> Option<String> {
             return host_from_authority(authority);
         }
     }
-    if let Some((left, right)) = spec.split_once(':') {
+    if let Some(index) = colon_outside_brackets(spec) {
+        let (left, right) = spec.split_at(index);
+        let right = &right[1..];
         if left.is_empty() || left.contains('/') || left.contains('=') || right.starts_with("//") {
             return None;
         }
         return host_from_authority(left);
+    }
+    None
+}
+
+fn colon_outside_brackets(spec: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, ch) in spec.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => return Some(index),
+            _ => {}
+        }
     }
     None
 }
@@ -1379,10 +1396,12 @@ mod tests {
     }
 
     fn policy_with(mode: &str, deny: &[&str], max_bytes: u64) -> EgressPolicy {
-        let mut config = EgressConfig::default();
-        config.mode = mode.to_string();
-        config.deny_hosts = deny.iter().map(|host| (*host).to_string()).collect();
-        config.max_auto_approve_bytes = max_bytes;
+        let config = EgressConfig {
+            mode: mode.to_string(),
+            deny_hosts: deny.iter().map(|host| (*host).to_string()).collect(),
+            max_auto_approve_bytes: max_bytes,
+            ..Default::default()
+        };
         EgressPolicy::from_config(&config)
     }
 
@@ -1752,6 +1771,41 @@ mod tests {
         assert_eq!(transfers[0].tool, "wget");
         assert!(transfers[0].stdin_payload);
         assert!(transfers[0].files.iter().any(|file| file == "notes.txt"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_specs_keep_bracketed_ipv6_hosts() {
+        assert_eq!(
+            host_from_authority("user@[fd00::1]:22").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            host_from_authority("[fd00::1]:22").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            host_from_authority("user@host.example:22").as_deref(),
+            Some("host.example")
+        );
+        let dir = workspace("authority-ipv6");
+        let pol = policy();
+        let outcome = check_command(&pol, "scp notes.txt user@[fd00::1]:/tmp/", &dir).unwrap();
+        assert_eq!(outcome.host.as_deref(), Some("[fd00::1]"));
+        assert_eq!(outcome.rule, "egress.unknown_host");
+        assert!(matches!(outcome.decision, Decision::Confirm(_)));
+        assert_eq!(
+            parse_remote("scp://user@[fd00::1]/tmp/").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            parse_remote("user@[fd00::1]:/tmp/").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            parse_remote("user@host.example:repo").as_deref(),
+            Some("host.example")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

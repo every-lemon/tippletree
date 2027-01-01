@@ -65,7 +65,8 @@ tipple env run test --dry-run
   commands without running them.
 
 `tipple init` creates `.tippletree/env.md` with empty `Setup` and `Test`
-templates alongside `.tippletree/memory.md`.
+templates alongside `.tippletree/memory.md`. A worked multi-recipe example
+lives at `examples/tippletree/env.md`; see [examples.md](examples.md).
 
 ## Related docs
 

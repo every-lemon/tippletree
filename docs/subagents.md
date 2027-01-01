@@ -71,3 +71,40 @@ Run a one-shot prompt directly as a subagent agent type:
 tipple run --subagent explore "summarize the authentication flow"
 tipple run --subagent reviewer "review the latest diff"   # custom agents/*.md
 ```
+
+## Worker pool
+
+`tipple_loop::WorkerPool` fans work out to several subagent workers at once
+with per-worker and total token budgets, a structured result schema, and
+parent-side cancel and steer controls. Other features (and custom tools) use it
+when they need more than `parallel_tasks` gives: budget caps, ordered
+structured results, and the ability to stop or redirect a worker mid-run.
+
+```rust
+let specs = vec![
+    WorkerSpec::new("tests", "run the crate tests and report failures").kind("testgen"),
+    WorkerSpec::new("docs", "summarize the public API").budget_tokens(4_000),
+];
+let budget = PoolBudget::new(2).per_worker_tokens(8_000).total_tokens(12_000);
+let (pool, handle) = WorkerPool::new(specs, budget);
+let task = tokio::spawn(async move { pool.run(&tool).await });
+handle.steer("docs", "focus on the new pool module");
+handle.cancel_worker("tests");
+let report = task.await.unwrap();
+```
+
+- `PoolBudget` caps `max_parallel` workers at once, tokens per worker, and
+  tokens for the whole pool. Per-worker caps combine with
+  `WorkerSpec::budget_tokens` by taking the smaller value.
+- `WorkerPoolHandle` is the parent-side control: `cancel_worker(id)`,
+  `cancel_all()`, `steer(id, message)`, and `is_cancelled(id)`. A parent
+  `Cancellation` passed via `with_cancel` cancels every worker when it fires.
+- A worker that finishes a round picks up queued steer messages as follow-up
+  rounds carrying its own history, up to `MAX_STEER_ROUNDS` rounds.
+- `run` returns a `PoolReport` whose `results` keep the order of the input
+  specs. Each `WorkerResult` carries `id`, `subagent_id`, `status`
+  (`completed`, `failed`, `cancelled`, or `budget_exhausted`),
+  `final_text`, `error`, `turns`, token counts, `cost_usd`, and how many
+  times it was steered. Reports and results serialize to JSON.
+- Workers that would start after the total budget is spent are skipped with
+  status `budget_exhausted` instead of running.

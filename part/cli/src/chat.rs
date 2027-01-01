@@ -59,6 +59,7 @@ pub enum ChatCommand {
     Model(Option<String>),
     Agent(Option<String>),
     Compact,
+    CompactPreview,
     Git(Option<String>),
     Pr(Option<String>),
     Ci(Option<String>),
@@ -100,7 +101,10 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
     match name.as_str() {
         "model" => ChatCommand::Model(arg),
         "agent" => ChatCommand::Agent(arg),
-        "compact" => ChatCommand::Compact,
+        "compact" => match arg.as_deref() {
+            Some("preview") => ChatCommand::CompactPreview,
+            _ => ChatCommand::Compact,
+        },
         "git" => ChatCommand::Git(arg),
         "pr" => ChatCommand::Pr(arg),
         "ci" => ChatCommand::Ci(arg),
@@ -430,6 +434,24 @@ impl ChatRuntime {
         }
         self.run_turn(invocation.prompt, out, err, watch_signals)
             .await;
+    }
+
+    async fn compact_preview(&mut self, out: &mut dyn Write, _err: &mut dyn Write) {
+        let (loop_config, tools) = self.build_loop();
+        let mut agent = AgentLoop::new(self.provider.clone(), tools, loop_config, self.cwd.clone())
+            .with_mcp_config(self.config.clone());
+        if let Some(session) = &self.session {
+            agent = agent.with_session(session.clone());
+        }
+        match agent.compaction_preview(&self.history) {
+            Some(preview) => {
+                let text = tipple_loop::format_preview(&preview, &self.history);
+                let _ = write!(out, "{text}");
+            }
+            None => {
+                let _ = writeln!(out, "(nothing to compact)");
+            }
+        }
     }
 
     async fn compact(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
@@ -791,6 +813,10 @@ impl ChatRuntime {
             }
             ChatCommand::Agent(None) => {
                 let _ = writeln!(out, "agent: {}", self.agent.name);
+                true
+            }
+            ChatCommand::CompactPreview => {
+                self.compact_preview(out, err).await;
                 true
             }
             ChatCommand::Compact => {
@@ -1515,6 +1541,10 @@ mod tests {
         );
         assert_eq!(parse_chat_input("/compact"), ChatCommand::Compact);
         assert_eq!(
+            parse_chat_input("/compact preview"),
+            ChatCommand::CompactPreview
+        );
+        assert_eq!(
             parse_chat_input("/snippet tests src/lib.rs"),
             ChatCommand::Snippet(Some("tests src/lib.rs".to_string()))
         );
@@ -1688,6 +1718,7 @@ mod tests {
         ));
     }
 
+    #[test]
     fn git_slash_commands_stage_commit_and_create_branch() {
         let (mut runtime, dir) = test_runtime("unused");
         let repo = dir.join("repo");
@@ -1787,6 +1818,27 @@ mod tests {
         assert!(text.contains("/model <name>"));
         assert_eq!(runtime2.session.as_ref().unwrap().id(), old_id);
         assert_eq!(runtime2.history.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn surface_qa_chat_commands_run_without_panicking() {
+        let (mut runtime, dir) = test_runtime("qa reply");
+        let id = runtime.session.as_ref().unwrap().id().to_string();
+        let script = format!(
+            "/help\n/model\n/agent\n/agent plan\n/agent general\n/compact\n/commit-style\n/sessions\n/subagent\n/snippet\n/snippet explain what is this\n/fork qa-fork\n/forks\n/new\n/resume {id}\n/quit\n"
+        );
+        let mut input = Cursor::new(script.into_bytes());
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = block_on(run_chat_loop(
+            &mut runtime,
+            &mut input,
+            &mut out,
+            &mut err,
+            false,
+        ));
+        assert_eq!(code, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

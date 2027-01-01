@@ -5,7 +5,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 
 | Command | Description |
 | --- | --- |
-| `/agent` | Switch agent mode (general, plan, explore, testgen) |
+| `/agent` | Switch agent mode (general, plan, explore) |
 | `/usage` | Show usage totals from the ledger |
 | `/cwd` | Switch workspace directory |
 | `/memory` | Show, add, or remove saved memory entries |
@@ -37,8 +37,6 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/rewind` | Rewind to an earlier user message |
 | `/theme` | Pick a theme by name, edit one with `editor`, or cycle with no name |
 | `/images` | Preview the attached PNG inline with kitty or sixel |
-| `/language` | Show or set the interface language (en, es, de, fr) |
-| `/screen-reader` | Toggle screen reader mode (high contrast, reduced motion, announcements) |
 | `/mouse` | Toggle mouse capture |
 | `/animations` | Toggle reduced motion |
 | `/clear` | Clear the transcript |

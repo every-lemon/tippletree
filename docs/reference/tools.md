@@ -10,7 +10,6 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `ast_search` | allow | Run a tree-sitter structural query across Rust, TypeScript/JavaScript, Python, or Go files and return capture matches |
 | `background_jobs` | from config | Start and manage shell commands that keep running after the turn: start a job, list jobs, read its output tail, wait for completion, or kill it |
 | `bisect` | from config | Bisect git history in throwaway worktrees with a failing test command to find the commit that introduced a failure, returning the culprit diff and revert hint |
-| `browser` | from config | Drive a headless Chromium/Chrome browser over the DevTools protocol: navigate, click, type, evaluate scripts, read text, wait for selectors, set the viewport, and capture screenshots |
 | `cargo_task` | ask | Run a Cargo task: build, check, test, clippy, or fmt with structured diagnostics |
 | `coverage` | allow | Run the project coverage tool (cargo llvm-cov, pytest-cov, go cover, jest coverage, or a configured command) and summarise line coverage |
 | `csv` | from config | Analyze a CSV file: column summaries with types and numeric stats, preview rows, or filter, sort, and project rows |
@@ -55,12 +54,9 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `package_add` | ask | Add a dependency with the project's package manager (cargo add, npm install, pnpm/yarn add, uv add, pip install plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
 | `package_projects` | allow | Detect package manifests (Cargo.toml, package.json, pyproject.toml, requirements.txt), their package manager and lockfile, and list declared dependencies |
 | `package_remove` | ask | Remove a dependency with the project's package manager (cargo remove, npm uninstall, pnpm/yarn remove, uv remove, pip uninstall plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
-| `plan` | allow | Create a dependency-ordered task plan and report which tasks are ready to start next |
-| `probe_capabilities` | allow | Report a model's context window, tool-calling support, and image input support |
 | `read` | allow | Read a file, optionally limited to a 1-based inclusive line range |
 | `read_image` | from config | Read a local image file (png, jpeg, gif, webp) and attach it as an image content block |
 | `repo_health` | allow | Summarise repository health: test files and cases, coverage report, dependency count and lockfile age, open issues, and git churn hotspots |
-| `repo_map` | allow | Build a repository map that ranks source files by dependency centrality and lists each file's symbols, dependencies, and dependents |
 | `runtime_detect` | allow | Detect installed language runtimes (nvm, pyenv, uv, rustup, mise), the versions the project requests (.nvmrc, package.json engines, .python-version, pyproject, rust-toolchain.toml, go.mod), which installed runtime satisfies each request, and the PATH that command tools should use |
 | `rust_check` | allow | Run cargo check with JSON diagnostics and return structured Rust errors and warnings |
 | `rust_fix` | ask | Run rustfmt and/or iterative cargo clippy --fix, then re-check diagnostics |
@@ -73,9 +69,8 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `sql` | from config | Run SQL against SQLite files (via python3's sqlite3), PostgreSQL (psql), or MySQL (mysql): query rows, list tables, or describe schemas |
 | `swarm_board` | from config | Shared task board for parallel agents: add a task, list tasks, claim one, complete it, release it, or read the next open task |
 | `swarm_queue` | from config | FIFO merge queue for parallel agents: enqueue a finished branch, list the queue, read the next queued branch, or mark it merged, failed, or cancelled |
-| `test_impact` | allow | Map changed workspace files to the tests likely to be affected, using test naming conventions and the file dependency graph |
 | `test_run` | allow | Run the project's test runner (cargo test, vitest, jest, npm test, pytest, or go test) and return structured results with pass/fail counts and failing test names, files, lines, and messages |
-| `todo` | allow | Replace the agent's structured task list with items that have id, content, status (pending, in_progress, completed), and optional depends_on ids; items are returned in dependency order with the ready and blocked tasks marked |
+| `todo` | allow | Replace the agent's structured task list with items that have id, content, and status (pending, in_progress, completed) |
 | `tool_output` | allow | Read, search, or list the full text of tool output that was compressed before reaching the model |
 | `toolchain_bootstrap` | ask | Detect missing Rust, Node.js, Python, and Go toolchains and offer to install them with rustup, nvm, uv, or the Go tarball; returns a plan first and only runs installers with confirm: true and an approved permission prompt |
 | `triage_failure` | allow | Classify a command or build failure into a category with likely causes and next steps |

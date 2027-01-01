@@ -442,8 +442,18 @@ fn bench_run_report_and_pick_round_trip() {
     for route in routes {
         assert!(route["cases"].as_u64().unwrap() > 0);
         assert!(route["passed"].as_u64().unwrap() <= route["cases"].as_u64().unwrap());
-        assert_eq!(route["provider"], "demo");
+        let provider = route["provider"].as_str().unwrap_or_default();
+        assert!(
+            provider == "ollama" || provider == "anthropic",
+            "unexpected provider: {provider}"
+        );
     }
+    let providers: Vec<&str> = routes
+        .iter()
+        .map(|route| route["provider"].as_str().unwrap_or_default())
+        .collect();
+    assert!(providers.contains(&"ollama"), "{providers:?}");
+    assert!(providers.contains(&"anthropic"), "{providers:?}");
     let run_id = payload["id"].as_str().unwrap().to_string();
     assert!(run_id.starts_with("bench-"));
     let saved = sandbox
@@ -471,18 +481,24 @@ fn bench_run_report_and_pick_round_trip() {
     assert_eq!(pick.status.code(), Some(0), "stderr: {}", stderr(&pick));
     let picked = stdout(&pick);
     assert!(picked.contains("role coder:"), "{picked}");
-    assert!(
-        picked.contains("roles.coder: set to demo / demo-model"),
-        "{picked}"
-    );
+    let picked_ollama = picked.contains("roles.coder: set to ollama / qwen2.5-coder:7b");
+    let picked_anthropic = picked.contains("roles.coder: set to anthropic / claude-sonnet-4-5");
+    assert!(picked_ollama || picked_anthropic, "{picked}");
     let config = sandbox.config_text();
     assert!(config.contains("roles.coder"), "{config}");
-    assert!(config.contains("demo-model"), "{config}");
+    assert!(
+        config.contains("qwen2.5-coder:7b") || config.contains("claude-sonnet-4-5"),
+        "{config}"
+    );
 
     let pick_json = sandbox.command(&["bench", "pick", "--role", "coder", "--json"]);
     let parsed: serde_json::Value = serde_json::from_str(&stdout(&pick_json)).unwrap();
     assert_eq!(parsed["role"], "coder");
-    assert_eq!(parsed["model"], "demo-model");
+    let picked_model = parsed["model"].as_str().unwrap_or_default();
+    assert!(
+        picked_model == "qwen2.5-coder:7b" || picked_model == "claude-sonnet-4-5",
+        "{parsed}"
+    );
 
     let missing = sandbox.command(&["bench", "report", "bench-nope"]);
     assert_eq!(missing.status.code(), Some(1));
@@ -615,4 +631,102 @@ fn secret_manager_status_shows_sources_and_validation_flags_bad_refs() {
         text.contains("error: secrets.refs.openai: unsupported secret reference"),
         "{text}"
     );
+}
+
+fn marketplace_archive(dest: &Path, name: &str, version: &str) {
+    let manifest = format!("name = \"{name}\"\nversion = \"{version}\"\ndescription = \"demo\"\n");
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(manifest.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    let entry_path = format!("{name}-{version}/.tipple-plugin.toml");
+    builder
+        .append_data(&mut header, entry_path, manifest.as_bytes())
+        .unwrap();
+    let tar_bytes = builder.into_inner().unwrap();
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&tar_bytes).unwrap();
+    fs::write(dest, encoder.finish().unwrap()).unwrap();
+}
+
+#[test]
+fn marketplace_search_and_install_round_trip() {
+    let sandbox = Sandbox::new("marketplace");
+    let archive = sandbox.root.join("rust-review-1.0.0.tar.gz");
+    marketplace_archive(&archive, "rust-review", "1.0.0");
+    let hash = tipple_updater::sha256_hex(&fs::read(&archive).unwrap());
+    let index_path = sandbox.root.join("index.json");
+    let index_body = format!(
+        "{{\"version\":1,\"updated\":\"2027-01-01\",\"plugins\":[{{\"name\":\"rust-review\",\"version\":\"1.0.0\",\"kind\":\"plugin\",\"description\":\"Review Rust diffs\",\"author\":\"every-lemon\",\"source\":\"{}\",\"sha256\":\"{hash}\",\"tags\":[\"rust\"]}}]}}",
+        archive.display()
+    );
+    fs::write(&index_path, &index_body).unwrap();
+    sandbox.write_config(&format!(
+        "config_version = 1\n[marketplace]\nindex = \"{}\"\n",
+        index_path.display()
+    ));
+
+    let search = sandbox.command(&["plugins", "search", "rust"]);
+    assert_eq!(search.status.code(), Some(0), "stderr: {}", stderr(&search));
+    let text = stdout(&search);
+    assert!(
+        text.contains("rust-review 1.0.0  plugin  Review Rust diffs  by every-lemon"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("sha256 {}", &hash[..12])), "{text}");
+
+    let install = sandbox.command(&["plugins", "install", "rust-review"]);
+    assert_eq!(
+        install.status.code(),
+        Some(0),
+        "stderr: {}",
+        stderr(&install)
+    );
+    let text = stdout(&install);
+    assert!(
+        text.contains("installed plugin rust-review v1.0.0 at "),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("(sha256 {})", &hash[..12])),
+        "{text}"
+    );
+    assert!(sandbox
+        .root
+        .join("config")
+        .join("tippletree")
+        .join("plugins")
+        .join("rust-review")
+        .join(".tipple-plugin.toml")
+        .is_file());
+
+    let list = sandbox.command(&["plugins", "list"]);
+    assert_eq!(list.status.code(), Some(0), "stderr: {}", stderr(&list));
+    let text = stdout(&list);
+    assert!(text.contains("rust-review  enabled  v1.0.0"), "{text}");
+
+    let tampered = index_body.replace(&hash, &"e".repeat(64));
+    fs::write(&index_path, tampered).unwrap();
+    let rejected = sandbox.command(&["plugins", "install", "rust-review", "--force"]);
+    assert_eq!(rejected.status.code(), Some(1));
+    let text = stderr(&rejected);
+    assert!(text.contains("sha256 mismatch for"), "{text}");
+    let list = sandbox.command(&["plugins", "list"]);
+    assert!(stdout(&list).contains("rust-review  enabled  v1.0.0"));
+
+    let missing = sandbox.command(&["plugins", "install", "nope"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(
+        stderr(&missing).contains("no marketplace entry named `nope`"),
+        "{}",
+        stderr(&missing)
+    );
+    fs::write(&index_path, &index_body).unwrap();
+    let json = sandbox.command(&["plugins", "install", "rust-review", "--json"]);
+    assert_eq!(json.status.code(), Some(0), "stderr: {}", stderr(&json));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    assert_eq!(parsed["name"], "rust-review");
+    assert_eq!(parsed["version"], "1.0.0");
+    assert_eq!(parsed["sha256"], hash);
 }

@@ -4,9 +4,38 @@
 
 First release of TippleTree, a terminal coding agent.
 
-### CLI
+- Database clients: `tipple db list|introspect|query|migrate` for SQLite and
+  PostgreSQL with named `[databases.<name>]` connections (`url`, `read_only`);
+  introspection covers tables, columns, and indexes, queries run read-only by
+  default with row limits and table/json/csv output, and `migrate --schema`
+  drafts `CREATE TABLE`/`CREATE INDEX`/`ALTER TABLE ADD COLUMN` statements as a
+  dry run with `--apply`; credentials in connection URLs are redacted from
+  every output and error and PostgreSQL passwords are passed through
+  `PGPASSWORD`; documented in docs/data.md and docs/configuration.md.
 
+- Ready-made examples under `examples/`: a sample `TIPPLE.md`, `.tippletree/`
+  environment recipes, agents, commands, a skill, a prompt snippet, a review
+  checklist in `.tipple/review.md`, shell-hook and hook-script snippets, a
+  custom theme, and a fully commented `config.toml` listing every section and
+  key with its default; documented in docs/examples.md, linked from README and
+  the related docs pages, and `tipple init` prints where to find them.
+
+### CLI
+- Context compaction v2: budget-aware compaction enforces `threshold × context window`, trims kept recent turns until the compacted transcript fits, carries pinned task/open-file/decision facts plus per-file memory snippets verbatim into the summary, and adds `/compact preview` in the TUI and chat to show kept, summarized, dropped, and pinned content before it runs.
+- Plugin marketplace index: `[marketplace] index` (local path, `file://`, or `https://`) plus `tipple plugins search [query] [--index <src>] [--json]` reads a JSON index of plugins, skills, and themes (name, version, kind, description, author, source, sha256, tags), validates it (version, duplicate names, sha256 shape, kind), and searches names, descriptions, authors, and tags; unreachable or malformed indexes fail with the source named and nothing is written. `tipple plugins install <name> [--index <src>] [--force] [--json]` installs an index entry: it fetches the `.tar.gz`/`.tgz` archive (or reads a local directory source), verifies the bytes against the entry's sha256 before anything is written, unpacks into a staging directory rejecting absolute or `..` paths, requires `.tipple-plugin.toml` at the root or in a single top-level directory whose name and version match the index, and records the install in `installed.json`.
+
+- Project memory through the sync hub: `.tippletree/memory.md` at the repository root uploads and downloads as the record `projects/<project>/memory.md` (repository directory name in kebab-case), with the same last-synced hash and conflict-copy handling as other hub records.
+- Hub-backed `tipple sync`: with `[sync_server]` set and no `[sync] remote`, `tipple sync` (download then upload), `pull`, `push`, and `status` use the sync hub instead of a git remote, with `status` listing pending uploads and downloads; a configured git remote still wins.
+- Semver and breaking-change analyzer: `tipple semver [--base <ref>] [--head <ref>] [--json]` compares the public items (`pub fn/struct/enum/trait/const/static/type/mod`) of every workspace crate between two refs using `git show`, classifies removed or signature-changed items as breaking and new items as additive, counts changed files that touch no public item as internal, suggests the next version (breaking is major on 1.x and minor on 0.x; additive is minor on 1.x and patch on 0.x), and prints a changelog-ready summary grouped into Breaking and Added.
+- Model routing policies: `[routing]` tiers select `model`, `provider`, `reasoning_effort`, and fallback chains by role (`[routing.role_tiers]`), per-tool override (`[routing.tool_tiers]`), role `tier`, or `routing.default_tier`; tier requirements (`max_input_cost_per_million`, `max_output_cost_per_million`, `min_context_window`, `require_tools`, `require_images`) skip unsupported routes with recorded reasons; `tipple models routes` / `tipple models --routes` prints the resolved chains and why each route was chosen.
+- Multi-repo orchestration: `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json]` runs `tipple run` in every repository (from `[multi_repo] repos` or `--repo`), opens a pull request in each with `tipple pr`, and rewrites each body with a `### Linked pull requests` list naming the others through `gh pr edit`; `[multi_repo]` config holds `repos` and `base`.
+- Sync hub: `tipple sync serve --port 8787 --token <token> [--storage <dir>]` serves a per-workspace record store over HTTP (`GET /v1/health`, `GET /v1/records?workspace=`, `PUT /v1/records?workspace=` with `base_version` version checks that answer 409 with the current record on a stale version, bearer-token auth with 401 otherwise), `tipple sync connect <url> <token> [--workspace <name>]` stores the hub in `[sync_server]`, and `tipple sync upload` / `tipple sync download` push local settings and sessions to the hub or apply hub records locally, keeping the local copy and writing `<name>.sync-conflict` when both sides changed.
 - Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.
+- Failure log analyzer: `tipple failure-log [file|-] [--context N] [--top N] [--json]` parses Rust panics and backtraces, Cargo test failures, Python tracebacks, JavaScript/TypeScript stacks, Go panics, and compiler error locations, resolves frames to workspace source with surrounding context and the last commit per file, ranks the likely culprits, and never fails on garbage or empty input.
+- Custom tool DSL: tool files at `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml` (global) and `.tippletree/tools/<name>.toml` (project) define a custom tool with `description`, `command` (shell line or argv), `parameters` JSON schema, `timeout`, `permission`, and `env_allowlist`; the file stem names the tool, project overrides global, and `[tools.custom]` wins on clashes; the registry loads them beside `[tools.custom]` entries, and `tipple tools [list [--json]|validate [file]|new <name> [--dir <path>]]` lists, checks, and scaffolds tool files.
+- Smoke test script: `scripts/smoke.sh` builds `tipple-cli` and exercises
+  `init`, `config validate`, `sessions list`, `docs check`, `man`, and
+  `doctor` in an isolated temporary home, failing on any non-zero exit.
 - Changelog generation: `tipple changelog` reads git history and renders a
   markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and
   `### Removed` from the repository's `Added for ...` subjects, conventional
@@ -28,6 +57,7 @@ First release of TippleTree, a terminal coding agent.
   `[release]` config (`tag_prefix`, `version_file`, `changelog_file`, `commit`,
   `tag`, `commit_message`).
 - Team workspaces: `tipple workspace init <name>` creates a shared folder and stores `[workspace] path`, `tipple workspace share <session-id>` copies a session into it, `tipple workspace sessions [--import]` lists or imports shared sessions, `tipple workspace memory [--add <text>]` manages shared memory entries, `tipple workspace permissions [<tool> allow|ask|deny]` manages the shared tool policy, and `tipple workspace apply` imports new sessions, merges shared memory into the global memory file, and applies shared permissions to `[tools]`.
+- Per-repo review checklist: `.tipple/review.md` bullet/numbered/checkbox lines become numbered items (`R1`, `R2`, ...) that are appended to the agent system prompt and included in the second-opinion review prompt (unmet items reported as `high` findings prefixed with the item id); `tipple checklist [--json] [path]` prints the active items; documented in docs/review.md.
 - Multi-workspace dashboard: `tipple dashboard [path...]` shows repositories
   side by side, combining each repo's health report with session activity
   (session count, messages, spend, tokens, last active time), hotspots, and
@@ -505,6 +535,28 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- LSP client hardening and server map: `[[lsp.server]]` entries map file
+  extensions to language server commands, args, and env with a configurable
+  request timeout; the initialize handshake advertises references, rename, and
+  code-action capabilities; timed-out requests send `$/cancelRequest` while the
+  session stays usable; shutdown performs the `shutdown` request and `exit`
+  notification with a bounded wait before killing the process; files with no
+  configured or detected server get a message pointing at `[[lsp.server]]`.
+- Persistent interpreter kernels: the `kernel` tool keeps long-lived `python`,
+  `node`, or `ruby` sessions so variables and imports persist across calls,
+  with per-call timeouts that stop a stuck session, `restart`, `list`, and
+  `close` actions, captured stdout/stderr and trailing expression values,
+  friendly errors when an interpreter is missing, and tests that skip when the
+  binary is not installed; documented in docs/kernels.md.
+- Subagent worker pool: `tipple_loop::WorkerPool` runs subagent workers with
+  bounded parallelism, per-worker and total token budget caps, a structured
+  `WorkerResult`/`PoolReport` schema, and a parent-side handle to cancel one
+  worker, cancel all, or steer a worker with follow-up rounds; documented in
+  docs/subagents.md.
+- Hotspot analysis: the `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]`
+  CLI rank source files by git churn times cyclomatic complexity computed from
+  tree-sitter branch nodes for Rust, TypeScript/JavaScript, Python, and Go;
+  documented in docs/hotspots.md.
 - Browser automation: the `browser` tool drives a headless Chromium/Chrome
   session over the DevTools protocol with a built-in WebSocket client,
   supporting navigate, click, type, evaluate, text extraction, selector waits,
@@ -555,6 +607,14 @@ First release of TippleTree, a terminal coding agent.
   turn (new `CheckpointStore::revert_after`), and appending a `session_rewind`
   event; `--no-files` rewinds the conversation only and `--turn 0` rewinds
   before the first turn; documented in docs/commands.md.
+- Patch-based edit loop: new `patch` tool that previews a unified diff by
+  default (`apply` false returns per-file actions and the resulting diff),
+  detects conflicts up front (hunk context mismatch, missing or existing
+  targets, stale reads, sandbox escapes) and refuses the whole patch without
+  writing anything, then applies multi-file adds, updates, renames, and
+  deletes atomically with rollback of already-written files when a step
+  fails; the loop treats `patch` like `write`/`edit`/`apply_patch` for
+  checkpoints, diagnostics, and lint; documented in docs/patch.md.
 - Tool output compression: the agent loop saves any tool result over
   `[tools.tool_output] max_chars` (default 20,000) to the `tool-output` state
   directory and hands the model a head/tail summary with the omitted line and
@@ -647,3 +707,16 @@ First release of TippleTree, a terminal coding agent.
   resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
   Python imports, Go package imports), and rank files by PageRank centrality
   over the dependency graph; documented in docs/repo-map.md.
+- Hardening check coverage: `scripts/check-core-panics.py` now takes its crate
+  list from the workspace manifest instead of a fixed list (covering
+  `part/swarm` and any future crate) and stops the production scan only at a
+  `mod tests` item, so test-only helpers or literals mentioning `#[cfg(test)]`
+  no longer hide production lines below them; documented in
+  docs/hardening.md.
+- Flake hunt CI workflow: `.github/workflows/flake.yml` reruns the CLI
+  library tests and the timing-sensitive pty, platform, surface-extras,
+  experience, serve, and approvals suites five times every six hours (and on
+  manual dispatch with a `rounds` input), and `scripts/flake-hunt.sh` repeats
+  any test command locally, exiting non-zero on the first failing round;
+  documented in docs/hardening.md.
+- Dashboard server header limits: the web server reads its request line and headers through the bounded line reader, so an unterminated line over 16 KiB closes the connection instead of growing the buffer, and header counts and the 32 MiB body cap stay enforced; documented in docs/hardening.md.

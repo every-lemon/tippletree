@@ -47,6 +47,9 @@ Options:
 - `max_chars`: cap on returned page text, default 6000, maximum 20000.
 - `crate`: crate name when the query is a bare item (for example `crate:
   "tokio"`, `query: "time::sleep"`).
+- `base_url`: overrides the documentation origin (`https://doc.rust-lang.org`
+  for std, `https://docs.rs` for crates) for local rustdoc builds, mirrors, or
+  offline test servers; it must be an `http://` or `https://` URL.
 
 Requests go through the same sandbox web policy as `web_fetch`, follow up to
 four redirects, time out after 15 seconds, and refuse responses larger than

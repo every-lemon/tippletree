@@ -62,7 +62,7 @@ impl Tool for ReadTool {
             .get("end_line")
             .and_then(Value::as_u64)
             .map(|value| value as usize)
-            .unwrap_or(total);
+            .unwrap_or(total.max(start));
         if start == 0 || end < start {
             return Ok(ToolOutput::error(
                 ToolKind::Read,
@@ -114,6 +114,20 @@ mod tests {
         assert!(output.content.contains("    3\tthree"));
         assert!(!output.content.contains("four"));
         assert_eq!(output.display.kind, ToolKind::Read);
+        let past_end = tool
+            .execute(json!({"path": "sample.txt", "start_line": 9}), &ctx)
+            .await
+            .unwrap();
+        assert!(!past_end.is_error);
+        assert!(past_end.content.is_empty());
+        let invalid = tool
+            .execute(
+                json!({"path": "sample.txt", "start_line": 3, "end_line": 2}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(invalid.is_error);
         let _ = fs::remove_dir_all(&dir);
     }
 }

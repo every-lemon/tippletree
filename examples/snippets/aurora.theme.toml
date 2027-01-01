@@ -1,0 +1,18 @@
+# Copy to .tippletree/themes/aurora.toml and select it with --theme aurora.
+# Tokens left out keep the built-in dark defaults.
+accent = "#7fd1ff"
+shimmer_base = "#4a7fa8"
+shimmer_peak = "#d6efff"
+background = "#0b1020"
+foreground = "#e3ecff"
+muted = "#8a97b8"
+error = "#ff6b81"
+warning = "#ffc857"
+success = "#6ee7a8"
+code_bg = "#131a30"
+code_fg = "#d6e2ff"
+user = "#7fd1ff"
+tool = "#b48cff"
+reasoning = "#8a97b8"
+selected_bg = "#7fd1ff"
+selected_fg = "#0b1020"

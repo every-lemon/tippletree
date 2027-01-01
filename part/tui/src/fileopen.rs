@@ -110,13 +110,8 @@ pub fn parse_reference(raw: &str, cwd: &Path) -> Option<FileRef> {
     if !candidate.is_file() {
         return None;
     }
-    let normalized = if Path::new(path_part).is_absolute() {
-        path_part.to_string()
-    } else {
-        path_part.to_string()
-    };
     Some(FileRef {
-        path: normalized,
+        path: path_part.to_string(),
         line,
     })
 }
@@ -160,7 +155,7 @@ pub fn detect_in_tool(name: &str, summary: &str, output: &str, cwd: &Path) -> Ve
     let mut refs = Vec::new();
     if !matches!(
         name,
-        "read" | "write" | "edit" | "apply_patch" | "multi_edit" | "notebook_edit"
+        "read" | "write" | "edit" | "apply_patch" | "patch" | "multi_edit" | "notebook_edit"
     ) {
         return refs;
     }

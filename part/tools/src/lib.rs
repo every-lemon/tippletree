@@ -14,10 +14,14 @@ pub mod commit_style;
 pub mod conventions;
 pub mod custom;
 pub mod dap;
+pub mod db;
+pub mod failure_log;
 pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
+pub mod git_workflow;
 pub mod health;
+pub mod hotspots;
 pub mod injection;
 pub mod issue_pr;
 pub mod issues;
@@ -25,6 +29,7 @@ pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
 pub mod mcp_registry;
+pub mod net;
 pub mod output;
 pub mod packages;
 pub mod pr_narrative;
@@ -40,6 +45,7 @@ pub mod review;
 pub mod runtimes;
 pub mod rust_support;
 pub mod semantic;
+pub mod semver;
 pub mod shell_session;
 pub mod signing;
 pub mod snapshot;
@@ -47,6 +53,7 @@ pub mod test_impact;
 pub mod test_runner;
 pub mod triage;
 pub mod types;
+pub mod undo_tree;
 pub mod util;
 pub mod wasm_plugin;
 
@@ -88,6 +95,7 @@ pub use git_ops::{
     GitConflictReport, GitRemoteInfo, GitStashEntry, GitStatusEntry, GitStatusReport,
     GitWorktreeInfo,
 };
+pub use hotspots::{analyze_hotspots, Hotspot, HotspotReport};
 pub use issue_pr::{
     build_implementation_prompt, build_plan_prompt, build_pr_body, build_pr_title, choose_issue,
     format_test_outcome, issue_reference, parse_plan, run_test_command, IssuePlan, IssuePrOptions,
@@ -99,7 +107,8 @@ pub use issues::{
     IssueTrackerOptions,
 };
 pub use lsp_support::{
-    detect_server, diagnostics_for_files, language_for_path, Language, LspClient, ServerSpec,
+    detect_server, diagnostics_for_files, language_for_path, missing_server_for_path,
+    resolve_server_for_path, server_spec_for_path, Language, LspClient, ServerSpec,
 };
 pub use mcp::{
     load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,
@@ -110,6 +119,7 @@ pub use mcp_registry::{
     find_mcp_registry_entry, format_mcp_registry, mcp_registry, placeholders, search_mcp_registry,
     McpRegistryEntry, MCP_REGISTRY,
 };
+pub use net::{fetch_bytes, fetch_text};
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
 pub use pr_narrative::{
     build_narrative, format_narrative, issue_code_from_branch, ChangeGroup, ChangedFile,
@@ -132,6 +142,10 @@ pub use rust_support::{
     detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo, RustDiagnostic,
     RustProjectInfo,
 };
+pub use semver::{
+    compare_refs, parse_public_items, suggest_bump, ApiChange, ApiItem, ChangeClass, SemverOptions,
+    SemverReport,
+};
 pub use signing::{
     branch_protection, format_protection, format_signing_status, protection_summary,
     setup_gpg_signing, setup_ssh_signing, signing_status, ProtectionStatus, SigningStatus,
@@ -146,6 +160,10 @@ pub use triage::{
 };
 pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
+};
+pub use undo_tree::{
+    ChangeStatus, FileChange, RestoreConflict, TurnFile, TurnRestoreReport, TurnSnapshot, UndoTree,
+    UndoTreeError,
 };
 
 #[cfg(test)]

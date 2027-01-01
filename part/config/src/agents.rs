@@ -45,7 +45,7 @@ pub struct AgentDefinition {
 
 impl AgentDefinition {
     pub fn is_builtin(&self) -> bool {
-        self.source == PathBuf::from(BUILTIN_SOURCE)
+        self.source == Path::new(BUILTIN_SOURCE)
     }
 
     pub fn is_read_only(&self) -> bool {
@@ -721,7 +721,7 @@ mod tests {
         assert_eq!(unique.len(), names.len());
         for agent in &agents {
             assert!(agent.is_builtin(), "{} should be builtin", agent.name);
-            assert!(agent.source == PathBuf::from("builtin"));
+            assert!(agent.source == Path::new("builtin"));
             assert!(
                 !agent.description.trim().is_empty(),
                 "{} description",

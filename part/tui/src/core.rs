@@ -52,8 +52,10 @@ pub enum CoreCommand {
     },
     SetAgent(String),
     Compact,
+    CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
+    GitWorkflowCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -224,10 +226,10 @@ impl tipple_safeguard::Confirmer for ApprovalConfirmer {
                 "tool": tool
             }),
         );
-        match rx.await {
-            Ok(ApprovalDecision::AllowOnce) | Ok(ApprovalDecision::AlwaysAllow) => true,
-            _ => false,
-        }
+        matches!(
+            rx.await,
+            Ok(ApprovalDecision::AllowOnce) | Ok(ApprovalDecision::AlwaysAllow)
+        )
     }
 }
 
@@ -634,6 +636,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             vec![AppEvent::SecondOpinionWarning(message)]
         }
         AgentEvent::AutoContinue { .. } => Vec::new(),
+        AgentEvent::FailureLadder { .. } => Vec::new(),
         AgentEvent::BudgetWarning {
             scope,
             spent_usd,
@@ -740,6 +743,22 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::ProviderWait {
             provider, reason, ..
         } => format!("\n… waiting for {reason} ({provider})\n"),
+        AgentEvent::FailureLadder {
+            class,
+            rung,
+            max,
+            resolved,
+            escalated,
+        } => {
+            let status = if *escalated {
+                "escalated"
+            } else if *resolved {
+                "resolved"
+            } else {
+                "retrying"
+            };
+            format!("\n[failure ladder] {class}: {status} at rung {rung}/{max}\n")
+        }
         AgentEvent::Error { message } => format!("\n! {message}\n"),
         AgentEvent::SubagentEvent { subagent_id, event } => {
             format!("[{subagent_id}] {}", subagent_text(event))
@@ -1276,6 +1295,30 @@ impl Worker {
         self.emit(AppEvent::PermissionMode(mode));
     }
 
+    async fn compact_preview(&mut self) {
+        let provider = match self.resolve_provider() {
+            Ok(provider) => provider,
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!(
+                    "{err}. Configure a key with `tipple auth set <provider> <key>`"
+                )));
+                return;
+            }
+        };
+        let tools = self.agent_tools(&self.agent);
+        let loop_config = self.agent_loop_config(&self.agent, tools.as_ref());
+        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+            .with_provider_registry(&self.registry)
+            .with_mcp_config(self.config.clone());
+        match agent.compaction_preview(&self.history) {
+            Some(preview) => self.emit(AppEvent::Info(tipple_loop::format_preview(
+                &preview,
+                &self.history,
+            ))),
+            None => self.emit(AppEvent::Info("nothing to compact".to_string())),
+        }
+    }
+
     async fn compact_history(&mut self) {
         let provider = match self.resolve_provider() {
             Ok(provider) => provider,
@@ -1328,7 +1371,7 @@ impl Worker {
                 name,
                 is_error: false,
                 ..
-            } if matches!(name.as_str(), "write" | "edit" | "apply_patch")
+            } if matches!(name.as_str(), "write" | "edit" | "apply_patch" | "patch")
         );
         for app_event in agent_event_to_app_events(event) {
             self.emit(app_event);
@@ -1788,6 +1831,14 @@ impl Worker {
         match crate::git_panel::run_git_command(&self.cwd, command) {
             Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
             Err(error) => self.emit(AppEvent::Info(format!("git error: {error}"))),
+        }
+        self.refresh_workspace();
+    }
+
+    fn run_git_workflow_command(&mut self, command: &str) {
+        match tipple_tools::git_workflow::run_slash_command(&self.cwd, command) {
+            Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
+            Err(error) => self.emit(AppEvent::Info(format!("git workflow error: {error}"))),
         }
         self.refresh_workspace();
     }
@@ -2305,10 +2356,13 @@ async fn run_worker(
                         Some(CoreCommand::SetAgent(name)) => {
                             worker.set_agent(name);
                         }
-                        Some(CoreCommand::Compact) => {}
+                        Some(CoreCommand::Compact) | Some(CoreCommand::CompactPreview) => {}
                         Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                         Some(CoreCommand::GitCommand(command)) => {
                             worker.run_git_command(&command)
+                        }
+                        Some(CoreCommand::GitWorkflowCommand(command)) => {
+                            worker.run_git_workflow_command(&command)
                         }
                         Some(CoreCommand::UndoLast) => {}
                         Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
@@ -2401,8 +2455,12 @@ async fn run_worker(
                 }
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,
+                Some(CoreCommand::CompactPreview) => worker.compact_preview().await,
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                 Some(CoreCommand::GitCommand(command)) => worker.run_git_command(&command),
+                Some(CoreCommand::GitWorkflowCommand(command)) => {
+                    worker.run_git_workflow_command(&command)
+                }
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
                 Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                 Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),
