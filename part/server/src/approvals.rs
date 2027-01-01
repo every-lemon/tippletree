@@ -112,7 +112,7 @@ impl ApprovalRelay {
         } else {
             0
         };
-        let approval = PendingApproval {
+        let mut approval = PendingApproval {
             id: id.clone(),
             request_id: request_id.clone(),
             tool,
@@ -127,6 +127,14 @@ impl ApprovalRelay {
             let mut pending = self.pending.lock().unwrap();
             if pending.len() >= MAX_PENDING_ENTRIES {
                 pending.retain(|_, entry| entry.status == "pending");
+            }
+            let latest = pending
+                .values()
+                .map(|entry| entry.created_at)
+                .max()
+                .unwrap_or(0);
+            if approval.created_at <= latest {
+                approval.created_at = latest + 1;
             }
             pending.insert(id.clone(), approval.clone());
         }
@@ -777,6 +785,27 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0]["requestId"], json!(12));
         assert_eq!(listed[1]["requestId"], json!(13));
+    }
+
+    #[tokio::test]
+    async fn pending_approvals_keep_insertion_order_within_one_millisecond() {
+        let (relay, _in_rx, _events) = relay();
+        for id in 1..=5 {
+            relay.forward(&json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "params": {"tool": "shell", "input": {"command": format!("echo {id}")}}
+            }));
+        }
+        let listed = relay.list_pending();
+        let request_ids: Vec<Value> = listed
+            .iter()
+            .map(|entry| entry["requestId"].clone())
+            .collect();
+        assert_eq!(
+            request_ids,
+            vec![json!(1), json!(2), json!(3), json!(4), json!(5)]
+        );
     }
 
     #[tokio::test]
