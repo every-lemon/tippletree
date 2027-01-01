@@ -28,6 +28,8 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
+| `$XDG_STATE_HOME/tippletree/telemetry/events.jsonl` | local telemetry events (JSON lines; no prompts or secrets) |
+| `$XDG_STATE_HOME/tippletree/bug-bundle.tar.gz` | default output of `tipple bug bundle` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
 
@@ -556,6 +558,15 @@ prompt note instead of a hard failure.
 | `total_budget_usd` | number | unset | total session spend cap |
 
 See [long-session.md](long-session.md) for logs, reports, and resuming.
+
+### `[telemetry]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | record local-only telemetry events under the state dir; no data leaves the machine |
+
+See [telemetry.md](telemetry.md) for event format, `tipple telemetry`, and
+`tipple bug bundle`.
 
 ### `[review]`
 

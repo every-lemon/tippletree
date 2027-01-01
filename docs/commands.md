@@ -981,6 +981,29 @@ tipple env run test --dry-run
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
 
+## `tipple telemetry`
+
+Inspect local telemetry events (stored under the state dir, never sent
+anywhere).
+
+```sh
+tipple telemetry
+tipple telemetry summary --json
+tipple telemetry clear
+```
+
+See [telemetry.md](telemetry.md).
+
+## `tipple bug bundle`
+
+Write a redacted diagnostic archive with the doctor report, redacted config,
+platform information, telemetry summary, and newest log tail.
+
+```sh
+tipple bug bundle
+tipple bug bundle --out /tmp/tipple-bundle.tar.gz
+```
+
 ## `tipple update [--check]`
 
 Check GitHub Releases for a newer Linux x86_64 build, download the asset and

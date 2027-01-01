@@ -739,6 +739,11 @@ pub fn apply_config_set(
             config.ci_watch.enabled = parsed;
             Ok(format!("ci_watch.enabled = {parsed}"))
         }
+        "telemetry.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.telemetry.enabled = parsed;
+            Ok(format!("telemetry.enabled = {parsed}"))
+        }
         "ci_watch.auto_push_fixes" => {
             let parsed = parse_bool(key, value)?;
             config.ci_watch.auto_push_fixes = parsed;

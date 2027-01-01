@@ -18,6 +18,7 @@ pub mod profiles;
 pub mod reload;
 pub mod secrets;
 pub mod skills;
+pub mod telemetry;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
 pub use commands::{
@@ -51,6 +52,10 @@ pub use secrets::{
 pub use skills::{
     parse_skill, SkillDefinition, SkillError, SkillInvocation, SkillLoadReport, SkillLoader,
     SkillResolver,
+};
+pub use telemetry::{
+    Telemetry, TelemetryEvent, TelemetrySummary, MAX_TELEMETRY_EVENTS, TELEMETRY_DIR,
+    TELEMETRY_FILE,
 };
 
 pub const APP_NAME: &str = "tippletree";
@@ -655,6 +660,18 @@ pub fn default_egress_allow_hosts() -> Vec<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct TelemetryConfig {
+    pub enabled: bool,
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReviewConfig {
     pub enabled: bool,
     pub auto_approve: bool,
@@ -871,6 +888,7 @@ pub struct Config {
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
     pub safeguard: SafeguardConfig,
+    pub telemetry: TelemetryConfig,
     pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
@@ -898,6 +916,7 @@ impl Default for Config {
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
             safeguard: SafeguardConfig::default(),
+            telemetry: TelemetryConfig::default(),
             second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
