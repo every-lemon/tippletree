@@ -291,3 +291,85 @@ pub async fn run_testgen_agent(
     let stderr = String::from_utf8_lossy(&err).into_owned();
     Ok((stdout, stderr, code))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample(
+        file: &str,
+        percent: f64,
+        covered: u64,
+        total: u64,
+        gaps: Vec<(u32, u32)>,
+    ) -> CoverageFile {
+        CoverageFile {
+            file: file.to_string(),
+            percent,
+            covered,
+            total,
+            gaps,
+        }
+    }
+
+    #[test]
+    fn percent_of_reads_number_and_defaults_to_zero() {
+        assert_eq!(percent_of(&json!({ "percent": 87.5 })), 87.5);
+        assert_eq!(percent_of(&json!({})), 0.0);
+        assert_eq!(percent_of(&json!({ "percent": "high" })), 0.0);
+    }
+
+    #[test]
+    fn format_plan_reports_tool_and_no_files() {
+        let text = format_plan(&json!({ "percent": 64.2, "tool": "llvm-cov" }), &[]);
+        assert_eq!(text, "coverage: 64.2% via llvm-cov\npriority files: none\n");
+    }
+
+    #[test]
+    fn format_plan_defaults_tool_and_lists_gaps() {
+        let files = vec![
+            sample("src/a.rs", 50.0, 5, 10, vec![(3, 4), (8, 8)]),
+            sample("src/b.rs", 100.0, 4, 4, vec![]),
+        ];
+        let text = format_plan(&json!({ "percent": 60.0 }), &files);
+        assert!(text.starts_with("coverage: 60.0% via coverage\npriority files:\n"));
+        assert!(text.contains("  src/a.rs 50.0% (5/10) uncovered: 3-4, 8\n"));
+        assert!(text.contains("  src/b.rs 100.0% (4/4)\n"));
+    }
+
+    #[test]
+    fn build_prompt_lists_target_and_uncovered_lines() {
+        let files = vec![sample("src/a.rs", 50.0, 5, 10, vec![(3, 4)])];
+        let prompt = build_prompt(&json!({ "percent": 66.0 }), &files, Some(80.0));
+        assert!(prompt.contains("Current line coverage: 66.0%.\n"));
+        assert!(prompt.contains("Target line coverage: 80.0%.\n"));
+        assert!(prompt.contains("- src/a.rs: 50.0% (5/10 lines covered), uncovered lines: 3-4\n"));
+        assert!(prompt.contains("Instructions:\n"));
+    }
+
+    #[test]
+    fn build_prompt_omits_target_and_marks_empty_files() {
+        let prompt = build_prompt(&json!({}), &[], None);
+        assert!(!prompt.contains("Target line coverage"));
+        assert!(prompt.contains("- none reported\n"));
+    }
+
+    #[test]
+    fn coverage_override_prefers_argument_then_config() {
+        assert_eq!(
+            coverage_override(Some(" cargo llvm-cov "), "other").as_deref(),
+            Some("cargo llvm-cov")
+        );
+        assert_eq!(
+            coverage_override(Some("   "), "cargo tarpaulin").as_deref(),
+            Some("cargo tarpaulin")
+        );
+        assert_eq!(
+            coverage_override(None, "  cargo llvm-cov  ").as_deref(),
+            Some("cargo llvm-cov")
+        );
+        assert_eq!(coverage_override(None, "   "), None);
+        assert_eq!(coverage_override(Some(""), ""), None);
+    }
+}

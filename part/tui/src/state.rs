@@ -4288,6 +4288,8 @@ impl TuiState {
             if self.is_streaming() && !self.ctrl_c_pending {
                 self.ctrl_c_pending = true;
                 self.status = Status::Idle;
+                self.approval = None;
+                self.approval_queue.clear();
                 if let Some(message) = self.messages.last_mut() {
                     message.streaming = false;
                 }
@@ -10267,6 +10269,25 @@ mod tests {
             }]
         ));
         assert!(state.approval.is_none());
+    }
+
+    #[test]
+    fn ctrl_c_cancels_turn_and_clears_queued_approvals() {
+        let mut state = TuiState::new();
+        for id in [1, 2] {
+            state.apply(Event::App(AppEvent::PermissionRequested {
+                request_id: id,
+                tool: "shell".to_string(),
+                input: r#"{"command":"cargo test"}"#.to_string(),
+            }));
+        }
+        assert!(state.approval.is_some());
+        assert_eq!(state.approval_queue.len(), 1);
+        let effects = state.apply(ctrl('c'));
+        assert_eq!(effects, vec![Effect::Interrupt]);
+        assert!(state.approval.is_none());
+        assert!(state.approval_queue.is_empty());
+        assert!(!state.is_streaming());
     }
 
     #[test]

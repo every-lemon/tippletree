@@ -5,6 +5,8 @@ optionally to a session id. Entries live in the state directory under
 `worklog/`: completed entries in `entries.jsonl` and the running timer in
 `active.json`.
 
+A line in `entries.jsonl` that does not parse is skipped instead of failing the whole read, matching the usage ledger and session store, so a torn write does not block `list`, `summary`, or `stop`.
+
 ## Commands
 
 ```sh

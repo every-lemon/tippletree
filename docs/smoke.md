@@ -21,7 +21,9 @@ scripts/smoke.sh
 5. From the repository docs: `tipple docs check --dir <repo>/docs`.
 6. `tipple man --list`, `tipple man --dir <tmpdir>/man` (the directory must
    receive at least one page), and `tipple man run`.
-7. `tipple doctor`.
+7. `tipple completions <shell>` for bash, zsh, fish, powershell, and elvish,
+   checking each run writes output.
+8. `tipple doctor`.
 
 ## Isolation
 

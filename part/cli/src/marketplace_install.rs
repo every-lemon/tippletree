@@ -828,7 +828,15 @@ pub async fn marketplace_update(name: Option<&str>, index: Option<&str>, json: b
             })
             .collect();
         let body = serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".to_string());
-        return Output::ok(format!("{body}\n"));
+        let payload = format!("{body}\n");
+        if outcomes.iter().any(|outcome| outcome.is_failure()) {
+            return Output {
+                stdout: payload,
+                stderr: String::new(),
+                code: 1,
+            };
+        }
+        return Output::ok(payload);
     }
     let text = format_update_outcomes(&outcomes);
     if outcomes.iter().any(|outcome| outcome.is_failure()) {
