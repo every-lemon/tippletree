@@ -307,6 +307,7 @@ mod tests {
             sessions: Default::default(),
             budget: Default::default(),
             keys: Default::default(),
+            roles: Default::default(),
         };
         for (name, entry) in providers {
             config.providers.insert(name.to_string(), entry);

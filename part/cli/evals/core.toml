@@ -1,0 +1,48 @@
+name = "core"
+description = "Core file editing and command tasks"
+
+[[cases]]
+name = "write-file"
+prompt = "Create result.txt containing the word hello."
+max_turns = 4
+
+[[cases.checks]]
+type = "file_exists"
+path = "result.txt"
+
+[[cases.checks]]
+type = "file_contains"
+path = "result.txt"
+text = "hello"
+
+[[cases]]
+name = "edit-existing"
+prompt = "Change the value in config.txt from old to new."
+max_turns = 4
+
+[cases.files]
+"config.txt" = "value = old\n"
+
+[[cases.checks]]
+type = "file_contains"
+path = "config.txt"
+text = "new"
+
+[[cases.checks]]
+type = "file_not_contains"
+path = "config.txt"
+text = "old"
+
+[[cases]]
+name = "run-command"
+prompt = "Run check.sh and report whether it succeeded."
+max_turns = 4
+
+[cases.files]
+"check.sh" = "#!/bin/sh\necho checks-ok\n"
+
+[[cases.checks]]
+type = "command"
+command = "sh check.sh"
+expect_exit = 0
+stdout_contains = "checks-ok"
