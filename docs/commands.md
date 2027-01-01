@@ -35,6 +35,27 @@ tipple init --global
 tipple init --force
 ```
 
+## `tipple migrate`
+
+Import instruction files and settings from Claude Code (`CLAUDE.md`,
+`.claude/CLAUDE.md`), Cursor (`.cursorrules`, `.cursor/rules/*.mdc`),
+`AGENTS.md`, GitHub Copilot (`.github/copilot-instructions.md`), and Codex
+(`.codex/config.toml`) into `TIPPLE.md` and `config.toml`. Dry run by default;
+see [docs/migrate.md](migrate.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--apply` | write `TIPPLE.md` and `config.toml` |
+| `--global` | import from the home directory into the global config directory |
+| `--force` | overwrite existing sections and config values |
+| `--json` | emit the report as JSON |
+
+```sh
+tipple migrate
+tipple migrate --apply
+tipple migrate --global --apply
+```
+
 ## `tipple` (interactive TUI)
 
 ```sh
@@ -413,10 +434,14 @@ tipple agent show reviewer
 | `tipple mcp add <name> --url <url>` | add a streamable HTTP MCP server (flags `--header KEY=VALUE`) |
 | `tipple mcp remove <name>` | remove a configured MCP server |
 | `tipple mcp test <name>` | connect, list tools, report count, and shut down cleanly |
+| `tipple mcp catalog [query] [--json]` | browse well-known MCP servers with transport, command or URL, required variables, and tags |
+| `tipple mcp install <name> [--alias <server>] [--env KEY=VALUE]...` | add a catalog entry to `[mcp]`, substituting variables into arguments, URLs, and headers |
 
 ```sh
 tipple mcp list
 tipple mcp add docs -- npx -y @modelcontextprotocol/server-filesystem /tmp
+tipple mcp catalog browser
+tipple mcp install github --env GITHUB_TOKEN=<value>
 tipple mcp test docs
 tipple mcp remove docs
 ```
@@ -753,6 +778,28 @@ eval "$(tipple shell-hook bash)"      # record failures from your own terminal
 The agent is asked to end with a `COMMAND: <corrected command>` line; the
 command prints the explanation, the suggested command, and with `--json` both
 fields.
+## `tipple explain`
+
+Print a fast repository onboarding overview without calling a model: language
+mix by files and lines, top directories, detected manifests with build/test
+commands, entry points, test files, docs, CI workflows, and project guidance
+(`TIPPLE.md`, `.tippletree/` contents). With `--ask` the same overview
+grounds a read-only `explore` agent turn that answers a question about the
+codebase.
+
+```sh
+tipple explain
+tipple explain --json
+tipple explain ./path/to/repo
+tipple explain --ask "how do I run the tests and where is the CLI wired?"
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `<path>` | repository directory (defaults to the current directory) |
+| `--json` | print the overview as structured JSON |
+| `--ask <question>` | answer the question with the `explore` agent using the overview as context |
+| `--model`, `--provider` | override the model or provider for `--ask` |
 
 ## `tipple models [provider]`
 
@@ -905,7 +952,7 @@ files; `tipple doctor` reports the current index size and points here.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format <json\|md\|html\|cast>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
+| `--format <json\|md\|html\|cast\|openai\|anthropic>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
 | `-o`, `--output <file>` | write to a file instead of stdout |
 
 The `cast` format replays the session like a terminal recording: the header
@@ -918,6 +965,11 @@ with timestamps derived from the session's stored event times. Play it with
 ```sh
 tipple sessions export 1a2cd91e9c3f34405 --format cast -o session.cast
 ```
+
+`openai` writes OpenAI Chat Completions messages (`system`/`user`/`assistant`
+with `tool_calls`, and `tool` messages for results); `anthropic` writes an
+Anthropic Messages request with a top-level `system` prompt, `content` blocks
+(`text`, `tool_use`, `tool_result`, `thinking`), and `max_tokens`.
 
 ### `tipple sessions diff <left> <right>`
 
@@ -946,9 +998,22 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 ```
 ```
 
-### `tipple sessions import <file>`
 
-Import a session previously exported as JSON; prints the new session id.
+### `tipple sessions import <file> [--format auto\|json\|openai\|anthropic]`
+
+Import a session previously exported as JSON (`--format json`) or a message
+file in OpenAI or Anthropic format. `auto` (the default) detects the format
+from the JSON shape: a top-level `system`, `max_tokens`, or
+`tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
+`tool_calls` mean OpenAI. The imported session is rooted at the current
+directory; prints the new session id.
+
+```sh
+tipple sessions export 1a2cd91e9c3f34405 --format openai -o openai.json
+tipple sessions export 1a2cd91e9c3f34405 --format anthropic -o anthropic.json
+tipple sessions import openai.json
+tipple sessions import anthropic.json --format anthropic
+```
 
 ### `tipple sessions fork <id>`
 
@@ -1039,6 +1104,25 @@ in `.tippletree/memory.md` under the current directory.
 | `tipple memory` | list entries with their scope path |
 | `tipple memory add "<text>" [--project]` | add an entry (global by default, `--project` for the workspace) |
 | `tipple memory remove <index-or-text>` | remove by listed index, exact text, or a unique substring |
+
+## `tipple knowledge`
+
+Durable project knowledge facts plus retrieval over repository docs. Entries
+are JSON records with an id, tags, and optional source; ingested docs are
+chunked by Markdown headings and tagged `doc`. Project knowledge lives in
+`.tippletree/knowledge.json`; global knowledge lives in
+`$XDG_CONFIG_HOME/tippletree/knowledge.json`.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple knowledge` | list entries (both scopes; `--global` for global only) |
+| `tipple knowledge add "<text>" [--tag <tag>]... [--source <ref>] [--global]` | add a fact (project scope by default) |
+| `tipple knowledge search "<query>" [--limit N] [--global]` | rank entries by term, tag, and source matches |
+| `tipple knowledge remove <id-or-text> [--global]` | remove by id, exact text, or substring |
+| `tipple knowledge ingest [--path <dir>] [--global]` | chunk and index Markdown/reStructuredText/text docs, replacing changed sources |
+
+All subcommands accept `--json`. The agent also has a `knowledge` tool with
+`add`, `search`, `list`, `remove`, and `ingest` actions.
 
 ## `tipple usage`
 
@@ -1154,6 +1238,25 @@ tipple eval run core
 tipple eval run core --model claude-sonnet-4-5 --json
 tipple eval run .tippletree/evals/team.toml --filter write-file
 ```
+
+## `tipple bench`
+
+`tipple bench run <suite> --models <routes>` scores several `provider/model`
+routes on one eval suite and ranks them by pass rate, then cost, then speed.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple bench run [suite] --models <routes>` | score each route on the suite (flags `--role`, `--filter`, `--json`, `--no-save`, `--apply`) |
+| `tipple bench report [id] [--json]` | show a saved run, newest by default |
+| `tipple bench pick [--role <role>] [--run <id>] [--apply] [--json]` | choose the best route per role, writing `roles.<role>` with `--apply` |
+
+```sh
+tipple bench run core --models anthropic/claude-sonnet-4-5,ollama/qwen2.5-coder:7b
+tipple bench run .tippletree/evals/team.toml --models openai/gpt-5,anthropic/claude-sonnet-4-5 --role coder --apply
+tipple bench pick --role coder --apply
+```
+
+See [bench.md](bench.md) for scoring, saved runs, and role picking.
 
 ## `tipple hooks list`
 
@@ -1416,6 +1519,21 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
+## `tipple watch`
+
+Re-run a failing command and auto-fix until it passes (see
+[watch.md](watch.md)).
+
+```sh
+tipple watch cargo test -p tipple-loop
+tipple watch --max-attempts 4 --timeout-secs 300 cargo test --workspace
+tipple watch --fix "cargo fmt" -- cargo fmt -- --check
+tipple watch --no-agent cargo test
+```
+
+Each failure hands the tail of the output to the agent (`tipple run`) or to
+`--fix`, then re-runs the command. It exits non-zero if the command is still
+failing after `--max-attempts` attempts.
 ## `tipple swarm`
 
 Shared task board and merge queue for parallel agents (see

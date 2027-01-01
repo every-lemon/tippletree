@@ -110,6 +110,7 @@ Built-in tools registered in `ToolRegistry`:
 - Files: `read`, `read_image`, `write`, `edit`, `apply_patch`
 - Search: `glob`, `grep`
 - Execution: `shell`
+- Data: `sql` (SQLite via python3, PostgreSQL via `psql`, MySQL via `mysql`) and `csv` (summaries, previews, filters, sorting)
 - Data: `notebook` (read and execute Jupyter `.ipynb` cells with the local `python3`, writing captured outputs back)
 - Web: `web_fetch`
 - Git: `git_status`, `git_diff`, `git_log`, `git_blame`, `git_branch`, `git_stage`, `git_commit`, `git_stash`, `git_reset`, `git_tag`, `git_remote`, `git_sync`, `git_merge`, `git_rebase`, `git_worktree`, and `git_pr`
@@ -118,6 +119,7 @@ Built-in tools registered in `ToolRegistry`:
 - Packages: `package_projects`, `package_add`, and `package_remove` for cargo, npm, pnpm, yarn, uv, and pip with lockfile snapshots and rollback
 - Testing: `test_run` (cargo, go, vitest, jest, npm, pytest detection with structured failure parsing)
 - Build loop: `fix_build` (build check plus auto-fixer loop with progress detection)
+- Runtimes: `runtime_detect` (nvm, pyenv, uv, rustup, mise detection with project-version resolution and PATH wiring)
 - Planning: `todo`
 - Output: `tool_output` (reads, searches, and lists stored copies of tool
   results the loop compressed because they exceeded the `[tools.tool_output]`
