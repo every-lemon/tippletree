@@ -19,6 +19,8 @@ const TEXT_EXTENSIONS: [&str; 24] = [
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SymbolEntry {
     pub name: String,
+    #[serde(default)]
+    pub name_lower: String,
     pub kind: String,
     pub line: usize,
     pub container: Option<String>,
@@ -27,6 +29,8 @@ pub struct SymbolEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEntry {
     pub path: String,
+    #[serde(default)]
+    pub path_lower: String,
     pub size: u64,
     pub modified: u64,
     pub symbols: Vec<SymbolEntry>,
@@ -121,6 +125,7 @@ pub fn extract_symbols(path: &Path, content: &str) -> Vec<SymbolEntry> {
                     .to_string();
                 if !name.is_empty() {
                     symbols.push(SymbolEntry {
+                        name_lower: name.to_ascii_lowercase(),
                         name: name.clone(),
                         kind: kind.to_string(),
                         line: node.start_position().row + 1,
@@ -192,6 +197,7 @@ pub fn rebuild(root: &Path, previous: Option<&CodeIndex>) -> (CodeIndex, Rebuild
         index.files.insert(
             relative_text.clone(),
             FileEntry {
+                path_lower: relative_text.to_ascii_lowercase(),
                 path: relative_text,
                 size: metadata.len(),
                 modified,
@@ -207,7 +213,21 @@ pub fn rebuild(root: &Path, previous: Option<&CodeIndex>) -> (CodeIndex, Rebuild
             }
         }
     }
+    prepare_index(&mut index);
     (index, stats)
+}
+
+fn prepare_index(index: &mut CodeIndex) {
+    for file in index.files.values_mut() {
+        if file.path_lower.is_empty() {
+            file.path_lower = file.path.to_ascii_lowercase();
+        }
+        for symbol in &mut file.symbols {
+            if symbol.name_lower.is_empty() {
+                symbol.name_lower = symbol.name.to_ascii_lowercase();
+            }
+        }
+    }
 }
 
 pub fn search(index: &CodeIndex, query: &str, limit: usize) -> Vec<SearchHit> {
@@ -218,10 +238,18 @@ pub fn search(index: &CodeIndex, query: &str, limit: usize) -> Vec<SearchHit> {
     let terms: Vec<&str> = query_lower.split_whitespace().collect();
     let mut hits = Vec::new();
     for file in index.files.values() {
-        let path_lower = file.path.to_ascii_lowercase();
+        let path_lower: std::borrow::Cow<'_, str> = if file.path_lower.is_empty() {
+            std::borrow::Cow::Owned(file.path.to_ascii_lowercase())
+        } else {
+            std::borrow::Cow::Borrowed(file.path_lower.as_str())
+        };
         for symbol in &file.symbols {
-            let name = symbol.name.to_ascii_lowercase();
-            let base = if name == query_lower {
+            let name: std::borrow::Cow<'_, str> = if symbol.name_lower.is_empty() {
+                std::borrow::Cow::Owned(symbol.name.to_ascii_lowercase())
+            } else {
+                std::borrow::Cow::Borrowed(symbol.name_lower.as_str())
+            };
+            let base = if name.as_ref() == query_lower.as_str() {
                 100
             } else if name.starts_with(&query_lower) {
                 80
@@ -309,7 +337,9 @@ pub fn cache_path(state_dir: &Path, root: &Path) -> PathBuf {
 
 pub fn load_index(path: &Path) -> Option<CodeIndex> {
     let text = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    let mut index: CodeIndex = serde_json::from_str(&text).ok()?;
+    prepare_index(&mut index);
+    Some(index)
 }
 
 pub fn save_index(path: &Path, index: &CodeIndex) -> Result<(), String> {
@@ -485,6 +515,97 @@ mod tests {
         let symbols = &third_index.files["src/app.py"].symbols;
         assert!(symbols.iter().any(|symbol| symbol.name == "second"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn synthetic_index(files: usize, symbols_per_file: usize) -> CodeIndex {
+        let mut index = CodeIndex {
+            root: "/bench".to_string(),
+            files: BTreeMap::new(),
+        };
+        for file in 0..files {
+            let path = format!("src/module_{file}/handler.rs");
+            let symbols = (0..symbols_per_file)
+                .map(|symbol| {
+                    let name = format!("alpha_handler_{file}_{symbol}");
+                    SymbolEntry {
+                        name_lower: name.to_ascii_lowercase(),
+                        name,
+                        kind: "function".to_string(),
+                        line: symbol + 1,
+                        container: Some(format!("Engine{file}")),
+                    }
+                })
+                .collect();
+            let lines = (0..symbols_per_file)
+                .map(|line| format!("pub fn alpha_handler_{file}_{line}() {{}}"))
+                .collect();
+            index.files.insert(
+                path.clone(),
+                FileEntry {
+                    path_lower: path.to_ascii_lowercase(),
+                    path,
+                    size: 128,
+                    modified: 1,
+                    symbols,
+                    lines,
+                },
+            );
+        }
+        index
+    }
+
+    #[test]
+    #[ignore]
+    fn benchmark_search_scan() {
+        let index = synthetic_index(2000, 25);
+        let start = std::time::Instant::now();
+        let mut hits = 0usize;
+        for _ in 0..20 {
+            hits += search(&index, "alpha", 20).len();
+        }
+        let elapsed = start.elapsed();
+        println!(
+            "benchmark_search_scan: 2000 files / 50000 symbols, 20 searches: {elapsed:?} ({:?}/search), hits {hits}",
+            elapsed / 20
+        );
+    }
+
+    #[test]
+    fn precomputed_lowercase_is_populated_and_used() {
+        let dir = temp_dir("lower");
+        write(&dir, "src/Lib.rs", "pub fn MixedCase() {}\n");
+        let (index, _) = rebuild(&dir, None);
+        let file = index.files.get("src/Lib.rs").unwrap();
+        assert_eq!(file.path_lower, "src/lib.rs");
+        assert_eq!(file.symbols[0].name_lower, "mixedcase");
+        let hits = search(&index, "mixedcase", 5);
+        assert!(hits.iter().any(|hit| hit.name == "MixedCase"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_index_without_lowercase_fields_still_searches() {
+        let dir = temp_dir("legacy");
+        write(&dir, "src/legacy.rs", "pub fn LegacyName() {}\n");
+        let state = temp_dir("legacy-state");
+        let _ = search_workspace(&dir, &state, "legacy", 5, false).unwrap();
+        let key = cache_path(&state, &dir);
+        let text = fs::read_to_string(&key).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for file in value["files"].as_object_mut().unwrap().values_mut() {
+            file.as_object_mut().unwrap().remove("path_lower");
+            for symbol in file["symbols"].as_array_mut().unwrap() {
+                symbol.as_object_mut().unwrap().remove("name_lower");
+            }
+        }
+        fs::write(&key, serde_json::to_string(&value).unwrap()).unwrap();
+        let loaded = load_index(&key).unwrap();
+        let file = loaded.files.get("src/legacy.rs").unwrap();
+        assert_eq!(file.path_lower, "src/legacy.rs");
+        let hits = search(&loaded, "legacyname", 5);
+        assert!(hits.iter().any(|hit| hit.name == "LegacyName"));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&state);
     }
 
     #[test]
