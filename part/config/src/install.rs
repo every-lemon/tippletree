@@ -432,6 +432,11 @@ pub fn install_plugin_tree(
     let mut registry = InstallRegistry::load(config_dir);
     let dest = plugins_root(config_dir).join(&manifest.name);
     let managed = registry.plugins.contains_key(&manifest.name);
+    let was_enabled = registry
+        .plugins
+        .get(&manifest.name)
+        .map(|record| record.enabled)
+        .unwrap_or(true);
     if dest.exists() && !managed && !force {
         return Err(format!(
             "plugin `{}` already exists at {} (pass --force to replace it)",
@@ -445,7 +450,7 @@ pub fn install_plugin_tree(
         InstalledPlugin {
             source: source.trim().to_string(),
             commit: commit.to_string(),
-            enabled: true,
+            enabled: was_enabled,
             git_ref: git_ref.map(|value| value.trim().to_string()),
             version: manifest.version.clone(),
         },
@@ -648,6 +653,30 @@ mod tests {
 
         install_plugin_tree(&config, &source, &manifest, "local", "abc", None, true).unwrap();
         assert!(dest.join(MANIFEST_FILE).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reinstalling_a_plugin_preserves_its_disabled_state() {
+        let root = temp_root("reinstall");
+        let config = root.join("config");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(MANIFEST_FILE),
+            "name = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let manifest = find_manifest(&source).unwrap();
+        install_plugin_tree(&config, &source, &manifest, "local", "abc", None, false).unwrap();
+        set_plugin_enabled(&config, "demo", false).unwrap();
+        install_plugin_tree(&config, &source, &manifest, "local", "def", None, true).unwrap();
+        let listed = list_plugins(&config);
+        assert_eq!(listed.len(), 1);
+        assert!(
+            !listed[0].enabled,
+            "reinstall must keep disabled plugins disabled"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
