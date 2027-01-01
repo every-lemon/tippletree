@@ -2065,6 +2065,34 @@ pub enum WorkspaceAction {
     },
     #[command(about = "Import shared sessions, memory, and permissions into this machine")]
     Apply,
+    #[command(about = "List workspace members and their roles")]
+    Members {
+        #[command(subcommand)]
+        action: Option<WorkspaceMembersAction>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorkspaceMembersAction {
+    #[command(about = "Add a member with a role")]
+    Add {
+        #[arg(help = "Member name")]
+        name: String,
+        #[arg(help = "Role: owner, editor, or viewer")]
+        role: String,
+    },
+    #[command(about = "Change a member's role")]
+    Set {
+        #[arg(help = "Member name")]
+        name: String,
+        #[arg(help = "Role: owner, editor, or viewer")]
+        role: String,
+    },
+    #[command(about = "Remove a member")]
+    Remove {
+        #[arg(help = "Member name")]
+        name: String,
+    },
 }
 
 #[derive(Args, Debug)]
