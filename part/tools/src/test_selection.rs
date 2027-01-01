@@ -109,9 +109,16 @@ fn package_for<'a>(path: &str, packages: &'a [CargoPackage]) -> Option<&'a Cargo
         .filter(|package| {
             let dir = normalize(&package.dir);
             let dir = dir.trim_end_matches('/');
-            path == dir || path.starts_with(&format!("{dir}/"))
+            dir.is_empty() || dir == "." || path == dir || path.starts_with(&format!("{dir}/"))
         })
-        .max_by_key(|package| normalize(&package.dir).len())
+        .max_by_key(|package| {
+            let dir = normalize(&package.dir);
+            if dir == "." || dir.is_empty() {
+                0
+            } else {
+                dir.len()
+            }
+        })
 }
 
 fn cargo_target(package: &CargoPackage, test: Option<String>, reason: String) -> TestTarget {
