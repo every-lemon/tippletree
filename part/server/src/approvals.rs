@@ -585,4 +585,316 @@ mod tests {
         assert!(relay.list_pending().is_empty());
         assert_eq!(relay.get("apr-1").unwrap()["status"], "expired");
     }
+
+    fn relay_with(
+        config: ApprovalPushConfig,
+    ) -> (
+        Arc<ApprovalRelay>,
+        mpsc::UnboundedReceiver<String>,
+        broadcast::Receiver<Value>,
+    ) {
+        let (in_tx, in_rx) = mpsc::unbounded_channel();
+        let (events, events_rx) = broadcast::channel(64);
+        let relay = Arc::new(ApprovalRelay::new(
+            config,
+            "https://push.example.com/".to_string(),
+            "a/b c+d".to_string(),
+            in_tx,
+            events,
+        ));
+        (relay, in_rx, events_rx)
+    }
+
+    fn pending_approval(id: &str) -> PendingApproval {
+        PendingApproval {
+            id: id.to_string(),
+            request_id: json!("perm-42"),
+            tool: "shell".to_string(),
+            input: json!({"command": "ls"}),
+            session_id: Some("sess-1".to_string()),
+            created_at: 10,
+            expires_at: 20,
+            status: "pending".to_string(),
+            decision: None,
+        }
+    }
+
+    #[test]
+    fn normalize_decision_accepts_aliases_and_rejects_unknown_values() {
+        for alias in [
+            "allow",
+            "allow_once",
+            "allowonce",
+            "once",
+            "approve",
+            "approved",
+        ] {
+            assert_eq!(normalize_decision(alias).unwrap(), "allow_once");
+            assert_eq!(
+                normalize_decision(&alias.to_uppercase()).unwrap(),
+                "allow_once"
+            );
+        }
+        for alias in ["always", "always_allow", "alwaysallow", "allow_always"] {
+            assert_eq!(normalize_decision(alias).unwrap(), "always");
+        }
+        for alias in ["deny", "denied", "reject", "rejected"] {
+            assert_eq!(normalize_decision(alias).unwrap(), "deny");
+        }
+        assert_eq!(normalize_decision("  Approve \n").unwrap(), "allow_once");
+        assert_eq!(normalize_decision("").unwrap_err(), "missing decision");
+        assert_eq!(normalize_decision("   ").unwrap_err(), "missing decision");
+        assert_eq!(
+            normalize_decision("Maybe").unwrap_err(),
+            "unknown decision: maybe"
+        );
+    }
+
+    #[test]
+    fn response_decision_treats_errors_and_unknown_results_as_deny() {
+        assert_eq!(
+            response_decision(&json!({"id": "p", "error": {"code": -1, "message": "no"}})),
+            "deny"
+        );
+        assert_eq!(
+            response_decision(&json!({"id": "p", "result": "approve"})),
+            "allow_once"
+        );
+        assert_eq!(
+            response_decision(&json!({"id": "p", "result": {"decision": "Always"}})),
+            "always"
+        );
+        assert_eq!(
+            response_decision(&json!({"id": "p", "result": {"decision": "deny"}})),
+            "deny"
+        );
+        assert_eq!(
+            response_decision(&json!({"id": "p", "result": "bogus"})),
+            "deny"
+        );
+        assert_eq!(response_decision(&json!({"id": "p"})), "deny");
+    }
+
+    #[test]
+    fn approval_url_and_json_encode_tokens_and_trim_public_url() {
+        let entry = pending_approval("apr-9");
+        assert_eq!(
+            entry.approval_url("https://push.example.com/", "a/b c+d"),
+            "https://push.example.com/approve?id=apr-9&token=a%2Fb%20c%2Bd"
+        );
+        let value = entry.to_json("https://push.example.com/", "tok~1");
+        assert_eq!(value["approvalId"], "apr-9");
+        assert_eq!(value["requestId"], "perm-42");
+        assert_eq!(value["tool"], "shell");
+        assert_eq!(value["input"]["command"], "ls");
+        assert_eq!(value["sessionId"], "sess-1");
+        assert_eq!(value["createdAt"], 10);
+        assert_eq!(value["expiresAt"], 20);
+        assert_eq!(value["status"], "pending");
+        assert!(value["decision"].is_null());
+        assert_eq!(
+            value["url"],
+            "https://push.example.com/approve?id=apr-9&token=tok~1"
+        );
+    }
+
+    #[test]
+    fn preview_input_keeps_compact_json_and_truncates_long_payloads() {
+        assert_eq!(
+            preview_input(&json!({"command": "ls -la"})),
+            "{\"command\":\"ls -la\"}"
+        );
+        assert_eq!(
+            preview_input(&json!({"command": "a\nb"})),
+            "{\"command\":\"a\\nb\"}"
+        );
+        let long = preview_input(&json!({"command": "x".repeat(INPUT_PREVIEW_CHARS * 2)}));
+        assert_eq!(long.chars().count(), INPUT_PREVIEW_CHARS + 1);
+        assert!(long.ends_with('…'));
+        assert!(long.starts_with("{\"command\":\""));
+    }
+
+    #[test]
+    fn sanitize_header_replaces_control_and_non_ascii_characters() {
+        assert_eq!(sanitize_header("shell tool"), "shell tool");
+        assert_eq!(sanitize_header("a\nb\rc\0d"), "a b c d");
+        assert_eq!(sanitize_header("caf\u{e9}"), "caf ");
+    }
+
+    #[test]
+    fn push_enabled_requires_the_flag_and_a_url() {
+        let mut config = ApprovalPushConfig {
+            enabled: false,
+            provider: "ntfy".to_string(),
+            url: "https://ntfy.example.com/topic".to_string(),
+            public_url: String::new(),
+            timeout_secs: 0,
+        };
+        let (relay, _in_rx, _events) = relay_with(config.clone());
+        assert!(!relay.push_enabled());
+        config.enabled = true;
+        let (relay, _in_rx, _events) = relay_with(config.clone());
+        assert!(relay.push_enabled());
+        config.url = "   ".to_string();
+        let (relay, _in_rx, _events) = relay_with(config);
+        assert!(!relay.push_enabled());
+    }
+
+    #[tokio::test]
+    async fn forward_ignores_requests_without_an_id() {
+        let (relay, _in_rx, mut events) = relay();
+        relay.forward(&json!({
+            "jsonrpc": "2.0",
+            "method": "permission/request",
+            "params": {"tool": "shell"}
+        }));
+        assert!(relay.list_pending().is_empty());
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn forward_defaults_missing_params_and_records_session() {
+        let (relay, _in_rx, mut events) = relay();
+        relay.forward(&json!({"jsonrpc": "2.0", "id": 12}));
+        let pending = events.recv().await.unwrap();
+        assert_eq!(pending["params"]["tool"], "tool");
+        assert_eq!(pending["params"]["input"], json!({}));
+        assert!(pending["params"]["sessionId"].is_null());
+        let pushed = events.recv().await.unwrap();
+        assert_eq!(pushed["params"]["requestId"], json!(12));
+        assert!(pushed["params"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("disabled"));
+        relay.forward(&json!({
+            "id": 13,
+            "params": {"tool": "write", "input": {"path": "a"}, "sessionId": "s-9"}
+        }));
+        let pending = events.recv().await.unwrap();
+        assert_eq!(pending["params"]["sessionId"], "s-9");
+        assert_eq!(pending["params"]["input"]["path"], "a");
+        let listed = relay.list_pending();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0]["requestId"], json!(12));
+        assert_eq!(listed[1]["requestId"], json!(13));
+    }
+
+    #[tokio::test]
+    async fn decide_rejects_unknown_decisions_and_missing_or_finished_approvals() {
+        let (relay, mut in_rx, mut events) = relay();
+        relay.forward(&json!({
+            "id": "perm-1",
+            "params": {"tool": "shell", "input": {"command": "rm -rf /"}}
+        }));
+        let pending = events.recv().await.unwrap();
+        let approval_id = pending["params"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let _ = events.recv().await.unwrap();
+        assert_eq!(
+            relay.decide("apr-404", "allow", "web").unwrap_err(),
+            "approval not found"
+        );
+        assert_eq!(
+            relay.decide(&approval_id, "maybe", "web").unwrap_err(),
+            "unknown decision: maybe"
+        );
+        assert_eq!(relay.get(&approval_id).unwrap()["status"], "pending");
+        assert!(relay.decide(&approval_id, "deny", "web").is_ok());
+        let sent: Value = serde_json::from_str(&in_rx.recv().await.unwrap()).unwrap();
+        assert_eq!(sent["result"], "deny");
+        let _ = events.recv().await.unwrap();
+        assert_eq!(
+            relay.decide(&approval_id, "allow", "web").unwrap_err(),
+            "approval already denied"
+        );
+        assert!(!relay.expire(&approval_id));
+        assert!(!relay.expire("apr-404"));
+        assert!(in_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn resolve_from_response_ignores_notifications_and_unknown_ids() {
+        let (relay, mut in_rx, mut events) = relay();
+        relay.forward(&json!({
+            "id": "perm-7",
+            "params": {"tool": "write", "input": {"path": "a.txt"}}
+        }));
+        let pending = events.recv().await.unwrap();
+        let approval_id = pending["params"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let _ = events.recv().await.unwrap();
+        relay.resolve_from_response(&json!({
+            "jsonrpc": "2.0",
+            "method": "approval/pending",
+            "params": {"requestId": "perm-7", "result": "deny"}
+        }));
+        relay.resolve_from_response(
+            &json!({"jsonrpc": "2.0", "id": "perm-unknown", "result": "deny"}),
+        );
+        relay.resolve_from_response(&json!({"jsonrpc": "2.0", "result": "deny"}));
+        assert!(events.try_recv().is_err());
+        assert_eq!(relay.get(&approval_id).unwrap()["status"], "pending");
+        relay.resolve_from_response(&json!({
+            "jsonrpc": "2.0",
+            "id": "perm-7",
+            "result": {"decision": "always"}
+        }));
+        let announced = events.recv().await.unwrap();
+        assert_eq!(announced["params"]["decision"], "always");
+        assert_eq!(announced["params"]["status"], "resolved");
+        assert_eq!(announced["params"]["source"], "web");
+        assert!(in_rx.try_recv().is_err());
+        relay.resolve_from_response(&json!({"jsonrpc": "2.0", "id": "perm-7", "result": "deny"}));
+        assert!(events.try_recv().is_err());
+        assert_eq!(relay.get(&approval_id).unwrap()["status"], "resolved");
+    }
+
+    #[tokio::test]
+    async fn pending_capacity_prunes_resolved_entries_on_overflow() {
+        let (relay, _in_rx, _events) = relay();
+        for index in 0..MAX_PENDING_ENTRIES {
+            relay.forward(&json!({
+                "id": format!("perm-{index}"),
+                "params": {"tool": "shell", "input": {}}
+            }));
+        }
+        assert_eq!(relay.list_pending().len(), MAX_PENDING_ENTRIES);
+        assert_eq!(relay.get("apr-1").unwrap()["status"], "pending");
+        relay.decide("apr-1", "deny", "web").unwrap();
+        relay.forward(&json!({"id": "perm-overflow", "params": {"tool": "shell"}}));
+        assert!(relay.get("apr-1").is_none());
+        assert_eq!(relay.list_pending().len(), MAX_PENDING_ENTRIES);
+        assert_eq!(
+            relay
+                .get(&format!("apr-{}", MAX_PENDING_ENTRIES + 1))
+                .unwrap()["requestId"],
+            "perm-overflow"
+        );
+    }
+
+    #[tokio::test]
+    async fn zero_timeout_sets_no_expiry_and_keeps_approval_pending() {
+        let config = ApprovalPushConfig {
+            enabled: false,
+            provider: "json".to_string(),
+            url: String::new(),
+            public_url: String::new(),
+            timeout_secs: 0,
+        };
+        let (relay, _in_rx, mut events) = relay_with(config);
+        relay.forward(&json!({"id": "perm-3", "params": {"tool": "shell"}}));
+        let pending = events.recv().await.unwrap();
+        let approval_id = pending["params"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(pending["params"]["expiresAt"], 0);
+        let _ = events.recv().await.unwrap();
+        assert_eq!(relay.get(&approval_id).unwrap()["status"], "pending");
+        assert_eq!(relay.list_pending().len(), 1);
+    }
 }

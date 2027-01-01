@@ -65,7 +65,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/issue", "Load a tracker issue into context"),
     ("/commit", "Scan staged changes for secrets and commit"),
     ("/audit", "Audit dependencies for known vulnerabilities"),
-    ("/compact", "Compact the conversation now"),
+    (
+        "/compact",
+        "Compact the conversation now (`preview` shows the summary plan first)",
+    ),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
@@ -1931,9 +1934,9 @@ impl TuiState {
             PaletteItem::new(
                 "cmd:/compact",
                 "Compact conversation",
-                "Compact the conversation now",
+                "Compact the conversation now, or preview what compaction will keep",
                 "/compact",
-                &["compact", "summarize", "context"],
+                &["compact", "summarize", "context", "preview"],
             ),
             PaletteItem::new(
                 "cmd:/undo",
