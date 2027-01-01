@@ -190,6 +190,8 @@ pub fn detect_build_plan(
 }
 
 pub fn parse_build_errors(output: &str) -> Vec<String> {
+    let go_error = Regex::new(r"^\S+\.go:\d+(:\d+)?:").ok();
+    let tsc_error = Regex::new(r"error TS\d+:").ok();
     let mut errors: Vec<String> = Vec::new();
     for line in output.lines() {
         let trimmed = line.trim();
@@ -198,9 +200,15 @@ pub fn parse_build_errors(output: &str) -> Vec<String> {
         }
         let is_error = trimmed.starts_with("error[")
             || trimmed.starts_with("error:")
-            || trimmed.starts_with("error TS")
-            || trimmed.starts_with("error ") && trimmed.contains(".go:")
-            || trimmed.contains(".go:") && trimmed.contains(" error")
+            || trimmed.starts_with("error ")
+            || tsc_error
+                .as_ref()
+                .map(|regex| regex.is_match(trimmed))
+                .unwrap_or(false)
+            || go_error
+                .as_ref()
+                .map(|regex| regex.is_match(trimmed))
+                .unwrap_or(false)
             || trimmed.to_ascii_lowercase().contains("found ") && trimmed.contains(" error");
         if is_error && !errors.iter().any(|existing| existing == trimmed) {
             errors.push(trimmed.chars().take(240).collect());
@@ -379,7 +387,11 @@ mod tests {
         assert!(errors[0].starts_with("error[E0425]"));
         let tsc =
             "src/app.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.\n";
-        assert!(parse_build_errors(tsc).is_empty());
+        assert_eq!(parse_build_errors(tsc).len(), 1);
+        let go = "# example.com/demo\n./main.go:5:2: undefined: foo\nFAIL\texample.com/demo [build failed]\n";
+        let go_errors = parse_build_errors(go);
+        assert_eq!(go_errors.len(), 1);
+        assert!(go_errors[0].contains("main.go:5:2"));
         let ruff = "Found 3 errors.\n";
         assert_eq!(
             parse_build_errors(ruff),

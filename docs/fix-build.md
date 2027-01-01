@@ -21,9 +21,10 @@ with `stopped: "no_fixer"`.
 
 ## Loop behaviour
 
-1. Run the build command and collect error lines (`error[E0425]: ...`,
-   `error: could not compile ...`, Go `file.go:line: ... error`, `Found N
-   errors`).
+1. Run the build command and collect error lines: Rust `error[E0425]: ...` and
+   `error: could not compile ...`, TypeScript `file(line,col): error TS2322: ...`,
+   Go `file.go:line:col: ...`, any line starting with `error `, and Ruff's
+   `Found N errors` summary.
 2. If the build passed and no error lines were found, stop with
    `stopped: "fixed"`.
 3. If the error signature equals the previous attempt's signature, stop with
