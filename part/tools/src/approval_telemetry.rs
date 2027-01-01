@@ -338,8 +338,8 @@ mod tests {
             record("shell", "cargo *", "allow_once"),
             record("shell", "cargo *", "allow_once"),
             record("read", "src/lib.rs", "always_allow"),
-            record("read", "src/main.rs", "always_allow"),
-            record("read", "src/cli.rs", "always_allow"),
+            record("read", "src/lib.rs", "allow_once"),
+            record("read", "src/lib.rs", "always_allow"),
         ];
         let suggestions = suggest_rules(&records, 3);
         assert_eq!(suggestions.len(), 2);
