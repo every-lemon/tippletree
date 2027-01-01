@@ -4,6 +4,7 @@ pub mod custom;
 pub mod git_ops;
 pub mod mcp;
 pub mod registry;
+pub mod rust_support;
 pub mod review;
 pub mod types;
 pub mod util;
@@ -23,6 +24,10 @@ pub use git_ops::{
     run_git, status, stash_list, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
     GitConflictReport, GitRemoteInfo, GitStatusEntry, GitStatusReport, GitStashEntry,
     GitWorktreeInfo,
+};
+pub use rust_support::{
+    detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo,
+    RustDiagnostic, RustProjectInfo,
 };
 pub use review::{
     apply_choices, diff_hunks, preview_change, AutoApproveReviewer, ChangeReviewer, HunkChoice,

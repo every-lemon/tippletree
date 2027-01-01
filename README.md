@@ -98,6 +98,9 @@ writes `config.toml` for you.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
+- Rust support: Cargo project/edition/target detection, JSON diagnostics
+  after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
+  auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
 - Git panel tab with branch, staged/unstaged/untracked entries, and staged
   diff previews; status bar shows the short workspace path, git branch with dirty count,
   agent mode, permission mode, and an undo hint when checkpoints exist.
