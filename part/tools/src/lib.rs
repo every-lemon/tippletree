@@ -24,6 +24,7 @@ pub mod registry;
 pub mod remote;
 pub mod repo_map;
 pub mod review;
+pub mod runtimes;
 pub mod rust_support;
 pub mod semantic;
 pub mod shell_session;

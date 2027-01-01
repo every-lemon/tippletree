@@ -19,6 +19,7 @@ pub mod quality;
 pub mod read;
 pub mod read_image;
 pub mod repo_map;
+pub mod runtimes;
 pub mod rust;
 pub mod semantic_search;
 pub mod shell;
@@ -88,6 +89,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
         Arc::new(testing::TestRunTool),
+        Arc::new(runtimes::RuntimeDetectTool),
         Arc::new(build_fix::FixBuildTool),
         Arc::new(packages::PackageProjectsTool),
         Arc::new(packages::PackageAddTool),

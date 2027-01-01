@@ -95,6 +95,7 @@ impl Backend {
                             CoreCommand::SwitchModel { provider, model }
                         }
                         Effect::NewSession => CoreCommand::NewSession,
+                        Effect::ForkSession(label) => CoreCommand::ForkSession(label),
                         Effect::ResumeSession(id) => CoreCommand::ResumeSession(id),
                         Effect::ResumeSessionAt { id, message_index } => {
                             CoreCommand::ResumeSessionAt { id, message_index }
