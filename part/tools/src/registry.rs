@@ -495,6 +495,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plugin_tools_follow_configured_permission_default() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(crate::wasm_plugin::WasmPluginTool::from_spec(
+            &tipple_config::PluginToolSpec {
+                plugin: "demo".to_string(),
+                name: "plugin_echo".to_string(),
+                description: "echo".to_string(),
+                wasm_path: std::path::PathBuf::from("missing.wasm"),
+                input_schema: None,
+                timeout_ms: 1_000,
+            },
+        )));
+        let ctx = ToolContext::new(".");
+        let execution = registry.execute("plugin_echo", json!({}), &ctx).await;
+        assert!(matches!(execution, Execution::PermissionRequired { .. }));
+
+        registry.set_permission("plugin_echo", Permission::Allow);
+        let execution = registry.execute("plugin_echo", json!({}), &ctx).await;
+        assert!(matches!(execution, Execution::Completed(_)));
+    }
+
+    #[tokio::test]
     async fn unknown_tool_returns_error_output() {
         let registry = ToolRegistry::new();
         let ctx = ToolContext::new(".");
@@ -556,10 +578,12 @@ mod tests {
         assert_eq!(registry.permission_for("read"), Permission::Deny);
         assert!(registry.contains("shell"));
         assert!(registry.contains("read"));
-        assert!(registry
-            .definitions()
-            .iter()
-            .any(|definition| definition.name == "grep"));
+        assert!(
+            registry
+                .definitions()
+                .iter()
+                .any(|definition| definition.name == "grep")
+        );
     }
 
     #[test]
