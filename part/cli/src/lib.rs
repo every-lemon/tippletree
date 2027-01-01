@@ -2260,6 +2260,13 @@ pub fn format_model_roles(
     out
 }
 
+pub fn secret_reference_active(config: &tipple_config::SecretsConfig, reference: &str) -> bool {
+    match tipple_config::parse_reference(reference) {
+        Ok(query) => tipple_config::manager_allowed(config, query.manager()),
+        Err(_) => false,
+    }
+}
+
 pub fn auth_status_rows(
     config: &Config,
     lookup: &dyn Fn(&str) -> Option<String>,
@@ -2285,6 +2292,13 @@ pub fn auth_status_rows(
             format!("env ({env_var})")
         } else if stored {
             format!("{} ({})", store.kind().label(), store.describe())
+        } else if let Some(reference) = config
+            .secrets
+            .refs
+            .get(*provider)
+            .filter(|reference| secret_reference_active(&config.secrets, reference))
+        {
+            tipple_config::describe_reference(reference)
         } else if config_set {
             "config (plaintext; run `tipple auth migrate`)".to_string()
         } else {
@@ -7269,6 +7283,48 @@ mod tests {
         assert_eq!(find("groq"), "not set");
         let text = format_auth_status(&rows);
         assert!(text.contains("anthropic"));
+    }
+
+    #[test]
+    fn auth_status_shows_secret_manager_references() {
+        let mut config = Config::default();
+        config.secrets = tipple_config::SecretsConfig {
+            provider: "auto".to_string(),
+            refs: std::collections::BTreeMap::from([
+                (
+                    "anthropic".to_string(),
+                    "op://Private/Anthropic/credential".to_string(),
+                ),
+                ("groq".to_string(), "bw:groq-key".to_string()),
+            ]),
+        };
+        let store = tipple_config::FileStore::new(
+            std::env::temp_dir().join(format!("tipple-auth-manager-{}.toml", std::process::id())),
+        );
+        let rows = auth_status_rows(&config, &|_| None, &store);
+        let find = |name: &str| {
+            rows.iter()
+                .find(|(provider, _)| provider == name)
+                .map(|(_, source)| source.clone())
+                .unwrap()
+        };
+        assert_eq!(
+            find("anthropic"),
+            "1password (op://Private/Anthropic/credential)"
+        );
+        assert_eq!(find("groq"), "bitwarden (bw:groq-key)");
+        assert_eq!(find("openai"), "not set");
+        let mut disabled = config.clone();
+        disabled.secrets.provider = "off".to_string();
+        let rows = auth_status_rows(&disabled, &|_| None, &store);
+        let find = |name: &str| {
+            rows.iter()
+                .find(|(provider, _)| provider == name)
+                .map(|(_, source)| source.clone())
+                .unwrap()
+        };
+        assert_eq!(find("anthropic"), "not set");
+        assert!(!secret_reference_active(&config.secrets, "not-a-reference"));
     }
 
     #[test]
