@@ -1,0 +1,336 @@
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+use serde_json::{json, Value};
+
+use crate::issues::{
+    assign_issue, close_issue, comment_issue, create_issue, format_issue_detail, format_issue_list,
+    get_issue, label_issue, list_issues, IssueTrackerOptions,
+};
+use crate::registry::Tool;
+use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+
+fn options(input: &Value) -> IssueTrackerOptions {
+    let config = tipple_config::load().unwrap_or_default();
+    let mut options = IssueTrackerOptions::from_config(&config.issues);
+    if let Some(provider) = input.get("provider").and_then(Value::as_str) {
+        options.provider = provider.to_string();
+    }
+    if let Some(repo) = input.get("repo").and_then(Value::as_str) {
+        options.repo = Some(repo.to_string());
+    }
+    options
+}
+
+fn workspace(ctx: &ToolContext) -> PathBuf {
+    ctx.sandbox
+        .as_ref()
+        .map(|sandbox| sandbox.workspace_root().to_path_buf())
+        .unwrap_or_else(|| ctx.cwd.clone())
+}
+
+fn string_list(input: &Value, key: &str) -> Vec<String> {
+    input
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn required_str(input: &Value, key: &str) -> Result<String, ToolError> {
+    input
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| ToolError::InvalidArgs(format!("{key} is required")))
+}
+
+pub struct IssueListTool;
+pub struct IssueShowTool;
+pub struct IssueCreateTool;
+pub struct IssueCommentTool;
+pub struct IssueCloseTool;
+pub struct IssueLabelTool;
+pub struct IssueAssignTool;
+
+#[async_trait]
+impl Tool for IssueListTool {
+    fn name(&self) -> &str {
+        "issue_list"
+    }
+
+    fn description(&self) -> &str {
+        "List or search issues from GitHub Issues or Linear"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search text"},
+                "state": {"type": "string", "description": "open, closed, or all"},
+                "provider": {"type": "string", "description": "github or linear"},
+                "repo": {"type": "string", "description": "owner/name for GitHub"}
+            }
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cwd = workspace(ctx);
+        let options = options(&input);
+        let query = input
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        match list_issues(&cwd, query.as_deref(), &options).await {
+            Ok(issues) => Ok(ToolOutput::new(
+                format_issue_list(&issues),
+                ToolDisplay::new(ToolKind::Other, format!("issue_list · {} issue(s)", issues.len())),
+            )),
+            Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_list", error)),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for IssueShowTool {
+    fn name(&self) -> &str {
+        "issue_show"
+    }
+
+    fn description(&self) -> &str {
+        "Read one issue with its comments from GitHub Issues or Linear"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Issue number or identifier"},
+                "provider": {"type": "string"},
+                "repo": {"type": "string"}
+            },
+            "required": ["id"]
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cwd = workspace(ctx);
+        let id = required_str(&input, "id")?;
+        let options = options(&input);
+        match get_issue(&cwd, &id, &options).await {
+            Ok(detail) => Ok(ToolOutput::new(
+                format_issue_detail(&detail),
+                ToolDisplay::new(ToolKind::Other, format!("issue_show · #{id}")),
+            )),
+            Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_show", error)),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for IssueCreateTool {
+    fn name(&self) -> &str {
+        "issue_create"
+    }
+
+    fn description(&self) -> &str {
+        "Create a new issue on GitHub Issues or Linear"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "body": {"type": "string"},
+                "labels": {"type": "array", "items": {"type": "string"}},
+                "provider": {"type": "string"},
+                "repo": {"type": "string"}
+            },
+            "required": ["title"]
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cwd = workspace(ctx);
+        let title = required_str(&input, "title")?;
+        let body = input
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let labels = string_list(&input, "labels");
+        let options = options(&input);
+        match create_issue(&cwd, &title, &body, &labels, &options).await {
+            Ok(issue) => Ok(ToolOutput::new(
+                format!(
+                    "created issue {} {}\n",
+                    issue
+                        .number
+                        .map(|number| format!("#{number}"))
+                        .unwrap_or_else(|| issue.id.clone()),
+                    issue.url.clone().unwrap_or_default()
+                ),
+                ToolDisplay::new(ToolKind::Other, format!("issue_create · {title}")),
+            )),
+            Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_create", error)),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for IssueCommentTool {
+    fn name(&self) -> &str {
+        "issue_comment"
+    }
+
+    fn description(&self) -> &str {
+        "Add a comment to an issue on GitHub Issues or Linear"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "body": {"type": "string"},
+                "provider": {"type": "string"},
+                "repo": {"type": "string"}
+            },
+            "required": ["id", "body"]
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cwd = workspace(ctx);
+        let id = required_str(&input, "id")?;
+        let body = required_str(&input, "body")?;
+        let options = options(&input);
+        match comment_issue(&cwd, &id, &body, &options).await {
+            Ok(message) => Ok(ToolOutput::new(
+                format!("{message}\n"),
+                ToolDisplay::new(ToolKind::Other, format!("issue_comment · #{id}")),
+            )),
+            Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_comment", error)),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for IssueCloseTool {
+    fn name(&self) -> &str {
+        "issue_close"
+    }
+
+    fn description(&self) -> &str {
+        "Close an issue on GitHub Issues or Linear"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "provider": {"type": "string"},
+                "repo": {"type": "string"}
+            },
+            "required": ["id"]
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cwd = workspace(ctx);
+        let id = required_str(&input, "id")?;
+        let options = options(&input);
+        match close_issue(&cwd, &id, &options).await {
+            Ok(message) => Ok(ToolOutput::new(
+                format!("{message}\n"),
+                ToolDisplay::new(ToolKind::Other, format!("issue_close · #{id}")),
+            )),
+            Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_close", error)),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for IssueLabelTool {
+    fn name(&self) -> &str {
+        "issue_label"
+    }
+
+    fn description(&self) -> &str {
+        "Add labels to a GitHub issue"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "labels": {"type": "array", "items": {"type": "string"}},
+                "repo": {"type": "string"}
+            },
+            "required": ["id", "labels"]
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cwd = workspace(ctx);
+        let id = required_str(&input, "id")?;
+        let labels = string_list(&input, "labels");
+        let options = options(&input);
+        match label_issue(&cwd, &id, &labels, &options).await {
+            Ok(message) => Ok(ToolOutput::new(
+                format!("{message}\n"),
+                ToolDisplay::new(ToolKind::Other, format!("issue_label · #{id}")),
+            )),
+            Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_label", error)),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for IssueAssignTool {
+    fn name(&self) -> &str {
+        "issue_assign"
+    }
+
+    fn description(&self) -> &str {
+        "Assign a GitHub issue to a user"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "assignee": {"type": "string"},
+                "repo": {"type": "string"}
+            },
+            "required": ["id", "assignee"]
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cwd = workspace(ctx);
+        let id = required_str(&input, "id")?;
+        let assignee = required_str(&input, "assignee")?;
+        let options = options(&input);
+        match assign_issue(&cwd, &id, &assignee, &options).await {
+            Ok(message) => Ok(ToolOutput::new(
+                format!("{message}\n"),
+                ToolDisplay::new(ToolKind::Other, format!("issue_assign · #{id}")),
+            )),
+            Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_assign", error)),
+        }
+    }
+}

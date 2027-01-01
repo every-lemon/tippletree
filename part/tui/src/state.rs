@@ -38,7 +38,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 31] = [
+pub const COMMANDS: [(&str, &str); 32] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -54,6 +54,7 @@ pub const COMMANDS: [(&str, &str); 31] = [
     ("/git", "Git actions: status, stage, branch, commit, stash"),
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
+    ("/issue", "Load a tracker issue into context"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -943,6 +944,7 @@ pub enum AppEvent {
     },
     CiWatchStatus(Option<String>),
     CiWatchFinished(String),
+    IssueLoaded { text: String },
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -1000,6 +1002,7 @@ pub enum Effect {
     CreatePr { title: Option<String> },
     ReviewPr { number: u64, apply: bool },
     WatchCi { number: u64, once: bool, fix: bool },
+    IssueCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
@@ -2788,6 +2791,10 @@ impl TuiState {
             AppEvent::CiWatchFinished(summary) => {
                 self.ci_watch = None;
                 self.messages.push(Message::new(Role::System, summary));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::IssueLoaded { text } => {
+                self.messages.push(Message::new(Role::System, text));
                 self.scroll_from_bottom = 0;
             }
             AppEvent::UpdateAvailable(notice) => {
@@ -5008,6 +5015,15 @@ impl TuiState {
                 let fix = !parts.iter().any(|token| *token == "--no-fix");
                 return vec![Effect::WatchCi { number, once, fix }];
             }
+            "/issue" => {
+                let argument = argument.trim();
+                if argument.is_empty() {
+                    self.info =
+                        Some("usage: /issue <n> | /issue list [query]".to_string());
+                    return Vec::new();
+                }
+                return vec![Effect::IssueCommand(argument.to_string())];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -5908,7 +5924,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 31);
+        assert_eq!(state.palette_matches().len(), 32);
         assert!(state
             .palette_matches()
             .iter()
@@ -6921,6 +6937,30 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.text().contains("PR #42 CI: success")));
+    }
+
+    #[test]
+    fn issue_command_emits_issue_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/issue 42");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::IssueCommand("42".to_string())]);
+        typed(&mut state, "/issue list cache");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::IssueCommand("list cache".to_string())]
+        );
+        typed(&mut state, "/issue");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        state.apply(Event::App(AppEvent::IssueLoaded {
+            text: "#42 Fix parser".to_string(),
+        }));
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text().contains("Fix parser")));
     }
 
     #[test]

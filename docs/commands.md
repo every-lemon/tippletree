@@ -502,6 +502,42 @@ TUI (which shows the current watch state in the status bar), and as the
 app-server `ci/watch` request emitting `ci/status`, `ci/failure`, `ci/fix`, and
 `ci/result` notifications for the web UI.
 
+## `tipple issue <action>`
+
+Work with issues on GitHub Issues (via an authenticated `gh`, or the REST API
+when a token is available) or Linear (GraphQL with `LINEAR_API_KEY` /
+`[issues] linear_api_key`). Issue operations are also first-class agent tools
+(`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`,
+`issue_label`, `issue_assign`) so mutating calls follow the normal permission
+rules.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple issue list [query] [--state open\|closed\|all]` | list or search issues |
+| `tipple issue show <number-or-identifier>` | read one issue with its comments |
+| `tipple issue create <title> [--body <text>] [--label <name>]` | create an issue |
+| `tipple issue comment <id> <text>` | add a comment |
+| `tipple issue close <id>` | close an issue |
+| `tipple issue label <id> <label>...` | add labels (GitHub) |
+| `tipple issue assign <id> <login>` | assign an issue (GitHub) |
+
+Global flags: `--provider github|linear`, `--repo owner/name`, `--json`.
+
+```sh
+tipple issue list --state open
+tipple issue show 42
+tipple issue create "Parser crash on empty input" --label bug
+tipple issue comment 42 "Fixed in #57"
+tipple issue --provider linear show ENG-12
+```
+
+In `tipple chat` and the TUI, `/issue <n>` loads an issue into the transcript
+and conversation context, `/issue list [query]` lists issues, and
+`/issue create <title>` creates one. The app-server exposes `issue/list`,
+`issue/show`, `issue/create`, `issue/comment`, and `issue/close` with
+`issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
+`issue/closed` notifications for the web UI.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -533,6 +569,7 @@ tipple git log --oneline -5
 | `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
 | `/pr review <n> [--apply]` | read review comments, apply suggested fixes, reply, and re-request review |
 | `/ci watch <n> [--once] [--no-fix]` | watch a pull request's CI checks and attempt fixes on failure |
+| `/issue <n>` | load a tracker issue into the transcript and context (`/issue list [query]`, `/issue create <title>`) |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
 | `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 

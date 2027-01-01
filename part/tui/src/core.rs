@@ -62,6 +62,7 @@ pub enum CoreCommand {
     CreatePr { title: Option<String> },
     ReviewPr { number: u64, apply: bool },
     WatchCi { number: u64, once: bool, fix: bool },
+    IssueCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1528,6 +1529,37 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn issue_command(&mut self, raw: String) {
+        let options = tipple_tools::IssueTrackerOptions::from_config(&self.config.issues);
+        let trimmed = raw.trim().to_string();
+        let cwd = self.cwd.clone();
+        let result = tokio::task::block_in_place(|| {
+            let handle = tokio::runtime::Handle::current();
+            handle.block_on(async {
+                if let Some(rest) = trimmed.strip_prefix("list") {
+                    let query = rest.trim();
+                    let query = if query.is_empty() { None } else { Some(query) };
+                    tipple_tools::list_issues(&cwd, query, &options)
+                        .await
+                        .map(|issues| tipple_tools::format_issue_list(&issues))
+                } else {
+                    let id = trimmed.trim_start_matches('#');
+                    tipple_tools::get_issue(&cwd, id, &options)
+                        .await
+                        .map(|detail| tipple_tools::format_issue_detail(&detail))
+                }
+            })
+        });
+        match result {
+            Ok(text) => {
+                self.history
+                    .push(Message::user(format!("Issue context:\n{text}")));
+                self.emit(AppEvent::IssueLoaded { text });
+            }
+            Err(error) => self.emit(AppEvent::Info(format!("issue error: {error}"))),
+        }
+    }
+
     fn run_git_command(&mut self, command: &str) {
         match crate::git_panel::run_git_command(&self.cwd, command) {
             Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
@@ -1960,6 +1992,7 @@ async fn run_worker(
                         | Some(CoreCommand::CreatePr { .. })
                         | Some(CoreCommand::ReviewPr { .. })
                         | Some(CoreCommand::WatchCi { .. })
+                        | Some(CoreCommand::IssueCommand(_))
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -2038,6 +2071,7 @@ async fn run_worker(
                 Some(CoreCommand::WatchCi { number, once, fix }) => {
                     worker.watch_ci(number, once, fix)
                 }
+                Some(CoreCommand::IssueCommand(raw)) => worker.issue_command(raw),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
                 Some(CoreCommand::SaveProvider {

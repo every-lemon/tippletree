@@ -13,6 +13,16 @@ First release of TippleTree, a terminal coding agent.
 - `tipple` interactive TUI, `tipple models`, `tipple auth set|status`,
   `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
   `tipple completions`.
+- Issue tracker tools: GitHub Issues (authenticated `gh`, else the REST API with
+  `GITHUB_TOKEN`/`[issues] github_token`) and Linear (GraphQL with
+  `LINEAR_API_KEY`/`[issues] linear_api_key`): list/search, read one with
+  comments, create, comment, label, assign, and close via agent tools
+  (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`,
+  `issue_label`, `issue_assign`), `tipple issue list|show|create|comment|close|label|assign`,
+  chat/TUI `/issue <n>` (loads into context), and app-server `issue/*` methods
+  with `issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
+  `issue/closed` notifications; `[issues]` config with redacted secrets and
+  friendly missing-auth errors.
 - CI watch loop: `tipple ci watch <number>` (plus chat/TUI `/ci watch <n>` with a
   TUI status-bar indicator and app-server `ci/watch` with `ci/status`,
   `ci/failure`, `ci/fix`, `ci/result` notifications) polls a PR's check runs,
