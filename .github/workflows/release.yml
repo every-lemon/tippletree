@@ -178,9 +178,9 @@ jobs:
       - name: Combine checksums
         run: |
           set -euo pipefail
-          cd dist
-          cat *.sha256 > SHA256SUMS
-          cat SHA256SUMS
+          bash scripts/combine-checksums.sh dist
+          ( cd dist && sha256sum -c SHA256SUMS >/dev/null )
+          cat dist/SHA256SUMS
 
       - name: Collect changelog notes
         run: |
