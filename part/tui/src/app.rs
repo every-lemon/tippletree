@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::{self, stdout, Write};
+use std::io::{self, stdout, IsTerminal, Write};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self as ct_event, Event as CtEvent, KeyEventKind};
@@ -373,6 +373,13 @@ fn event_loop(
     state.reduced_motion = prefs.reduced_motion;
     state.wrap = prefs.wrap_enabled;
     state.notify = prefs.notify_enabled;
+    let terminal_animations = std::io::stdout().is_terminal()
+        && std::env::var("TERM")
+            .map(|value| value != "dumb")
+            .unwrap_or(true);
+    if !terminal_animations {
+        state.reduced_motion = true;
+    }
     if let Some(theme) = initial_theme() {
         state.set_theme(&theme);
     }

@@ -55,7 +55,7 @@ impl Default for Permission {
 }
 
 fn default_theme() -> String {
-    "default".to_string()
+    "tippletree".to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -838,7 +838,7 @@ mod tests {
     #[test]
     fn defaults_are_sensible() {
         let config = Config::default();
-        assert_eq!(config.general.theme, "default");
+        assert_eq!(config.general.theme, "tippletree");
         assert_eq!(config.general.default_provider, None);
         assert_eq!(config.general.default_model, None);
         assert!(config.providers.is_empty());

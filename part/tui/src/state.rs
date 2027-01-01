@@ -9,7 +9,7 @@ use crate::keymap::{Action, Keymap};
 use crate::errors::FriendlyError;
 use crate::search::{group_matches, SearchGroup, SearchMatch, SearchOutput};
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
-use crate::theme::{theme_by_name, theme_count, theme_index, theme_name_at, Theme};
+use crate::theme::{theme_by_name, theme_count, theme_index, theme_name_at, Theme, DEFAULT_THEME};
 
 pub const SPINNER_FRAMES: [&str; 10] = [
     "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
@@ -21,6 +21,9 @@ pub const SHIMMER_PERIOD_MS: u64 = 2000;
 pub const ACTIVE_FRAME_MS: u64 = 33;
 pub const IDLE_FRAME_MS: u64 = 250;
 pub const OVERLAY_ANIM_MS: u64 = 150;
+pub const SPLASH_ANIM_MS: u64 = 1800;
+pub const COMPLETION_FLOURISH_MS: u64 = 600;
+pub const PULSE_PERIOD_MS: u64 = 900;
 
 pub const DEFAULT_SIDEBAR_WIDTH: u16 = 38;
 pub const SIDEBAR_MIN_WIDTH: u16 = 100;
@@ -1001,6 +1004,7 @@ pub struct TuiState {
     pub context_tokens: u64,
     pub context_window: u64,
     pub elapsed_ms: u64,
+    pub completion_started_ms: Option<u64>,
     pub quit: bool,
     pub had_user_message: bool,
     pub info: Option<String>,
@@ -1112,8 +1116,8 @@ impl TuiState {
             find_matches: Vec::new(),
             visual: None,
             clipboard: None,
-            theme: theme_by_name("dark"),
-            theme_name: "dark".to_string(),
+            theme: theme_by_name(DEFAULT_THEME),
+            theme_name: DEFAULT_THEME.to_string(),
             approval: None,
             review: None,
             long_session: None,
@@ -1135,6 +1139,7 @@ impl TuiState {
             context_tokens: 0,
             context_window: 0,
             elapsed_ms: 0,
+            completion_started_ms: None,
             quit: false,
             had_user_message: false,
             info: None,
@@ -1217,7 +1222,50 @@ impl TuiState {
     }
 
     pub fn is_animating(&self) -> bool {
-        !self.reduced_motion && (self.is_streaming() || self.is_splash() || self.overlay_animating())
+        !self.reduced_motion
+            && (self.is_streaming()
+                || self.splash_animating()
+                || self.completion_active()
+                || self.overlay_animating())
+    }
+
+    pub fn splash_progress(&self) -> f32 {
+        if self.reduced_motion {
+            return 1.0;
+        }
+        (self.elapsed_ms as f32 / SPLASH_ANIM_MS as f32).clamp(0.0, 1.0)
+    }
+
+    pub fn splash_animating(&self) -> bool {
+        self.is_splash() && self.splash_progress() < 1.0
+    }
+
+    pub fn completion_progress(&self) -> f32 {
+        match self.completion_started_ms {
+            Some(started) if !self.reduced_motion => {
+                (self.elapsed_ms.saturating_sub(started) as f32 / COMPLETION_FLOURISH_MS as f32)
+                    .clamp(0.0, 1.0)
+            }
+            _ => 1.0,
+        }
+    }
+
+    pub fn completion_active(&self) -> bool {
+        self.completion_started_ms.is_some()
+            && !self.reduced_motion
+            && self.completion_progress() < 1.0
+    }
+
+    pub fn pulse_phase(&self) -> f32 {
+        if self.reduced_motion {
+            return 0.5;
+        }
+        let phase = (self.elapsed_ms % PULSE_PERIOD_MS) as f32 / PULSE_PERIOD_MS as f32;
+        if phase < 0.5 {
+            phase * 2.0
+        } else {
+            (1.0 - phase) * 2.0
+        }
     }
 
     pub fn overlay_animating(&self) -> bool {
@@ -2344,6 +2392,9 @@ impl TuiState {
                     message.streaming = false;
                 }
                 self.status = Status::Idle;
+                if was_streaming {
+                    self.completion_started_ms = Some(self.elapsed_ms);
+                }
                 if was_streaming
                     && self.notify
                     && !self.focused
@@ -2951,6 +3002,7 @@ impl TuiState {
         self.cost_micros = 0;
         self.context_tokens = 0;
         self.context_window = 0;
+        self.completion_started_ms = None;
         self.had_user_message = false;
         self.todos.clear();
         self.status = Status::Idle;
@@ -6101,10 +6153,10 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::SaveTheme {
-                theme: "light".to_string()
+                theme: "sunset".to_string()
             }]
         );
-        assert_eq!(state.theme.name, "light");
+        assert_eq!(state.theme.name, "sunset");
         state.apply(key(KeyCode::Down));
         state.apply(key(KeyCode::Enter));
         assert!(!state.mouse_enabled);

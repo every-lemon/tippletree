@@ -45,7 +45,7 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Colour theme for the TUI: dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list`"
+        help = "Colour theme for the TUI: tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list`"
     )]
     pub theme: Option<String>,
     #[arg(long, help = "Working directory for the TUI workspace")]
@@ -2340,7 +2340,7 @@ mod tests {
         let report = format_config_report(Path::new("/tmp/conf.toml"), false, &config);
         assert!(report.contains("/tmp/conf.toml"));
         assert!(report.contains("defaults in use"));
-        assert!(report.contains("theme: default"));
+        assert!(report.contains("theme: tippletree"));
         assert!(report.contains("default_provider: (unset)"));
         assert!(report.contains("tools.default: ask"));
         assert!(report.contains("providers: none configured"));

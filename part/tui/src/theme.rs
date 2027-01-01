@@ -62,7 +62,9 @@ pub const TOKEN_NAMES: [&str; 16] = [
     "selected_fg",
 ];
 
-pub const THEMES: [Theme; 5] = [
+pub const DEFAULT_THEME: &str = "tippletree";
+
+pub const THEMES: [Theme; 6] = [
     Theme {
         name: "dark",
         accent: Color::Rgb(140, 200, 255),
@@ -138,6 +140,25 @@ pub const THEMES: [Theme; 5] = [
         reasoning: Color::Rgb(140, 160, 144),
         selected_bg: Color::Rgb(130, 220, 150),
         selected_fg: Color::Rgb(10, 20, 14),
+    },
+    Theme {
+        name: "tippletree",
+        accent: Color::Rgb(0x1f, 0x7a, 0x4c),
+        shimmer_base: Color::Rgb(0x14, 0x52, 0x3b),
+        shimmer_peak: Color::Rgb(0x8b, 0xd6, 0xac),
+        background: Color::Rgb(0x0d, 0x1f, 0x1a),
+        foreground: Color::Rgb(0xea, 0xf4, 0xee),
+        muted: Color::Rgb(0x14, 0x52, 0x3b),
+        error: Color::Rgb(0xd9, 0x7a, 0x6a),
+        warning: Color::Rgb(0xc9, 0xc2, 0x6a),
+        success: Color::Rgb(0x3f, 0xae, 0x7a),
+        code_bg: Color::Rgb(0x10, 0x2c, 0x24),
+        code_fg: Color::Rgb(0x9e, 0xd8, 0xb8),
+        user: Color::Rgb(0x6f, 0xcf, 0x97),
+        tool: Color::Rgb(0x8f, 0xd3, 0xa8),
+        reasoning: Color::Rgb(0x5f, 0x92, 0x7b),
+        selected_bg: Color::Rgb(0x1f, 0x7a, 0x4c),
+        selected_fg: Color::Rgb(0xea, 0xf4, 0xee),
     },
     Theme {
         name: "sunset",
@@ -309,19 +330,35 @@ impl ThemeCatalog {
 
     pub fn by_name(&self, name: &str) -> Theme {
         let lowered = name.trim().to_ascii_lowercase();
+        let lookup = if lowered.is_empty() || lowered == "default" {
+            DEFAULT_THEME
+        } else {
+            lowered.as_str()
+        };
         self.themes
             .iter()
-            .find(|theme| theme.name.eq_ignore_ascii_case(&lowered))
+            .find(|theme| theme.name.eq_ignore_ascii_case(lookup))
             .copied()
+            .or_else(|| self.themes.iter().find(|theme| theme.name == DEFAULT_THEME).copied())
             .unwrap_or(THEMES[0])
     }
 
     pub fn index(&self, name: &str) -> usize {
         let lowered = name.trim().to_ascii_lowercase();
+        let lookup = if lowered.is_empty() || lowered == "default" {
+            DEFAULT_THEME
+        } else {
+            lowered.as_str()
+        };
         self.themes
             .iter()
-            .position(|theme| theme.name.eq_ignore_ascii_case(&lowered))
-            .unwrap_or(0)
+            .position(|theme| theme.name.eq_ignore_ascii_case(lookup))
+            .unwrap_or_else(|| {
+                self.themes
+                    .iter()
+                    .position(|theme| theme.name == DEFAULT_THEME)
+                    .unwrap_or(0)
+            })
     }
 
     pub fn name_at(&self, index: usize) -> &'static str {
@@ -501,22 +538,24 @@ mod tests {
     }
 
     #[test]
-    fn ships_five_distinct_themes() {
+    fn ships_brand_and_alternate_themes() {
         let names = theme_names();
-        assert_eq!(names.len(), 5);
+        assert_eq!(names.len(), 6);
+        assert!(names.contains(&"tippletree"));
         assert!(names.contains(&"dark"));
         assert!(names.contains(&"light"));
         assert!(names.contains(&"high-contrast"));
         let unique: std::collections::HashSet<_> = names.iter().collect();
-        assert_eq!(unique.len(), 5);
+        assert_eq!(unique.len(), 6);
     }
 
     #[test]
-    fn unknown_theme_falls_back_to_dark() {
-        assert_eq!(theme_by_name("nope").name, "dark");
+    fn unknown_theme_falls_back_to_brand_default() {
+        assert_eq!(theme_by_name("nope").name, "tippletree");
+        assert_eq!(theme_by_name("default").name, "tippletree");
         assert_eq!(theme_by_name("LIGHT").name, "light");
-        assert_eq!(theme_index("sunset"), 4);
-        assert_eq!(theme_name_at(5), "dark");
+        assert_eq!(theme_index("sunset"), 5);
+        assert_eq!(theme_name_at(6), "dark");
     }
 
     #[test]
@@ -524,9 +563,9 @@ mod tests {
         let (user, project) = temp_dirs();
         write_theme(&user, "aurora", "#112233");
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 6);
+        assert_eq!(catalog.len(), 7);
         assert_eq!(catalog.names()[0], "dark");
-        assert_eq!(catalog.names()[5], "aurora");
+        assert_eq!(catalog.names()[6], "aurora");
         let aurora = catalog.by_name("aurora");
         assert_eq!(aurora.accent, Color::Rgb(0x11, 0x22, 0x33));
         assert_eq!(aurora.background, Color::Rgb(0x01, 0x02, 0x03));
@@ -546,7 +585,7 @@ mod tests {
         fs::write(user.join("not-string.toml"), "accent = 42\n").unwrap();
         write_theme(&user, "good", "#aabbcc");
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 6);
+        assert_eq!(catalog.len(), 7);
         assert!(catalog.names().contains(&"good"));
         assert!(!catalog.names().contains(&"broken"));
         assert_eq!(catalog.warnings().len(), 4);
@@ -570,7 +609,7 @@ mod tests {
         assert_eq!(entry.1, ThemeSource::Project);
         assert_eq!(catalog.by_name("dark").accent, Color::Rgb(0x33, 0x33, 0x33));
         assert_eq!(catalog.names().iter().filter(|name| **name == "dark").count(), 1);
-        assert_eq!(catalog.len(), 6);
+        assert_eq!(catalog.len(), 7);
     }
 
     #[test]
@@ -589,7 +628,7 @@ mod tests {
         let parsed = parse_theme("template", STARTER_TEMPLATE).unwrap();
         assert_eq!(parsed.background, THEMES[0].background);
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 5);
+        assert_eq!(catalog.len(), 6);
         assert!(catalog.warnings().is_empty());
     }
 }

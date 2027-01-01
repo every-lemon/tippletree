@@ -98,6 +98,9 @@ writes `config.toml` for you.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
+- Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
+  splash bulb light-up, streaming pulse, tool spinner, completion flourish,
+  and reduced-motion controls.
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
