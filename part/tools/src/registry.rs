@@ -67,7 +67,9 @@ pub fn permission_for_config(config: &Config, tool: &str) -> Permission {
     if let Some(permission) = config.tools.permissions.get(tool) {
         return *permission;
     }
-    if config.tools.default == Permission::Ask && matches!(tool, "read" | "glob" | "grep") {
+    if config.tools.default == Permission::Ask
+        && matches!(tool, "read" | "glob" | "grep" | "semantic_search")
+    {
         return Permission::Allow;
     }
     config.tools.default
