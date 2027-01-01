@@ -28,6 +28,7 @@ pub mod pr_review;
 pub mod quality;
 pub mod registry;
 pub mod remote;
+pub mod repo_map;
 pub mod repo_overview;
 pub mod review;
 pub mod runtimes;
@@ -102,6 +103,7 @@ pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
 };
 pub use registry::{permission_for_config, Execution, McpConnection, Tool, ToolRegistry};
+pub use repo_map::{build_repo_map, MapFile, MapSymbol, RepoMap};
 pub use review::{
     apply_choices, diff_hunks, preview_change, AutoApproveReviewer, ChangeReviewer, HunkChoice,
     PendingChange, PendingHunk, ReviewResponse, ReviewTool,

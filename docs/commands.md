@@ -1769,6 +1769,24 @@ tipple notify "build finished"
 tipple notify --title Deploy --no-bell "staging is green"
 ```
 
+## `tipple map`
+
+Rank the workspace's source files by dependency centrality and print each
+file's symbols and dependencies; see [repo-map.md](repo-map.md) for the
+extraction rules and ranking.
+
+```sh
+tipple map
+tipple map --limit 15 --symbols 4
+tipple map part/tools --json
+```
+
+The optional positional argument limits the map to a subdirectory; `--limit`
+(default 30) caps how many files are printed, `--symbols` (default 8) caps the
+symbols listed per file, and `--json` emits `{ root, files, edges }` for
+scripts. In the TUI, key `8` (or the command palette's **Panel: Map**) opens
+the Map side-panel tab.
+
 ## Related docs
 
 - [Safeguard](safeguard.md)

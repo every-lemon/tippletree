@@ -24,6 +24,7 @@ pub mod packages;
 pub mod quality;
 pub mod read;
 pub mod read_image;
+pub mod repo_map;
 pub mod runtimes;
 pub mod rust;
 pub mod semantic_search;
@@ -103,6 +104,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(packages::PackageAddTool),
         Arc::new(packages::PackageRemoveTool),
         Arc::new(ast::AstSearchTool),
+        Arc::new(repo_map::RepoMapTool),
         Arc::new(ast::AstEditTool),
         Arc::new(docs_lookup::DocsLookupTool),
         Arc::new(csv::CsvTool),

@@ -111,6 +111,7 @@ writes `config.toml` for you.
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple man [command...] [--dir <path>] [--list]` | Print or install roff man pages for `tipple` and every subcommand |
 | `tipple --version` | Print `tippletree 0.0.1` |
+| `tipple map [path] [--limit N] [--symbols N] [--json]` | Rank workspace source files by dependency centrality and print each file's symbols and dependencies (also the `repo_map` tool and the TUI Map panel tab) |
 
 ### TUI highlights
 
@@ -142,7 +143,7 @@ writes `config.toml` for you.
   sessions, export, model switching, agents, skills, themes, side-panel tabs,
   and keybinding help — with fuzzy matching, recent choices first, and
   shortcut hints; `/` keeps the prompt-level slash palette.
-- Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, and Jobs tabs; `/diff`
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, Jobs, and Map tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
@@ -177,6 +178,7 @@ writes `config.toml` for you.
   env, aliases, and history persist between calls, with timeout reset and
   `[tools.shell] persistent = false` for one-off commands; see
   [docs/shell.md](docs/shell.md).
+- Repo map: `repo_map` tool, `tipple map`, and the TUI Map panel tab list each supported source file's symbols and resolved dependencies, ranked by dependency centrality (PageRank over the file graph); see [docs/repo-map.md](docs/repo-map.md).
 - Structural search and AST edits: `ast_search` (tree-sitter queries across
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
@@ -399,6 +401,7 @@ markdown answer.
 - [docs/telemetry.md](docs/telemetry.md) — local-only telemetry events and `tipple bug bundle`
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
+- [docs/repo-map.md](docs/repo-map.md) — repository map: symbols, dependency graph, ranking, tool, CLI, and TUI panel
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
 
 ## Safeguard

@@ -273,18 +273,20 @@ pub enum SideTab {
     Git,
     Sessions,
     Jobs,
+    Map,
 }
 
 impl SideTab {
     pub fn from_index(index: usize) -> Self {
-        match index % 7 {
+        match index % 8 {
             0 => SideTab::Files,
             1 => SideTab::Diff,
             2 => SideTab::Todo,
             3 => SideTab::Usage,
             4 => SideTab::Git,
             5 => SideTab::Sessions,
-            _ => SideTab::Jobs,
+            6 => SideTab::Jobs,
+            _ => SideTab::Map,
         }
     }
 
@@ -297,6 +299,7 @@ impl SideTab {
             SideTab::Git => 4,
             SideTab::Sessions => 5,
             SideTab::Jobs => 6,
+            SideTab::Map => 7,
         }
     }
 
@@ -309,8 +312,27 @@ impl SideTab {
             SideTab::Git => "Git",
             SideTab::Sessions => "Sessions",
             SideTab::Jobs => "Jobs",
+            SideTab::Map => "Map",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapFileView {
+    pub path: String,
+    pub language: String,
+    pub rank_micros: u64,
+    pub symbols: Vec<String>,
+    pub deps: Vec<String>,
+    pub dependents: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapView {
+    pub files: Vec<MapFileView>,
+    pub total_files: usize,
+    pub total_symbols: usize,
+    pub edges: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1110,6 +1132,7 @@ pub enum AppEvent {
         jobs: Vec<JobView>,
         output: Option<JobOutput>,
     },
+    MapUpdated(MapView),
     SafeguardBlocked {
         rule: String,
         category: String,
@@ -1228,6 +1251,7 @@ pub enum Effect {
     },
     RefreshUsage,
     RefreshJobs,
+    RefreshMap,
     ChangeWorkspace(String),
     RefreshPermissions,
     TogglePermission(PermissionEntry),
@@ -1267,6 +1291,7 @@ pub struct TuiState {
     pub todos: Vec<TodoItem>,
     pub jobs: Vec<JobView>,
     pub jobs_output: Option<JobOutput>,
+    pub map: Option<MapView>,
     pub safeguard_banner: Option<String>,
     pub scroll_from_bottom: usize,
     pub status: Status,
@@ -1431,6 +1456,7 @@ impl TuiState {
             todos: Vec::new(),
             jobs: Vec::new(),
             jobs_output: None,
+            map: None,
             safeguard_banner: None,
             scroll_from_bottom: 0,
             status: Status::Idle,
@@ -2052,6 +2078,21 @@ impl TuiState {
                 "7",
                 &["panel", "tab", "jobs", "background", "sidebar"],
             ),
+            PaletteItem::new(
+                "tab.map",
+                "Panel: Map",
+                "Side panel repository map",
+                "8",
+                &[
+                    "panel",
+                    "tab",
+                    "map",
+                    "repo",
+                    "symbols",
+                    "dependencies",
+                    "sidebar",
+                ],
+            ),
         ];
         let agent_rows: Vec<(String, String)> = if self.agents.is_empty() {
             BUILTIN_AGENTS
@@ -2189,6 +2230,7 @@ impl TuiState {
                 "todo" => SideTab::Todo,
                 "git" => SideTab::Git,
                 "jobs" => SideTab::Jobs,
+                "map" => SideTab::Map,
                 _ => SideTab::Usage,
             };
             self.sidebar_open = true;
@@ -2197,6 +2239,9 @@ impl TuiState {
             }
             if self.tab == SideTab::Jobs {
                 return vec![Effect::RefreshJobs];
+            }
+            if self.tab == SideTab::Map {
+                return vec![Effect::RefreshMap];
             }
             return Vec::new();
         }
@@ -3569,6 +3614,9 @@ impl TuiState {
                 self.jobs = jobs;
                 self.jobs_output = output;
             }
+            AppEvent::MapUpdated(map) => {
+                self.map = Some(map);
+            }
             AppEvent::SafeguardBlocked {
                 rule,
                 category,
@@ -4642,6 +4690,10 @@ impl TuiState {
         if self.keymap.matches(Action::JobsTab, &key) {
             self.tab = SideTab::Jobs;
             return vec![Effect::RefreshJobs];
+        }
+        if self.keymap.matches(Action::MapTab, &key) {
+            self.tab = SideTab::Map;
+            return vec![Effect::RefreshMap];
         }
         if self.keymap.matches(Action::VisualMode, &key) {
             let total = self.copy_blocks().len();
@@ -6529,13 +6581,16 @@ impl TuiState {
                         if row == tab_row && sidebar.width > 2 {
                             let inner_x = col.saturating_sub(sidebar.x + 1);
                             let inner_w = sidebar.width.saturating_sub(2).max(1);
-                            let index = (inner_x as usize * 7 / inner_w as usize).min(6);
+                            let index = (inner_x as usize * 8 / inner_w as usize).min(7);
                             self.tab = SideTab::from_index(index);
                             if self.tab == SideTab::Usage {
                                 return vec![Effect::RefreshUsage];
                             }
                             if self.tab == SideTab::Jobs {
                                 return vec![Effect::RefreshJobs];
+                            }
+                            if self.tab == SideTab::Map {
+                                return vec![Effect::RefreshMap];
                             }
                         }
                         return Vec::new();
@@ -7144,6 +7199,36 @@ mod tests {
         assert!(!state.sidebar_open);
         state.apply(ctrl('b'));
         assert!(state.sidebar_open);
+    }
+
+    #[test]
+    fn map_tab_key_requests_map_and_updates_panel_state() {
+        let mut state = TuiState::new();
+        state.apply(key(KeyCode::Tab));
+        let effects = state.apply(key(KeyCode::Char('8')));
+        assert_eq!(state.tab, SideTab::Map);
+        assert_eq!(effects, vec![Effect::RefreshMap]);
+        state.apply(Event::App(AppEvent::MapUpdated(MapView {
+            files: vec![MapFileView {
+                path: "src/lib.rs".to_string(),
+                language: "rust".to_string(),
+                rank_micros: 250_000,
+                symbols: vec!["fn entry:1".to_string()],
+                deps: vec!["src/util.rs".to_string()],
+                dependents: 2,
+            }],
+            total_files: 1,
+            total_symbols: 1,
+            edges: 1,
+        })));
+        let map = state.map.as_ref().unwrap();
+        assert_eq!(map.files.len(), 1);
+        assert_eq!(map.files[0].path, "src/lib.rs");
+        assert_eq!(map.total_symbols, 1);
+        state.tab = SideTab::Files;
+        let effects = state.run_palette_action("tab.map");
+        assert_eq!(effects, vec![Effect::RefreshMap]);
+        assert_eq!(state.tab, SideTab::Map);
     }
 
     #[test]

@@ -1591,6 +1591,8 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(about = "Map the repository: ranked files with their symbols and dependencies")]
+    Map(MapArgs),
     #[command(name = "audit-log", about = "Read the tool-call audit log")]
     AuditLog(AuditLogArgs),
     #[command(about = "Re-run a failing command and auto-fix until it passes")]
@@ -1998,6 +2000,18 @@ pub enum EnvAction {
         #[arg(long, help = "Print the commands without running them")]
         dry_run: bool,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct MapArgs {
+    #[arg(help = "Subdirectory to map (defaults to the whole workspace)")]
+    pub path: Option<PathBuf>,
+    #[arg(long, default_value_t = 30, help = "Maximum files to show")]
+    pub limit: usize,
+    #[arg(long, default_value_t = 8, help = "Maximum symbols per file")]
+    pub symbols: usize,
+    #[arg(long, help = "Emit the map as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -2687,6 +2701,30 @@ fn jobs_command(args: JobsArgs) -> Output {
             }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
+    }
+}
+
+fn map_command(args: MapArgs, cwd: Option<PathBuf>) -> Output {
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let target = match args.path {
+        Some(path) => {
+            if path.is_absolute() {
+                path
+            } else {
+                base.join(path)
+            }
+        }
+        None => base,
+    };
+    if !target.exists() {
+        return Output::error(format!("tipple map: path not found: {}", target.display()));
+    }
+    let map = tipple_tools::build_repo_map(&target);
+    if args.json {
+        Output::ok(map.to_json())
+    } else {
+        Output::ok(map.format_text(args.limit, args.symbols))
     }
 }
 
@@ -6676,6 +6714,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
+        Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
         Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
@@ -6815,6 +6854,40 @@ mod tests {
     use super::*;
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn map_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "tipple",
+            "map",
+            "--limit",
+            "5",
+            "--symbols",
+            "2",
+            "--json",
+            "part/tools",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Command::Map(args)) => {
+                assert_eq!(args.limit, 5);
+                assert_eq!(args.symbols, 2);
+                assert!(args.json);
+                assert_eq!(args.path, Some(PathBuf::from("part/tools")));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "map"]).unwrap();
+        match defaults.command {
+            Some(Command::Map(args)) => {
+                assert_eq!(args.limit, 30);
+                assert_eq!(args.symbols, 8);
+                assert!(!args.json);
+                assert!(args.path.is_none());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn image_flag_parses_repeatable_paths() {

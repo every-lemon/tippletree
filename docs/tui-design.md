@@ -49,7 +49,7 @@ with the middle band split horizontally when the side panel is open:
 | Tab bar | Top, row 0 | Session title, open session tabs, update badge | 1 row, fixed |
 | Transcript stream | Left/main column, flexible height | Scrollback of user messages, reasoning, assistant markdown, tool cards, inline diffs, approval prompts | Flex (fills remaining width/height) |
 | Composer (input bar) | Below transcript, above status | Multiline prompt editor, slash-command and `@`-mention completion, model pill | 1–8 rows, auto-grows, drag-resizable |
-| Side panel | Right column, toggled | Files tree, working Diff viewer, Todo list, Usage/cost | Default 38 cols, clamped 24–50% of width, drag-resizable, hidden under 100 cols |
+| Side panel | Right column, toggled | Files tree, working Diff viewer, Todo list, Usage/cost, Git, Sessions, Jobs, Map | Default 38 cols, clamped 24–50% of width, drag-resizable, hidden under 100 cols |
 | Status bar | Bottom, last row | Run state + spinner, active model, cwd, git branch, token/cost counters, key hint | 1 row, fixed |
 | Overlays | Centered modal | Model switcher, command palette, session list, help, theme picker and theme editor, approval/question dialogs | 60–80% of screen, capped 80×24 |
 
@@ -124,7 +124,7 @@ Bindings are configurable in `[keybindings]`; the defaults below match
 | Transcript | `r` / `t` / `s` | Toggle reasoning / tool cards / subagent details |
 | Transcript | `v` / `c` / `o` | Visual copy mode / copy code block / open selected file |
 | Transcript | `b` / `B` | Bookmark the last reply (or selected block in visual mode) / jump to the next bookmark |
-| Side panel | `1`–`7` | Switch Files / Diff / Todo / Usage / Git / Sessions / Jobs tab |
+| Side panel | `1`–`8` | Switch Files / Diff / Todo / Usage / Git / Sessions / Jobs / Map tab |
 | Side panel | Up/Down or `j`/`k`, `Enter` | Navigate / open the selected item |
 | Approval dialog | `y` / `a` / `n` or `Esc` | Approve once / always allow / deny |
 | Question dialog | `1`–`9`, `Enter` | Pick a numbered choice or answer free-form |
