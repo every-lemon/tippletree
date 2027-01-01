@@ -1210,4 +1210,109 @@ mod tests {
             Decision::Deny
         );
     }
+
+    #[test]
+    fn rejects_empty_and_whitespace_paths() {
+        let dir = TempDir::new("empty-path");
+        let sandbox = Sandbox::new(&dir.path);
+        assert!(matches!(
+            sandbox.check_path("", PathMode::Read),
+            Err(SandboxError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            sandbox.check_path("   ", PathMode::Write),
+            Err(SandboxError::InvalidPath(_))
+        ));
+    }
+
+    #[test]
+    fn permissions_and_rules_reflect_config() {
+        let mut config = Config::default();
+        config.tools.default = Permission::Deny;
+        config
+            .tools
+            .permissions
+            .insert("read".to_string(), Permission::Allow);
+        config.tools.rules.insert(
+            "shell".to_string(),
+            [("ls *".to_string(), Permission::Ask)]
+                .into_iter()
+                .collect(),
+        );
+        let dir = TempDir::new("permissions");
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        assert_eq!(sandbox.permission_for("read"), Permission::Allow);
+        assert_eq!(sandbox.permission_for("shell"), Permission::Deny);
+        assert_eq!(sandbox.rules().len(), 1);
+        assert_eq!(sandbox.rules()[0].tool, "shell");
+        assert_eq!(sandbox.rules()[0].pattern, "ls *");
+        assert_eq!(sandbox.rules()[0].decision, Decision::Ask);
+        assert_eq!(
+            sandbox.resolve_with_default(
+                "shell",
+                &json!({"command": "echo hi"}),
+                Permission::Allow
+            ),
+            Decision::Allow
+        );
+        sandbox.set_permission("shell", Permission::Ask);
+        assert_eq!(sandbox.permission_for("shell"), Permission::Ask);
+        sandbox.set_default_permission(Permission::Allow);
+        assert_eq!(sandbox.permission_for("other"), Permission::Allow);
+    }
+
+    #[test]
+    fn web_policy_and_limits_are_attached_to_sandbox() {
+        let dir = TempDir::new("web-policy");
+        let sandbox = Sandbox::new(&dir.path)
+            .with_web_policy(WebPolicy::new().allow_private(true))
+            .with_limits(ResourceLimits::default().cpu_seconds(5));
+        assert!(sandbox.web_policy().allow_private);
+        assert_eq!(sandbox.limits().cpu_seconds, Some(5));
+        assert!(sandbox.check_url("http://127.0.0.1").is_ok());
+        assert_eq!(
+            sandbox.workspace_root(),
+            canonicalize_best(&dir.path).as_path()
+        );
+        let blocked = Sandbox::new(&dir.path);
+        assert!(blocked.check_url("http://127.0.0.1").is_err());
+        let child = sandbox.subagent_view();
+        assert!(child.web_policy().allow_private);
+        assert_eq!(child.limits().cpu_seconds, Some(5));
+    }
+
+    #[test]
+    fn blocks_writes_to_netrc_and_keeps_reads_open() {
+        let dir = TempDir::new("netrc");
+        let workspace = dir.path.join("workspace");
+        let home = dir.path.join("home");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let netrc = home.join(".netrc");
+        let sandbox = Sandbox::new(&workspace)
+            .with_home_dir(&home)
+            .allow_path(&home);
+        assert!(matches!(
+            sandbox.check_path(netrc.to_str().unwrap(), PathMode::Write),
+            Err(SandboxError::Sensitive(_))
+        ));
+        assert!(sandbox
+            .check_path(netrc.to_str().unwrap(), PathMode::Read)
+            .is_ok());
+    }
+
+    #[test]
+    fn safe_mode_can_be_disabled_again() {
+        let dir = TempDir::new("safe-toggle");
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &dir.path).with_safe_mode(false);
+        assert!(!sandbox.safe_mode());
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "curl https://example.com"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            sandbox.resolve("web_fetch", &json!({"url": "https://example.com"})),
+            Decision::Allow
+        );
+    }
 }
