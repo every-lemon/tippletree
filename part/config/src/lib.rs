@@ -752,6 +752,24 @@ pub struct WorkspaceConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SyncServerConfig {
+    pub url: Option<String>,
+    pub token: Option<String>,
+    pub workspace: String,
+}
+
+impl Default for SyncServerConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            token: None,
+            workspace: "default".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SyncConfig {
     pub remote: Option<String>,
     pub branch: String,
@@ -1453,6 +1471,7 @@ pub struct Config {
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub sync: SyncConfig,
+    pub sync_server: SyncServerConfig,
     pub workspace: WorkspaceConfig,
     pub multi_repo: MultiRepoConfig,
     pub auto_pr: AutoPrConfig,
@@ -1498,6 +1517,7 @@ impl Default for Config {
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             sync: SyncConfig::default(),
+            sync_server: SyncServerConfig::default(),
             workspace: WorkspaceConfig::default(),
             multi_repo: MultiRepoConfig::default(),
             auto_pr: AutoPrConfig::default(),

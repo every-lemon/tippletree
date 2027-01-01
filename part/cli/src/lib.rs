@@ -27,6 +27,7 @@ pub mod safeguard_commands;
 pub mod snippet_commands;
 pub mod swarm_commands;
 pub mod sync_commands;
+pub mod sync_hub;
 pub mod team_commands;
 pub mod telemetry_commands;
 pub mod testgen_commands;
@@ -2089,6 +2090,31 @@ pub enum SyncAction {
         #[arg(help = "Git URL of the settings and session sync repository")]
         url: String,
     },
+    #[command(about = "Serve a sync hub that stores records for other machines")]
+    Serve {
+        #[arg(long, default_value = "8787", help = "Port to listen on")]
+        port: u16,
+        #[arg(
+            long,
+            help = "Bearer token clients must present (or TIPPLETREE_SYNC_TOKEN)"
+        )]
+        token: Option<String>,
+        #[arg(long, help = "Directory that stores hub workspaces")]
+        storage: Option<PathBuf>,
+    },
+    #[command(about = "Point this machine at a sync hub")]
+    Connect {
+        #[arg(help = "Hub URL, e.g. http://host:8787")]
+        url: String,
+        #[arg(help = "Bearer token for the hub")]
+        token: String,
+        #[arg(long, help = "Workspace name to sync with (default: default)")]
+        workspace: Option<String>,
+    },
+    #[command(about = "Upload local settings and sessions to the sync hub")]
+    Upload,
+    #[command(about = "Download settings and sessions from the sync hub")]
+    Download,
 }
 
 #[derive(Args, Debug)]
