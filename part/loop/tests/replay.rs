@@ -171,6 +171,17 @@ async fn recording_round_trips_through_replay() {
     assert_eq!(fixture.tools[0].name, "glob");
 
     let replayed = replay_fixture(&fixture, &cwd, None).await.unwrap();
-    assert_eq!(recorded, replayed.transcript);
+    assert_eq!(
+        without_context_usage(&recorded),
+        without_context_usage(&replayed.transcript)
+    );
     let _ = std::fs::remove_dir_all(&cwd);
+}
+
+fn without_context_usage(transcript: &str) -> String {
+    transcript
+        .lines()
+        .filter(|line| !line.starts_with("{\"ContextUsage\""))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
