@@ -76,7 +76,7 @@ Dockerfile, existing container, or docker compose service plus the workspace
 mount and timeout; see [configuration.md](configuration.md) for every key.
 The `shell` tool starts a task container on first use and removes it when the
 task ends, and `tipple container status` / `tipple container run` do the same
-from the CLI.
+from the CLI. See [container.md](container.md).
 
 ## Related docs
 
