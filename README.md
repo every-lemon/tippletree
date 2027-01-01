@@ -108,6 +108,12 @@ writes `config.toml` for you.
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
+- Language servers (`lsp` tool): a generic LSP client for TypeScript and
+  JavaScript (`typescript-language-server`), Python (`pyright-langserver`,
+  `pyright`, `pylsp`), Go (`gopls`), and Rust (`rust-analyzer`) with
+  automatic server detection, initialize/didOpen/didChange handling,
+  diagnostics for edited files appended to edit results, hover, definition,
+  and document symbols; see [docs/lsp.md](docs/lsp.md).
 - Interactive Git panel tab with branch ahead/behind counts, staged/unstaged/untracked
   entries, branches, stashes, in-progress operations/conflicts, and staged diff
   previews; `/git` in the TUI and chat runs status, stage/unstage/hunk/line staging,

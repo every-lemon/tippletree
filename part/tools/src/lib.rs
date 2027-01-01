@@ -2,6 +2,7 @@ pub mod builtins;
 pub mod checkpoint;
 pub mod custom;
 pub mod git_ops;
+pub mod lsp_support;
 pub mod mcp;
 pub mod registry;
 pub mod rust_support;
@@ -24,6 +25,9 @@ pub use git_ops::{
     run_git, status, stash_list, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
     GitConflictReport, GitRemoteInfo, GitStatusEntry, GitStatusReport, GitStashEntry,
     GitWorktreeInfo,
+};
+pub use lsp_support::{
+    detect_server, diagnostics_for_files, language_for_path, Language, LspClient, ServerSpec,
 };
 pub use rust_support::{
     detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo,
