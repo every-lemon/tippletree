@@ -15,6 +15,13 @@ Timing-sensitive integration tests repeat in a separate CI workflow so intermitt
 - `.github/workflows/flake.yml` reruns the CLI library tests and the pty, platform, surface-extras, experience, serve, and approvals suites five times every six hours, and on manual dispatch with a `rounds` input.
 - `scripts/flake-hunt.sh [rounds] -- <command>` repeats any test command locally and exits non-zero on the first failing round.
 
+## Soak
+
+Long-session resource growth is checked by a scheduled workflow:
+
+- `.github/workflows/soak.yml` builds the CLI and runs `scripts/soak.py` daily and on manual dispatch with a `turns` input (default 300), uploading the JSON report.
+- `scripts/soak.py --binary target/debug/tipple` drives `tipple run` against an in-process stub Anthropic provider for 300 turns with 100 KB `read` results and repeated compactions, sampling `/proc/<pid>/status` for RSS, file descriptors, and threads. It fails on a non-zero exit, a process that stalls after its last event, missing turns or compactions, peak RSS above 128 MB, more than 64 file descriptors or 32 threads, any file left in the child's `TMPDIR`, or a run over 120 seconds.
+
 ## Input limits
 
 - The web dashboard server reads request lines and headers through the bounded line reader, closing the connection as soon as a line passes 16 KiB instead of buffering to the next newline, and rejects bodies over 32 MiB.
