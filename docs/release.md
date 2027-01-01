@@ -84,7 +84,10 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
    | `completions/` | `tipple.bash`, `_tipple`, `tipple.fish`, `_tipple.ps1`, `tipple.elv` |
 
    Each job also writes `<archive>.sha256` beside the archive.
-3. **publish** merges the artifacts, combines every `.sha256` into
+3. **publish** first checks that the tag matches the manifest version
+   (`scripts/check-release-version.sh`, so a `v0.2.0` tag on a `0.0.1`
+   manifest fails the run before anything is published), then merges the
+   artifacts, combines every `.sha256` into
    `SHA256SUMS` with LF line endings, checks it with `sha256sum -c`, creates the GitHub release if it does not exist yet with the
    `## <version>` section of `CHANGELOG.md` as its body (falling back to
    GitHub's generated notes when there is no such section), and uploads all
