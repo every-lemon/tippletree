@@ -161,6 +161,23 @@ pub fn validate_config(
             }
         }
     }
+    if config.budget.warn_at.len() > 8 {
+        issues.push(ConfigIssue::error(
+            "budget.warn_at",
+            format!(
+                "at most 8 alert thresholds are supported, got {}",
+                config.budget.warn_at.len()
+            ),
+        ));
+    }
+    for (index, fraction) in config.budget.warn_at.iter().enumerate() {
+        if !fraction.is_finite() || *fraction <= 0.0 || *fraction >= 1.0 {
+            issues.push(ConfigIssue::error(
+                format!("budget.warn_at[{index}]"),
+                format!("alert threshold must be a fraction between 0 and 1, got {fraction}"),
+            ));
+        }
+    }
     if let (Some(session), Some(daily)) = (config.budget.session_usd, config.budget.daily_usd) {
         if session.is_finite()
             && daily.is_finite()
@@ -428,6 +445,38 @@ fn parse_usize(key: &str, value: &str, minimum: usize) -> Result<usize, String> 
     Ok(parsed)
 }
 
+fn parse_thresholds(key: &str, value: &str) -> Result<Vec<f64>, String> {
+    if is_unset(value) {
+        return Ok(vec![0.8]);
+    }
+    let mut parsed: Vec<f64> = Vec::new();
+    for part in value.split(',') {
+        let fraction: f64 = part
+            .trim()
+            .parse()
+            .map_err(|_| format!("{key}: expected comma-separated fractions, got `{value}`"))?;
+        if !fraction.is_finite() || fraction <= 0.0 || fraction >= 1.0 {
+            return Err(format!(
+                "{key}: thresholds must be between 0 and 1, got `{part}`"
+            ));
+        }
+        if !parsed
+            .iter()
+            .any(|existing| (*existing - fraction).abs() < f64::EPSILON)
+        {
+            parsed.push(fraction);
+        }
+    }
+    if parsed.is_empty() {
+        return Err(format!("{key}: expected at least one threshold"));
+    }
+    if parsed.len() > 8 {
+        return Err(format!("{key}: at most 8 thresholds are supported"));
+    }
+    parsed.sort_by(f64::total_cmp);
+    Ok(parsed)
+}
+
 fn parse_amount(key: &str, value: &str) -> Result<Option<f64>, String> {
     if is_unset(value) {
         return Ok(None);
@@ -559,6 +608,16 @@ pub fn apply_config_set(
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "(unset)".to_string())
             ))
+        }
+        "budget.warn_at" => {
+            let parsed = parse_thresholds(key, value)?;
+            let display = parsed
+                .iter()
+                .map(|fraction| fraction.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            config.budget.warn_at = parsed;
+            Ok(format!("budget.warn_at = {display}"))
         }
         "compaction.enabled" => {
             let parsed = parse_bool(key, value)?;
@@ -1138,6 +1197,7 @@ mod tests {
             .insert("madeup".to_string(), Default::default());
         config.budget.session_usd = Some(-5.0);
         config.budget.daily_usd = Some(0.0);
+        config.budget.warn_at = vec![0.8, 1.5];
         config.keys.insert("quit".to_string(), "ctrl+".to_string());
         config
             .keys
@@ -1158,6 +1218,7 @@ mod tests {
         assert!(joined.contains("error: providers.madeup: unknown provider"));
         assert!(joined.contains("error: budget.session_usd:"));
         assert!(joined.contains("error: budget.daily_usd:"));
+        assert!(joined.contains("error: budget.warn_at[1]:"));
         assert!(joined.contains("error: keys.quit: invalid key chord"));
         assert!(joined.contains("warning: keys.not_an_action: unknown keybinding action"));
         assert!(joined.contains("error: tools.rules.shell: invalid glob pattern"));
@@ -1299,6 +1360,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.budget.session_usd, None);
+        let out = apply_config_set(
+            &mut config,
+            "budget.warn_at",
+            "0.95, 0.5, 0.5",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(out, "budget.warn_at = 0.5, 0.95");
+        assert_eq!(config.budget.warn_at, vec![0.5, 0.95]);
+        apply_config_set(
+            &mut config,
+            "budget.warn_at",
+            "none",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(config.budget.warn_at, vec![0.8]);
         apply_config_set(
             &mut config,
             "general.check_for_updates",
@@ -1385,6 +1465,15 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("positive finite"));
+        let err = apply_config_set(
+            &mut config,
+            "budget.warn_at",
+            "0.5, 1.0",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
+        assert!(err.contains("budget.warn_at"));
         let err = apply_config_set(
             &mut config,
             "general.max_concurrent",
