@@ -24,22 +24,23 @@
 | `assets/brand/tippletree-logo.svg` | Primary horizontal lockup (mark + wordmark) for light surfaces: README, docs, web |
 | `assets/brand/tippletree-icon.svg` | Square icon-only mark: app icon, favicon, avatars, widgets |
 | `assets/brand/tippletree-mono.svg` | Monochrome horizontal lockup in Snow on transparent: dark terminals, dark UI |
-| `assets/brand/tippletree-terminal.txt` | Terminal block-art mark in plain (no colour) and ANSI 24-bit colour variants |
+| `assets/brand/tippletree-terminal.txt` | Terminal mark in plain (no colour) and ANSI 24-bit colour variants |
 | `assets/brand/preview-*.png` | Rasterised previews of the above (`preview-brand-sheet.png` is the overview) |
 
-Every SVG is hand-written. The mark is three flat shapes with no strokes,
-gradients, or filters; the wordmark is live text in a system sans stack, so
-there are no embedded fonts or rasters.
+Every SVG is hand-written. The mark is one solid colour made from rounded
+strokes and a circle; the wordmark is live text in a system sans stack, so there
+are no embedded fonts, gradients, or rasters.
 
 ## Mark construction
 
-- Crown: one deep-green ellipse.
-- Trunk: one rounded deep-green bar.
-- Tipple: one amber droplet centred in the crown.
-- In the monochrome variant the crown and droplet merge into one solid Snow
-  shape with the droplet punched out (`fill-rule="evenodd"`).
+- Hub: one small terracotta circle at the centre.
+- Rays: twelve evenly spaced rounded spokes (30° apart) radiating from the hub
+  in one flat terracotta colour.
+- Trunk: the downward spoke is longer than the others, so the crown reads as a
+  sunburst canopy over a short trunk — a TippleTree.
 
-The mark works on its own at 16 px and needs no tagline or ornament.
+The mark is legible at 16 px, needs no outline or ornament, and collapses to a
+single Snow colour in the monochrome variant.
 
 ## Wordmark
 
@@ -58,35 +59,35 @@ word in Snow. Keep the word on one line and never draw custom letterforms.
 
 | Name | Hex | Where |
 | --- | --- | --- |
-| Canopy Green | `#1F7A4C` | Crown, trunk, "Tree" in the wordmark |
-| Tipple Amber | `#F0A233` | The droplet in the crown |
-| Ink | `#0D1F1A` | "Tipple" in the wordmark and text on light surfaces |
+| Tipple Terracotta | `#D97757` | Starburst mark |
+| Canopy Green | `#1F7A4C` | "Tree" in the light-surface wordmark |
+| Ink | `#0D1F1A` | "Tipple" in the light-surface wordmark and body text on light surfaces |
 | Snow | `#EAF4EE` | Monochrome lockup and text on dark surfaces |
 
-That is the whole palette: two brand colours plus ink and snow. Do not add new
-hues for brand assets.
+The warm terracotta is the mark; green appears only in the wordmark. Do not add
+new hues for brand assets.
 
 ## Clear space and minimum size
 
-- Clear space: keep at least the width of the trunk (20 units in the 128-unit
-  icon box, about one sixth of the mark height) free on every side of the
-  lockup or icon.
+- Clear space: keep at least the length of a short ray (37 units in the
+  128-unit icon box, about a quarter of the mark's width) free on every side of
+  the lockup or icon.
 - Minimum size for the horizontal lockup: 160 px wide on screen, 32 mm in
   print. Below that, switch to the icon-only mark.
-- Minimum size for the icon: 16 px (favicon size; the crown, droplet, and trunk
-  still read).
-- Minimum size for the terminal mark: 16 columns wide; the art is 16 columns by
-  8 rows and the TUI shows the text-only splash on narrower panes.
+- Minimum size for the icon: 16 px (favicon size; the starburst and trunk still
+  read).
+- Minimum size for the terminal mark: 7 columns wide; the art is 7 columns by
+  4 rows and the TUI shows the text-only splash on narrower panes.
 
 ## Terminal art
 
 `assets/brand/tippletree-terminal.txt` holds two sections separated by a blank
 line:
 
-- `plain: blocks and bullet drop, no colour` — the compact mark in `▀ ▄ █` half
-  blocks with the amber droplet drawn as `●`. Safe on any terminal.
-- `ansi: 24-bit colour` — the same grid in truecolor with Canopy Green and
-  Tipple Amber, ending each row with `ESC[0m`.
+- `plain: starburst sun and trunk, no colour` — a four-line mark using box
+  drawing characters and `✳` for the hub. Safe on any terminal.
+- `ansi: 24-bit terracotta` — the same four lines in Tipple Terracotta
+  (`ESC[38;2;217;119;87m`), ending each row with `ESC[0m`.
 
 Print a section straight to a terminal:
 
