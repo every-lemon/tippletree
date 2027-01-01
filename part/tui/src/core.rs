@@ -218,7 +218,15 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
                 vec![AppEvent::SubagentEvent { subagent_id, text }]
             }
         }
-        AgentEvent::TodoUpdated { .. } => Vec::new(),
+        AgentEvent::TodoUpdated { items } => vec![AppEvent::TodoUpdated(
+            items
+                .into_iter()
+                .map(|item| crate::state::TodoItem {
+                    text: item.content,
+                    done: item.status == tipple_tools::TodoStatus::Completed,
+                })
+                .collect(),
+        )],
         AgentEvent::ModelFallback { from, to, reason } => {
             vec![AppEvent::ModelFallback { from, to, reason }]
         }
@@ -400,6 +408,7 @@ impl Worker {
         {
             Ok(session) => {
                 let id = session.id().to_string();
+                let _ = session.set_agent_mode(&self.agent);
                 self.session = Some(session);
                 self.emit(AppEvent::SessionChanged { id });
             }
@@ -459,7 +468,9 @@ impl Worker {
         self.append_message(&user_message);
         self.history.push(user_message);
         let tools = self.agent_tools(&self.agent);
-        let loop_config = self.agent_loop_config(&self.agent, tools.as_ref());
+        let loop_config = self
+            .agent_loop_config(&self.agent, tools.as_ref())
+            .with_agent_mode(self.agent.clone());
         let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone());
         let cancellation = Cancellation::new();
         let (events, handle) =
@@ -623,6 +634,11 @@ impl Worker {
             return;
         }
         self.agent = name.clone();
+        if let Some(session) = &self.session {
+            if let Err(err) = session.set_agent_mode(&name) {
+                self.emit(AppEvent::TurnError(format!("session write failed: {err}")));
+            }
+        }
         let mode = self.permission_mode(&name);
         self.emit(AppEvent::AgentChanged(name));
         self.emit(AppEvent::PermissionMode(mode));
@@ -652,6 +668,21 @@ impl Worker {
     }
 
     fn handle_agent_event(&mut self, event: AgentEvent) {
+        if let AgentEvent::TodoUpdated { items } = &event {
+            if let Some(session) = &self.session {
+                let records: Vec<tipple_session::SessionTodo> = items
+                    .iter()
+                    .map(|item| tipple_session::SessionTodo {
+                        id: item.id.clone(),
+                        content: item.content.clone(),
+                        status: item.status.as_str().to_string(),
+                    })
+                    .collect();
+                if let Err(err) = session.set_todos(&records) {
+                    self.emit(AppEvent::TurnError(format!("session write failed: {err}")));
+                }
+            }
+        }
         let hook_denied = hook_denied_notice(self.has_pre_tool_hooks(), &event);
         if let Some((tool, reason)) = hook_denied {
             self.emit(AppEvent::HookDenied { tool, reason });
@@ -853,12 +884,14 @@ impl Worker {
     fn new_session(&mut self) {
         self.session = None;
         self.history.clear();
+        self.emit(AppEvent::TodoUpdated(Vec::new()));
         match self
             .store
             .create(self.cwd.display().to_string(), self.model.clone())
         {
             Ok(session) => {
                 let id = session.id().to_string();
+                let _ = session.set_agent_mode(&self.agent);
                 self.session = Some(session);
                 self.emit(AppEvent::SessionRestored {
                     id,
@@ -885,6 +918,21 @@ impl Worker {
                 if !state.model.is_empty() {
                     self.model = state.model.clone();
                 }
+                if let Some(mode) = state.agent_mode.clone() {
+                    self.agent = mode.clone();
+                    let permission = self.permission_mode(&mode);
+                    self.emit(AppEvent::AgentChanged(mode));
+                    self.emit(AppEvent::PermissionMode(permission));
+                }
+                let todos: Vec<crate::state::TodoItem> = state
+                    .todos
+                    .iter()
+                    .map(|todo| crate::state::TodoItem {
+                        text: todo.content.clone(),
+                        done: todo.status == "completed",
+                    })
+                    .collect();
+                self.emit(AppEvent::TodoUpdated(todos));
                 self.session = None;
                 self.emit(AppEvent::SessionRestored {
                     id: state.id,

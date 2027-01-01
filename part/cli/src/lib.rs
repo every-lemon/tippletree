@@ -428,7 +428,17 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         .clone()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let selection = match resolve_agent(&cwd, agent.as_deref()) {
+    let resumed_state = match &args.resume {
+        Some(id) => match tipple_session::SessionStore::default_store().resume(id) {
+            Ok(state) => Some(state),
+            Err(err) => return Output::error(format!("tipple: cannot resume {id}: {err}")),
+        },
+        None => None,
+    };
+    let restored_agent = agent
+        .clone()
+        .or_else(|| resumed_state.as_ref().and_then(|state| state.agent_mode.clone()));
+    let selection = match resolve_agent(&cwd, restored_agent.as_deref()) {
         Ok(selection) => selection,
         Err(err) => return Output::error(format!("tipple: {err}")),
     };
@@ -460,13 +470,10 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
     if prompt.trim().is_empty() {
         return Output::error("tipple: run requires a prompt".to_string());
     }
-    let history = match &args.resume {
-        Some(id) => match tipple_session::SessionStore::default_store().resume(id) {
-            Ok(state) => state.messages,
-            Err(err) => return Output::error(format!("tipple: cannot resume {id}: {err}")),
-        },
-        None => Vec::new(),
-    };
+    let history = resumed_state
+        .as_ref()
+        .map(|state| state.messages.clone())
+        .unwrap_or_default();
     let tools = apply_agent_tools(tool_registry_in(&config, &cwd), &selection);
     let loop_config = apply_agent_instructions(
         loop_config(&provider_name, &model, max_turns),
@@ -478,7 +485,15 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
     let session = match tipple_session::SessionStore::default_store()
         .create(cwd.display().to_string(), model.clone())
     {
-        Ok(session) => Some(std::sync::Arc::new(session)),
+        Ok(session) => {
+            if let Some(state) = &resumed_state {
+                if !state.todos.is_empty() {
+                    let _ = session.set_todos(&state.todos);
+                }
+            }
+            let _ = session.set_agent_mode(&selection.name);
+            Some(std::sync::Arc::new(session))
+        }
         Err(_) => None,
     };
     let code = stream_agent_with_history(

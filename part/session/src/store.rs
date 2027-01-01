@@ -42,6 +42,13 @@ fn validate_id(id: &str) -> Result<(), SessionError> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTodo {
+    pub id: String,
+    pub content: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {
     pub id: String,
     pub created_at: u64,
@@ -66,6 +73,14 @@ pub enum SessionEvent {
         ts: u64,
         name: String,
         data: Value,
+    },
+    Todos {
+        ts: u64,
+        items: Vec<SessionTodo>,
+    },
+    AgentMode {
+        ts: u64,
+        mode: String,
     },
 }
 
@@ -93,18 +108,38 @@ impl SessionEvent {
         }
     }
 
+    pub fn todos(items: Vec<SessionTodo>) -> Self {
+        Self::Todos {
+            ts: now_millis(),
+            items,
+        }
+    }
+
+    pub fn agent_mode(mode: impl Into<String>) -> Self {
+        Self::AgentMode {
+            ts: now_millis(),
+            mode: mode.into(),
+        }
+    }
+
     pub fn with_ts(mut self, ts: u64) -> Self {
         match &mut self {
             Self::Message { ts: value, .. }
             | Self::Usage { ts: value, .. }
-            | Self::Custom { ts: value, .. } => *value = ts,
+            | Self::Custom { ts: value, .. }
+            | Self::Todos { ts: value, .. }
+            | Self::AgentMode { ts: value, .. } => *value = ts,
         }
         self
     }
 
     pub fn timestamp(&self) -> u64 {
         match self {
-            Self::Message { ts, .. } | Self::Usage { ts, .. } | Self::Custom { ts, .. } => *ts,
+            Self::Message { ts, .. }
+            | Self::Usage { ts, .. }
+            | Self::Custom { ts, .. }
+            | Self::Todos { ts, .. }
+            | Self::AgentMode { ts, .. } => *ts,
         }
     }
 }
@@ -136,6 +171,14 @@ enum RawLine {
         name: String,
         data: Value,
     },
+    Todos {
+        ts: u64,
+        items: Vec<SessionTodo>,
+    },
+    AgentMode {
+        ts: u64,
+        mode: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,9 +190,24 @@ pub struct SessionState {
     pub model: String,
     pub parent_id: Option<String>,
     pub title: Option<String>,
+    pub agent_mode: Option<String>,
     pub messages: Vec<Message>,
+    pub todos: Vec<SessionTodo>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionInspection {
+    pub id: String,
+    pub title: Option<String>,
+    pub cwd: String,
+    pub model: String,
+    pub agent_mode: Option<String>,
+    pub todos: Vec<SessionTodo>,
+    pub usage: TokenUsage,
+    pub cost_usd: Option<f64>,
+    pub message_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +363,21 @@ impl SessionStore {
 
     pub fn resume(&self, id: &str) -> Result<SessionState, SessionError> {
         self.load(id)
+    }
+
+    pub fn inspect(&self, id: &str) -> Result<SessionInspection, SessionError> {
+        let state = self.load(id)?;
+        Ok(SessionInspection {
+            id: state.id,
+            title: state.title,
+            cwd: state.cwd,
+            model: state.model,
+            agent_mode: state.agent_mode,
+            todos: state.todos,
+            usage: state.usage,
+            cost_usd: state.cost_usd,
+            message_count: state.messages.len(),
+        })
     }
 
     pub fn list(&self) -> Result<Vec<SessionSummary>, SessionError> {
@@ -643,6 +716,8 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let mut usage = TokenUsage::default();
     let mut cost_usd: Option<f64> = None;
     let mut title: Option<String> = None;
+    let mut agent_mode: Option<String> = None;
+    let mut todos: Vec<SessionTodo> = Vec::new();
     let mut updated_at = 0u64;
     for line in lines.iter() {
         match serde_json::from_str::<RawLine>(line) {
@@ -703,6 +778,16 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                     }
                 }
             }
+            Ok(RawLine::Todos { ts, items }) => {
+                updated_at = updated_at.max(ts);
+                todos = items;
+            }
+            Ok(RawLine::AgentMode { ts, mode }) => {
+                updated_at = updated_at.max(ts);
+                if !mode.trim().is_empty() {
+                    agent_mode = Some(mode);
+                }
+            }
             Err(_) => continue,
         }
     }
@@ -717,7 +802,9 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
         model: meta.model,
         parent_id: meta.parent_id,
         title,
+        agent_mode,
         messages,
+        todos,
         usage,
         cost_usd,
     })
@@ -802,6 +889,18 @@ impl Session {
 
     pub fn state(&self) -> Result<SessionState, SessionError> {
         self.store.load(&self.meta.id)
+    }
+
+    pub fn set_todos(&self, items: &[SessionTodo]) -> Result<(), SessionError> {
+        self.append_event(&SessionEvent::todos(items.to_vec()))
+    }
+
+    pub fn set_agent_mode(&self, mode: &str) -> Result<(), SessionError> {
+        let mode = mode.trim();
+        if mode.is_empty() {
+            return Ok(());
+        }
+        self.append_event(&SessionEvent::agent_mode(mode))
     }
 
     pub fn set_title(&self, title: &str) -> Result<(), SessionError> {
@@ -1170,4 +1269,66 @@ mod tests {
         let state = store.load(session.id()).unwrap();
         assert_eq!(state.updated_at, timestamp);
     }
+    #[test]
+    fn persists_todos_agent_mode_and_inspect_summary() {
+        let dir = TestDir::new("state");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create(".", "model").unwrap();
+        session
+            .set_todos(&[
+                SessionTodo {
+                    id: "1".to_string(),
+                    content: "write tests".to_string(),
+                    status: "in_progress".to_string(),
+                },
+                SessionTodo {
+                    id: "2".to_string(),
+                    content: "ship".to_string(),
+                    status: "pending".to_string(),
+                },
+            ])
+            .unwrap();
+        session.set_agent_mode("plan").unwrap();
+        session
+            .append_usage(&TokenUsage {
+                input_tokens: 100,
+                output_tokens: 50,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+            }, Some(0.25))
+            .unwrap();
+        let state = store.resume(session.id()).unwrap();
+        assert_eq!(state.todos.len(), 2);
+        assert_eq!(state.todos[0].status, "in_progress");
+        assert_eq!(state.agent_mode.as_deref(), Some("plan"));
+        let inspection = store.inspect(session.id()).unwrap();
+        assert_eq!(inspection.id, session.id());
+        assert_eq!(inspection.todos.len(), 2);
+        assert_eq!(inspection.agent_mode.as_deref(), Some("plan"));
+        assert_eq!(inspection.usage.input_tokens, 100);
+        assert_eq!(inspection.cost_usd, Some(0.25));
+        let _ = fs::remove_dir_all(&dir.path);
+    }
+
+    #[test]
+    fn old_session_files_load_without_todos_or_mode() {
+        let dir = TestDir::new("old");
+        fs::create_dir_all(&dir.path).unwrap();
+        let path = dir.path.join("legacy.jsonl");
+        fs::write(
+            &path,
+            "{\"type\":\"meta\",\"id\":\"legacy\",\"created_at\":1,\"cwd\":\".\",\"model\":\"old-model\",\"parent_id\":null}\n{\"type\":\"message\",\"ts\":2,\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n",
+        )
+        .unwrap();
+        let store = SessionStore::new(&dir.path);
+        let state = store.resume("legacy").unwrap();
+        assert_eq!(state.messages.len(), 1);
+        assert!(state.todos.is_empty());
+        assert_eq!(state.agent_mode, None);
+        let inspection = store.inspect("legacy").unwrap();
+        assert!(inspection.todos.is_empty());
+        assert_eq!(inspection.agent_mode, None);
+        let _ = fs::remove_dir_all(&dir.path);
+    }
+
 }
