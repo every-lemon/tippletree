@@ -386,6 +386,36 @@ impl ReviewPrompt {
     }
 }
 
+pub fn format_second_opinion_report(report: &tipple_loop::SecondOpinionReport) -> String {
+    let mut text = format!(
+        "second opinion ({}/{}): {}",
+        report.provider, report.model, report.summary
+    );
+    for finding in &report.findings {
+        let location = match (&finding.file, finding.line) {
+            (Some(file), Some(line)) => format!("{file}:{line}"),
+            (Some(file), None) => file.clone(),
+            _ => "change".to_string(),
+        };
+        text.push_str(&format!(
+            "\n  [{}] {}: {}",
+            finding.severity, location, finding.reason
+        ));
+    }
+    if report.blocking {
+        text.push_str("\nblocking findings need resolution or an explicit override");
+    }
+    text
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecondOpinionPrompt {
+    pub request_id: u64,
+    pub report: tipple_loop::SecondOpinionReport,
+    pub editing: bool,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
     pub id: String,
@@ -853,6 +883,10 @@ pub enum AppEvent {
     Info(String),
     PermissionRequested { request_id: u64, tool: String, input: String },
     ReviewRequested { request_id: u64, change: tipple_tools::PendingChange },
+    SecondOpinionStarted { provider: String, model: String },
+    SecondOpinionReport(tipple_loop::SecondOpinionReport),
+    SecondOpinionWarning(String),
+    SecondOpinionRequested { request_id: u64, report: tipple_loop::SecondOpinionReport },
     LongSessionUpdate {
         status: String,
         tick: usize,
@@ -951,6 +985,7 @@ pub enum Effect {
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
     ResolveReview { request_id: u64, response: tipple_tools::ReviewResponse },
+    ResolveSecondOpinion { request_id: u64, override_reason: Option<String> },
     SwitchModel { provider: String, model: String },
     NewSession,
     ResumeSession(String),
@@ -1015,6 +1050,7 @@ pub struct TuiState {
     pub theme_name: String,
     pub approval: Option<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
+    pub second_opinion: Option<SecondOpinionPrompt>,
     pub long_session: Option<LongSessionView>,
     pub mcp_configured: usize,
     pub session_id: String,
@@ -1158,6 +1194,7 @@ impl TuiState {
             theme_name: DEFAULT_THEME.to_string(),
             approval: None,
             review: None,
+            second_opinion: None,
             long_session: None,
             mcp_configured: 0,
             session_id: String::new(),
@@ -2508,6 +2545,35 @@ impl TuiState {
                 self.review = Some(ReviewPrompt::new(request_id, change));
                 self.status = Status::Streaming;
             }
+            AppEvent::SecondOpinionStarted { provider, model } => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("second opinion: reviewing with {provider}/{model}"),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::SecondOpinionReport(report) => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format_second_opinion_report(&report),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::SecondOpinionWarning(message) => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("second opinion warning: {message}"),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::SecondOpinionRequested { request_id, report } => {
+                self.second_opinion = Some(SecondOpinionPrompt {
+                    request_id,
+                    report,
+                    editing: false,
+                    reason: String::new(),
+                });
+            }
             AppEvent::LongSessionUpdate {
                 status,
                 tick,
@@ -3369,6 +3435,9 @@ impl TuiState {
             );
             return Vec::new();
         }
+        if self.second_opinion.is_some() {
+            return self.handle_second_opinion_key(key);
+        }
         if self.review.is_some() {
             return self.handle_review_key(key);
         }
@@ -4204,6 +4273,64 @@ impl TuiState {
             _ => {}
         }
         Vec::new()
+    }
+
+    fn handle_second_opinion_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(prompt) = self.second_opinion.clone() else {
+            return Vec::new();
+        };
+        if prompt.editing {
+            match key.code {
+                KeyCode::Esc => {
+                    if let Some(prompt) = self.second_opinion.as_mut() {
+                        prompt.editing = false;
+                        prompt.reason.clear();
+                    }
+                }
+                KeyCode::Enter => {
+                    let reason = prompt.reason.trim().to_string();
+                    if !reason.is_empty() {
+                        self.second_opinion = None;
+                        return vec![Effect::ResolveSecondOpinion {
+                            request_id: prompt.request_id,
+                            override_reason: Some(reason),
+                        }];
+                    }
+                }
+                KeyCode::Backspace => {
+                    if let Some(prompt) = self.second_opinion.as_mut() {
+                        prompt.reason.pop();
+                    }
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    if let Some(prompt) = self.second_opinion.as_mut() {
+                        prompt.reason.push(ch);
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
+        match key.code {
+            KeyCode::Char('o') | KeyCode::Char('O') => {
+                if let Some(prompt) = self.second_opinion.as_mut() {
+                    prompt.editing = true;
+                    prompt.reason.clear();
+                }
+                Vec::new()
+            }
+            KeyCode::Char('a') | KeyCode::Char('A') | KeyCode::Enter => {
+                self.second_opinion = None;
+                vec![Effect::ResolveSecondOpinion {
+                    request_id: prompt.request_id,
+                    override_reason: None,
+                }]
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn handle_review_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -7406,6 +7533,55 @@ mod tests {
         assert_eq!(call.name, "diagnostics");
         state.last_diagnostics = Some(crate::diagnostics::summarize("ok"));
         assert!(state.last_diagnostics.unwrap().clean());
+    }
+
+    #[test]
+    fn second_opinion_overlay_supports_resolved_and_logged_override() {
+        let mut state = TuiState::new();
+        let report = tipple_loop::SecondOpinionReport {
+            provider: "mock".to_string(),
+            model: "reviewer-1".to_string(),
+            summary: "Found an issue".to_string(),
+            findings: vec![tipple_loop::SecondOpinionFinding {
+                severity: "high".to_string(),
+                file: Some("src/lib.rs".to_string()),
+                line: Some(7),
+                reason: "drops the last item".to_string(),
+            }],
+            blocking: true,
+            warnings: Vec::new(),
+        };
+        state.apply(Event::App(AppEvent::SecondOpinionRequested {
+            request_id: 4,
+            report: report.clone(),
+        }));
+        assert!(state.second_opinion.is_some());
+        let effects = state.apply(key(KeyCode::Char('a')));
+        assert_eq!(
+            effects,
+            vec![Effect::ResolveSecondOpinion {
+                request_id: 4,
+                override_reason: None,
+            }]
+        );
+        assert!(state.second_opinion.is_none());
+
+        state.apply(Event::App(AppEvent::SecondOpinionRequested {
+            request_id: 5,
+            report,
+        }));
+        state.apply(key(KeyCode::Char('o')));
+        for ch in "checked manually".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ResolveSecondOpinion {
+                request_id: 5,
+                override_reason: Some("checked manually".to_string()),
+            }]
+        );
     }
 
     #[test]

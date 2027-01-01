@@ -77,6 +77,7 @@ messages on the same stdio/duplex framing and exposes:
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
 | `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny` |
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
+| `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
 | `POST /api/prompt` | required | Convenience prompt submission through `session/prompt` |
 | `GET /api/status` | required | Server version, default model/provider, and active jobs |
 

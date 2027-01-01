@@ -42,6 +42,7 @@ pub struct LoopOutcome {
     pub turns: usize,
     pub stop_reason: StopReason,
     pub permission_required: Option<PermissionRequest>,
+    pub second_opinion: Option<crate::second_opinion::SecondOpinionReport>,
     pub session_id: Option<String>,
 }
 
@@ -1739,6 +1740,73 @@ impl AgentLoop {
             self.tools.shutdown_mcp().await;
         }
 
+        let mut second_opinion = None;
+        let second_config = self.config.second_opinion.clone();
+        if stop_reason == StopReason::EndTurn && second_config.enabled {
+            let diff = crate::second_opinion::collect_workspace_diff(&self.cwd);
+            let task_prompt = messages
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::User)
+                .map(|message| message.text())
+                .unwrap_or_default();
+            let summary = messages
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::Assistant)
+                .map(|message| message.text())
+                .unwrap_or_default();
+            if crate::second_opinion::should_run(&second_config, &task_prompt, &summary, &diff) {
+                let roles = self.effective_roles();
+                let fallbacks = self.effective_general_fallbacks();
+                let names: BTreeSet<String> = providers.keys().cloned().collect();
+                let reviewer_routes = crate::second_opinion::reviewer_routes(
+                    &second_config,
+                    &roles,
+                    &fallbacks,
+                    &active_route.provider,
+                    &active_route.model,
+                    &names,
+                );
+                if let Some(first) = reviewer_routes.first() {
+                    let _ = sink.send(AgentEvent::SecondOpinionStarted {
+                        provider: first.provider.clone(),
+                        model: first.model.clone(),
+                    });
+                }
+                match crate::second_opinion::run_second_opinion(
+                    &second_config,
+                    &task_prompt,
+                    &summary,
+                    &diff,
+                    &reviewer_routes,
+                    &providers,
+                )
+                .await
+                {
+                    crate::second_opinion::SecondOpinionOutcome::Skipped => {}
+                    crate::second_opinion::SecondOpinionOutcome::Completed(report) => {
+                        for warning in &report.warnings {
+                            let _ = sink.send(AgentEvent::SecondOpinionWarning {
+                                message: warning.clone(),
+                            });
+                        }
+                        let _ = sink.send(AgentEvent::SecondOpinionReport {
+                            report: report.clone(),
+                        });
+                        second_opinion = Some(report);
+                    }
+                    crate::second_opinion::SecondOpinionOutcome::Unavailable { warnings } => {
+                        for warning in warnings {
+                            let _ = sink.send(AgentEvent::SecondOpinionWarning {
+                                message: warning,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         let _ = sink.send(AgentEvent::Done {
             stop_reason: stop_reason.clone(),
             turns,
@@ -1753,6 +1821,7 @@ impl AgentLoop {
             turns,
             stop_reason,
             permission_required,
+            second_opinion,
             session_id: self.session_id().map(str::to_string),
         }
     }

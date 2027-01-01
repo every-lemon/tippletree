@@ -475,6 +475,18 @@ tipple git log --oneline -5
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
 | `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 
+## `tipple review --diff`
+
+Run the second-opinion review gate manually against the working-tree diff.
+Findings print with severity, file/line, and reason; blocking severities exit
+non-zero unless `--override-reason <reason>` logs an explicit override. See
+[review.md](review.md#second-opinion-review-gate).
+
+```sh
+tipple review --diff
+tipple review --diff --override-reason "verified manually"
+```
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
