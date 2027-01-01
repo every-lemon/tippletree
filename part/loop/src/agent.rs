@@ -2408,7 +2408,6 @@ impl AgentLoop {
                             hook_context.extend(outcome.context);
                         }
                         let message = format!("permission denied for tool {tool}: {reason}");
-                        turn_failure = Some(crate::ladder::FailureClass::Permission);
                         let display = ToolDisplay::new(ToolKind::Other, call.name.clone())
                             .with_preview(message.clone());
                         let _ = sink.send(AgentEvent::ToolOutput {
@@ -5217,7 +5216,6 @@ mod tests {
     struct ErrorTool {
         name: &'static str,
         message: String,
-        denied: bool,
     }
 
     #[async_trait::async_trait]
@@ -5239,9 +5237,6 @@ mod tests {
             _input: Value,
             _ctx: &ToolContext,
         ) -> Result<ToolOutput, ToolError> {
-            if self.denied {
-                return Err(ToolError::Denied(self.message.clone()));
-            }
             Ok(ToolOutput::error(
                 ToolKind::Other,
                 self.name,
@@ -5250,12 +5245,11 @@ mod tests {
         }
     }
 
-    fn failing_registry(name: &'static str, message: &str, denied: bool) -> Arc<ToolRegistry> {
+    fn failing_registry(name: &'static str, message: &str) -> Arc<ToolRegistry> {
         let mut registry = ToolRegistry::new();
         registry.register(Arc::new(ErrorTool {
             name,
             message: message.to_string(),
-            denied,
         }));
         registry.set_permission(name, Permission::Allow);
         Arc::new(registry)
@@ -5273,7 +5267,6 @@ mod tests {
         let registry = failing_registry(
             "build",
             "error[E0425]: cannot find value `x`\nerror: could not compile `demo`",
-            false,
         );
         let agent = AgentLoop::new(
             provider,
@@ -5328,7 +5321,6 @@ mod tests {
         let registry = failing_registry(
             "test",
             "test result: FAILED. 1 passed; 1 failed\nfailures:\n  adds_numbers",
-            false,
         );
         let agent = AgentLoop::new(
             provider,
@@ -5375,11 +5367,11 @@ mod tests {
         let provider = Arc::new(MockProvider::new(
             "anthropic",
             vec![
-                tool_events("call_1", "write", json!({})),
+                tool_events("call_1", "copy", json!({})),
                 text_events("should not be reached"),
             ],
         ));
-        let registry = failing_registry("write", "file is outside the workspace", true);
+        let registry = failing_registry("copy", "cp: permission denied: /etc/hosts");
         let agent = AgentLoop::new(
             provider,
             registry,
