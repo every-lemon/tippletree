@@ -231,6 +231,40 @@ pub fn extract_file_memory(messages: &[Message]) -> Vec<FileMemory> {
         .collect()
 }
 
+fn shrink_pinned_to_budget(
+    pinned: &mut PinnedFacts,
+    files: &mut Vec<FileMemory>,
+    max_header_tokens: u32,
+) {
+    loop {
+        let header = render_pinned_header(pinned, files);
+        if estimate_text_tokens(&header) <= max_header_tokens {
+            return;
+        }
+        if let Some(task) = pinned.task.as_mut() {
+            let chars = task.chars().count();
+            if chars > 32 {
+                let keep = (chars / 2).max(32);
+                *task = task.chars().take(keep).collect();
+                continue;
+            } else if chars > 0 {
+                pinned.task = None;
+                continue;
+            }
+        }
+        if pinned.decisions.pop().is_some() {
+            continue;
+        }
+        if pinned.open_files.pop().is_some() {
+            continue;
+        }
+        if files.pop().is_some() {
+            continue;
+        }
+        return;
+    }
+}
+
 fn trim_wrapping(text: &str) -> &str {
     text.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ':' | '-' | '•')
@@ -301,14 +335,16 @@ pub fn plan_budgeted_compaction(
     }
     let budget_tokens = ((context_window as f64 * threshold.clamp(0.1, 1.0)) as u32).max(256);
     let mut keep_start = plan_compaction(messages, keep_recent_turns)?;
-    let pinned = extract_pinned_facts(messages);
-    let files = extract_file_memory(messages);
+    let mut pinned = extract_pinned_facts(messages);
+    let mut files = extract_file_memory(messages);
+    let system_tokens = system.map(estimate_text_tokens).unwrap_or(0);
+    let max_header_tokens = budget_tokens.saturating_sub(system_tokens + MIN_SUMMARY_TOKENS);
+    shrink_pinned_to_budget(&mut pinned, &mut files, max_header_tokens);
     let header = render_pinned_header(&pinned, &files);
     let header_tokens = estimate_text_tokens(&header);
-    let system_tokens = system.map(estimate_text_tokens).unwrap_or(0);
     let before_tokens = estimate_messages_tokens(messages, system, &[]);
     loop {
-        if keep_start + 1 >= messages.len() {
+        if keep_start >= messages.len() {
             return None;
         }
         let kept_tokens = estimate_messages_tokens(&messages[keep_start..], None, &[]);
