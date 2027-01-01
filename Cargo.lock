@@ -1709,6 +1709,7 @@ dependencies = [
  "tipple-core",
  "tipple-loop",
  "tipple-provider",
+ "tipple-sandbox",
  "tipple-session",
  "tipple-tools",
  "tipple-updater",

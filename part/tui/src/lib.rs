@@ -6,6 +6,7 @@ pub mod memory;
 pub mod mentions;
 pub mod mock;
 pub mod palette;
+pub mod permissions;
 pub mod prefs;
 pub mod state;
 pub mod terminal;

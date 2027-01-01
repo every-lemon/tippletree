@@ -102,8 +102,12 @@ writes `config.toml` for you.
   the transcript as markdown. A long turn that finishes while the terminal
   is unfocused rings the bell and sends an OSC 777 notification (toggle in
   settings).
-- Approval overlay for tool permission prompts (`y` allow once, `a` always
-  allow, `n` deny); `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Approval overlay for tool permission prompts: shows the tool, concrete args
+  (command/path/query), a risk badge (`read`/`write`/`exec`/`network`), and the
+  pattern `a` would grant (`y` allows once, `a` persists an allow rule to
+  `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
+  `/permissions` lists config rules and session grants, toggles decisions, and
+  removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
 - Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in
   transcript focus, copied with OSC 52 — no external clipboard tool).
 - Five themes and a settings overlay (`Ctrl+,`) with live theme preview,

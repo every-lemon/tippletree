@@ -87,6 +87,11 @@ impl Backend {
                             let _ = crate::workspaces::remember(&path);
                             CoreCommand::ChangeWorkspace(path)
                         }
+                        Effect::RefreshPermissions => CoreCommand::RefreshPermissions,
+                        Effect::TogglePermission(entry) => CoreCommand::TogglePermission(entry),
+                        Effect::RemoveSessionGrant(entry) => {
+                            CoreCommand::RemoveSessionGrant(entry)
+                        }
                     };
                     runtime.send(command);
                 }
