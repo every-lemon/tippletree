@@ -1429,6 +1429,14 @@ pub enum LocalAction {
 }
 
 #[derive(Args, Debug)]
+pub struct ConventionsArgs {
+    #[arg(long, help = "Write the conventions block into TIPPLE.md")]
+    pub apply: bool,
+    #[arg(long, help = "Emit the discovered conventions as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct MigrateArgs {
     #[arg(
         long,
@@ -1451,6 +1459,8 @@ pub enum Command {
         about = "Import CLAUDE.md, Cursor, AGENTS.md, Codex, and Copilot files into TIPPLE.md and config"
     )]
     Migrate(MigrateArgs),
+    #[command(about = "Discover repository conventions and write them into TIPPLE.md")]
+    Conventions(ConventionsArgs),
     #[command(about = "Run a prompt in one shot")]
     Run(RunArgs),
     #[command(about = "Start a line-based interactive chat without the full TUI")]
@@ -2754,6 +2764,30 @@ fn migrate_command(args: MigrateArgs, cwd: Option<PathBuf>) -> Output {
         Ok(report) => Output::ok(tipple_config::import::format_import_report(&report)),
         Err(err) => Output::error(format!("tipple migrate: {err}")),
     }
+}
+
+fn conventions_command(args: ConventionsArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let discovered = tipple_tools::discover_conventions(&directory);
+    let written = if args.apply {
+        match tipple_tools::write_conventions(&directory, &discovered) {
+            Ok(path) => Some(path),
+            Err(err) => return Output::error(format!("tipple conventions: {err}")),
+        }
+    } else {
+        None
+    };
+    if args.json {
+        return match serde_json::to_string_pretty(&discovered) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple conventions: {err}")),
+        };
+    }
+    Output::ok(tipple_tools::format_conventions_report(
+        &discovered,
+        written.as_deref(),
+    ))
 }
 
 async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
@@ -6459,6 +6493,7 @@ pub fn execute(cli: Cli) -> Output {
         None => Output::ok(splash()),
         Some(Command::Init(args)) => init_commands::init_command(args),
         Some(Command::Migrate(args)) => migrate_command(args, cli.cwd.clone()),
+        Some(Command::Conventions(args)) => conventions_command(args, cli.cwd.clone()),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
         Some(Command::Sessions(args)) => with_runtime(sessions_command(args)),
         Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),

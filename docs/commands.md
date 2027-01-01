@@ -55,6 +55,20 @@ see [docs/migrate.md](migrate.md).
 tipple migrate
 tipple migrate --apply
 tipple migrate --global --apply
+## `tipple conventions`
+
+Scan the repository for build, test, lint, format, and commit conventions and
+propose a reviewable block for `TIPPLE.md`; see
+[docs/conventions.md](conventions.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--apply` | write the conventions block into `TIPPLE.md` |
+| `--json` | emit the discovered conventions as JSON |
+
+```sh
+tipple conventions
+tipple conventions --apply
 ```
 
 ## `tipple` (interactive TUI)

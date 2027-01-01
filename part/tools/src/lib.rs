@@ -8,6 +8,7 @@ pub mod checkpoint;
 pub mod ci_watch;
 pub mod commit;
 pub mod commit_style;
+pub mod conventions;
 pub mod custom;
 pub mod dap;
 pub mod failure_triage;
@@ -57,6 +58,10 @@ pub use commit::{
 };
 pub use commit_style::{
     analyze_subjects, format_style, learn_from_repo, suggest_subject, write_convention, CommitStyle,
+};
+pub use conventions::{
+    discover_conventions, format_conventions_report, render_conventions, write_conventions,
+    DiscoveredConventions,
 };
 pub use git_ops::{
     blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,
