@@ -520,6 +520,37 @@ pub struct UndoArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct SnapshotArgs {
+    #[command(subcommand)]
+    pub action: Option<SnapshotAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SnapshotAction {
+    #[command(about = "List workspace snapshots")]
+    List,
+    #[command(about = "Snapshot a workspace directory")]
+    Create {
+        #[arg(default_value = "manual snapshot", help = "Label for the snapshot")]
+        label: String,
+        #[arg(long, help = "Workspace directory to snapshot (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Restore a workspace directory to a snapshot")]
+    Restore {
+        #[arg(help = "Snapshot id")]
+        id: String,
+        #[arg(long, help = "Workspace directory to restore (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Delete a snapshot")]
+    Delete {
+        #[arg(help = "Snapshot id")]
+        id: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct HooksArgs {
     #[command(subcommand)]
     pub action: Option<HooksAction>,
@@ -605,6 +636,8 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(about = "Create, list, restore, or delete workspace snapshots")]
+    Snapshot(SnapshotArgs),
     #[command(about = "List, show, install, remove, or update skills")]
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
@@ -2123,6 +2156,65 @@ pub fn format_undo(records: &[tipple_tools::CheckpointRecord]) -> String {
     out
 }
 
+fn snapshot_command(args: SnapshotArgs) -> Output {
+    let store = tipple_tools::SnapshotStore::default_state();
+    let config = load_config().unwrap_or_default();
+    let limits = tipple_tools::SnapshotLimits {
+        max_files: config.tools.snapshot.max_files,
+        max_bytes: config.tools.snapshot.max_bytes,
+    };
+    let workspace = |cwd: Option<String>| -> PathBuf {
+        cwd.map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."))
+    };
+    match args.action.unwrap_or(SnapshotAction::List) {
+        SnapshotAction::List => {
+            let snapshots = store.list();
+            if snapshots.is_empty() {
+                return Output::ok("no snapshots\n".to_string());
+            }
+            let lines: Vec<String> = snapshots
+                .iter()
+                .map(|meta| {
+                    format!(
+                        "{}  {}  {} files  {} bytes  {}{}",
+                        meta.id,
+                        meta.label,
+                        meta.file_count,
+                        meta.total_bytes,
+                        meta.workspace,
+                        if meta.truncated { "  [truncated]" } else { "" }
+                    )
+                })
+                .collect();
+            Output::ok(format!("{}\n", lines.join("\n")))
+        }
+        SnapshotAction::Create { label, cwd } => {
+            match store.create(&workspace(cwd), &label, None, &limits) {
+                Ok(meta) => Output::ok(format!(
+                    "snapshot {} created ({} files, {} bytes)\n",
+                    meta.id, meta.file_count, meta.total_bytes
+                )),
+                Err(err) => Output::error(format!("tipple snapshot: {err}")),
+            }
+        }
+        SnapshotAction::Restore { id, cwd } => match store.restore(&id, &workspace(cwd)) {
+            Ok(report) => Output::ok(format!(
+                "restored snapshot {}: {} file(s) restored, {} file(s) removed\n",
+                report.id,
+                report.restored.len(),
+                report.removed.len()
+            )),
+            Err(err) => Output::error(format!("tipple snapshot: {err}")),
+        },
+        SnapshotAction::Delete { id } => match store.delete(&id) {
+            Ok(()) => Output::ok(format!("deleted snapshot {id}\n")),
+            Err(err) => Output::error(format!("tipple snapshot: {err}")),
+        },
+    }
+}
+
 fn undo_command(args: UndoArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     let session_id = match &args.session {
@@ -2711,6 +2803,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
