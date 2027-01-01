@@ -235,11 +235,32 @@ impl CommandResolver {
 
 pub fn expand_template(template: &str, arguments: &str) -> String {
     let args = split_arguments(arguments);
-    let mut expanded = template.replace("$ARGUMENTS", arguments.trim());
-    for index in (1..=9).rev() {
-        let value = args.get(index - 1).map(String::as_str).unwrap_or("");
-        expanded = expanded.replace(&format!("${index}"), value);
+    let mut expanded = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(position) = rest.find('$') {
+        expanded.push_str(&rest[..position]);
+        let tail = &rest[position + 1..];
+        if let Some(after) = tail.strip_prefix("ARGUMENTS") {
+            expanded.push_str(arguments.trim());
+            rest = after;
+            continue;
+        }
+        let digit = tail.chars().next();
+        match digit {
+            Some(character) if character.is_ascii_digit() && character != '0' => {
+                let index = character.to_digit(10).unwrap_or(0) as usize;
+                if let Some(value) = args.get(index.saturating_sub(1)) {
+                    expanded.push_str(value);
+                }
+                rest = &tail[1..];
+            }
+            _ => {
+                expanded.push('$');
+                rest = tail;
+            }
+        }
     }
+    expanded.push_str(rest);
     expanded
 }
 
@@ -430,6 +451,30 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning.contains("duplicate command name `same`")));
+    }
+
+    #[test]
+    fn expands_placeholders_without_reinterpreting_argument_text() {
+        assert_eq!(
+            expand_template("Review $1 against $2", "src/main.rs base"),
+            "Review src/main.rs against base"
+        );
+        assert_eq!(
+            expand_template("Run $ARGUMENTS now", "one two"),
+            "Run one two now"
+        );
+        assert_eq!(
+            expand_template("Only $1 and $3", "first second"),
+            "Only first and "
+        );
+        assert_eq!(expand_template("Keep $0 literal", "x"), "Keep $0 literal");
+        assert_eq!(expand_template("Args: $ARGUMENTS", "$2 $1"), "Args: $2 $1");
+        assert_eq!(
+            expand_template("Cost: $ARGUMENTS", "$100 and $1"),
+            "Cost: $100 and $1"
+        );
+        assert_eq!(expand_template("Cost: $1", "$100"), "Cost: $100");
+        assert_eq!(expand_template("Trailing $", "x"), "Trailing $");
     }
 
     #[test]
