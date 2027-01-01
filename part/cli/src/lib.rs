@@ -1293,7 +1293,6 @@ pub enum LocalAction {
     },
     #[command(about = "Point the default provider and model at the local server")]
     Use,
-
 }
 
 #[derive(Args, Debug)]
@@ -2603,6 +2602,8 @@ fn migrate_command(args: MigrateArgs, cwd: Option<PathBuf>) -> Output {
         Ok(report) => Output::ok(tipple_config::import::format_import_report(&report)),
         Err(err) => Output::error(format!("tipple migrate: {err}")),
     }
+}
+
 fn conventions_command(args: ConventionsArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));

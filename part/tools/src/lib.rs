@@ -49,10 +49,6 @@ pub use ci_watch::{
     format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
     FailureMapping,
 };
-pub use conventions::{
-    discover_conventions, format_conventions_report, render_conventions, write_conventions,
-    DiscoveredConventions,
-};
 pub use commit::{
     commit_changes, format_commit_outcome, format_secret_scan, mask_value, scan_diff, scan_paths,
     scan_staged, scan_staged_or_all, scan_text, CommitOptions, CommitOutcome, SecretFinding,
@@ -60,6 +56,10 @@ pub use commit::{
 };
 pub use commit_style::{
     analyze_subjects, format_style, learn_from_repo, suggest_subject, write_convention, CommitStyle,
+};
+pub use conventions::{
+    discover_conventions, format_conventions_report, render_conventions, write_conventions,
+    DiscoveredConventions,
 };
 pub use git_ops::{
     blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,

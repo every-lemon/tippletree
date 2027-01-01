@@ -103,8 +103,18 @@ fn detect_commit_style(subjects: &[String]) -> (Option<String>, Option<String>) 
             !tail.trim().is_empty()
                 && matches!(
                     kind,
-                    "feat" | "fix" | "docs" | "refactor" | "test" | "tests" | "chore" | "build"
-                        | "ci" | "perf" | "style" | "revert"
+                    "feat"
+                        | "fix"
+                        | "docs"
+                        | "refactor"
+                        | "test"
+                        | "tests"
+                        | "chore"
+                        | "build"
+                        | "ci"
+                        | "perf"
+                        | "style"
+                        | "revert"
                 )
         })
         .count();
@@ -114,7 +124,13 @@ fn detect_commit_style(subjects: &[String]) -> (Option<String>, Option<String>) 
             Some("Conventional Commits (`type(scope): summary`)".to_string()),
         );
     }
-    let for_prefixes = ["Added for", "Changed for", "Edited for", "Fixed for", "Removed for"];
+    let for_prefixes = [
+        "Added for",
+        "Changed for",
+        "Edited for",
+        "Fixed for",
+        "Removed for",
+    ];
     let mut counts: Vec<(&str, usize)> = for_prefixes
         .iter()
         .map(|prefix| {
@@ -206,7 +222,13 @@ pub fn discover_conventions(root: &Path) -> DiscoveredConventions {
             test.push(format!("{manager} test"));
         }
         config_files.push("package.json".to_string());
-        for lock in ["pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", "package-lock.json"] {
+        for lock in [
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "bun.lockb",
+            "bun.lock",
+            "package-lock.json",
+        ] {
             if exists(root, lock) {
                 config_files.push(lock.to_string());
             }
@@ -219,7 +241,9 @@ pub fn discover_conventions(root: &Path) -> DiscoveredConventions {
     {
         languages.push("Python".to_string());
         test.push("pytest".to_string());
-        if exists(root, "ruff.toml") || read(root, "pyproject.toml").is_some_and(|c| c.contains("ruff")) {
+        if exists(root, "ruff.toml")
+            || read(root, "pyproject.toml").is_some_and(|c| c.contains("ruff"))
+        {
             lint.push("ruff check .".to_string());
             format.push("ruff format --check .".to_string());
         }
@@ -396,9 +420,15 @@ pub fn write_conventions(
     Ok(path)
 }
 
-pub fn format_conventions_report(discovered: &DiscoveredConventions, written: Option<&Path>) -> String {
+pub fn format_conventions_report(
+    discovered: &DiscoveredConventions,
+    written: Option<&Path>,
+) -> String {
     let mut out = String::new();
-    out.push_str(&format!("Conventions for {}\n\n", discovered.root.display()));
+    out.push_str(&format!(
+        "Conventions for {}\n\n",
+        discovered.root.display()
+    ));
     out.push_str(&render_conventions(discovered));
     match written {
         Some(path) => out.push_str(&format!("\nwrote conventions to {}\n", path.display())),
@@ -477,18 +507,19 @@ mod tests {
         dir.git(&["commit", "-m", "Added for convention discovery"]);
         let discovered = discover_conventions(&dir.path);
         assert_eq!(discovered.languages, vec!["Rust", "Node"]);
-        assert!(discovered.build.contains(&"cargo build --workspace".to_string()));
+        assert!(discovered
+            .build
+            .contains(&"cargo build --workspace".to_string()));
         assert!(discovered.build.contains(&"pnpm build".to_string()));
-        assert!(discovered.test.contains(&"cargo test --workspace".to_string()));
+        assert!(discovered
+            .test
+            .contains(&"cargo test --workspace".to_string()));
         assert!(discovered.test.contains(&"pnpm test".to_string()));
         assert!(discovered.lint.contains(&"pnpm lint".to_string()));
         assert!(discovered
             .format
             .contains(&"cargo fmt --workspace -- --check".to_string()));
-        assert_eq!(
-            discovered.ci,
-            vec![".github/workflows/ci.yml".to_string()]
-        );
+        assert_eq!(discovered.ci, vec![".github/workflows/ci.yml".to_string()]);
         assert!(discovered
             .config_files
             .contains(&".editorconfig".to_string()));
@@ -509,11 +540,7 @@ mod tests {
         assert!(first.contains("## Repository conventions"));
         assert!(first.contains(START_MARKER));
         assert!(first.contains("`cargo test`"));
-        fs::write(
-            &path,
-            format!("{first}\n## Notes\n\nKeep me.\n"),
-        )
-        .unwrap();
+        fs::write(&path, format!("{first}\n## Notes\n\nKeep me.\n")).unwrap();
         let again = write_conventions(&dir.path, &discovered).unwrap();
         let second = fs::read_to_string(&again).unwrap();
         assert_eq!(second.matches(START_MARKER).count(), 1);
