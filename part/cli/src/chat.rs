@@ -1789,4 +1789,49 @@ mod tests {
         assert_eq!(runtime2.history.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn surface_qa_chat_commands_run_without_panicking() {
+        let (mut runtime, dir) = test_runtime("qa reply");
+        let id = runtime.session.as_ref().unwrap().id().to_string();
+        let script = format!(
+            "/help
+/model
+/agent
+/agent plan
+/agent general
+/compact
+/git status
+/pr
+/ci
+/issue
+/commit
+/commit-style
+/signing
+/protect
+/audit
+/sessions
+/subagent
+/snippet
+/snippet explain what is this
+/fork qa-fork
+/forks
+/new
+/resume {id}
+/quit
+"
+        );
+        let mut input = Cursor::new(script.into_bytes());
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = block_on(run_chat_loop(
+            &mut runtime,
+            &mut input,
+            &mut out,
+            &mut err,
+            false,
+        ));
+        assert_eq!(code, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
