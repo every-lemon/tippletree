@@ -185,17 +185,12 @@ jobs:
       - name: Collect changelog notes
         run: |
           set -euo pipefail
-          awk -v tag="${GITHUB_REF_NAME}" '
-            BEGIN { version = tag; sub(/^v/, "", version) }
-            /^## / {
-              heading = $0; sub(/^## /, "", heading)
-              split(heading, parts, " ")
-              if (parts[1] == version) { found = 1; print; next }
-              if (found) exit
-            }
-            found { print }
-          ' CHANGELOG.md > notes.md
-          if [ -s notes.md ]; then echo "notes from CHANGELOG.md"; else echo "no changelog section for ${GITHUB_REF_NAME}"; fi
+          if scripts/release-notes.sh "${GITHUB_REF_NAME}" CHANGELOG.md > notes.md; then
+            echo "notes from CHANGELOG.md"
+          else
+            rm -f notes.md
+            echo "no changelog section for ${GITHUB_REF_NAME}"
+          fi
 
       - name: Publish GitHub release
         env:
