@@ -164,6 +164,12 @@ pub async fn plugins_command(args: PluginsArgs) -> Output {
         PluginsAction::Remove { name } => plugin_remove(&name),
         PluginsAction::Enable { name } => plugin_enable(&name, true),
         PluginsAction::Disable { name } => plugin_enable(&name, false),
+        PluginsAction::Validate { dir, json } => {
+            crate::marketplace_author::plugins_validate(&dir, json)
+        }
+        PluginsAction::Pack { dir, output, json } => {
+            crate::marketplace_author::plugins_pack(&dir, output.as_deref(), json)
+        }
         PluginsAction::Search { query, index, json } => {
             crate::marketplace_commands::marketplace_search(
                 query.as_deref(),

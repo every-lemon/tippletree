@@ -18,6 +18,28 @@ pub fn demo_enabled() -> bool {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    Standard,
+    Patch,
+    Kernel,
+    FailureLadder,
+}
+
+impl Scenario {
+    fn from_prompt(prompt: &str) -> Self {
+        if prompt.contains("[golden:patch]") {
+            Self::Patch
+        } else if prompt.contains("[golden:kernel]") {
+            Self::Kernel
+        } else if prompt.contains("[golden:failure-ladder]") {
+            Self::FailureLadder
+        } else {
+            Self::Standard
+        }
+    }
+}
+
 pub struct DemoProvider;
 
 #[async_trait::async_trait]
@@ -43,13 +65,16 @@ impl Provider for DemoProvider {
             .find(|message| message.role == Role::User)
             .map(|message| message.text())
             .unwrap_or_default();
-        let events = if prompt.contains("result.txt")
+        let scenario = Scenario::from_prompt(&prompt);
+        let events = if scenario != Scenario::Standard {
+            script(tool_results, scenario)
+        } else if prompt.contains("result.txt")
             || prompt.contains("config.txt")
             || prompt.contains("check.sh")
         {
             eval_script(&prompt, tool_results)
         } else {
-            script(tool_results)
+            script(tool_results, Scenario::Standard)
         };
         Ok(Box::pin(stream::iter(events)))
     }
@@ -82,7 +107,13 @@ fn tool_call(
     ]
 }
 
-fn script(tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
+fn script(tool_results: usize, scenario: Scenario) -> Vec<Result<StreamEvent, ProviderError>> {
+    match scenario {
+        Scenario::Patch => return patch_script(tool_results),
+        Scenario::Kernel => return kernel_script(tool_results),
+        Scenario::FailureLadder => return failure_ladder_script(tool_results),
+        Scenario::Standard => {}
+    }
     let mut events: Vec<Result<StreamEvent, ProviderError>> = Vec::new();
     match tool_results {
         0 => {
@@ -192,6 +223,82 @@ fn eval_script(prompt: &str, tool_results: usize) -> Vec<Result<StreamEvent, Pro
     events
 }
 
+fn scenario_finish(text: &str) -> Vec<Result<StreamEvent, ProviderError>> {
+    vec![
+        Ok(StreamEvent::TextDelta {
+            text: text.to_string(),
+        }),
+        Ok(usage(48, 16)),
+        Ok(StreamEvent::Done {
+            stop_reason: StopReason::EndTurn,
+        }),
+    ]
+}
+
+fn patch_script(tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
+    if tool_results > 0 {
+        return scenario_finish("Patch applied by the offline demo provider.\n");
+    }
+    let mut events = vec![Ok(StreamEvent::ReasoningDelta {
+        text: "Applying a review-first patch to the seeded file.".to_string(),
+    })];
+    events.extend(tool_call(
+        "demo_patch_1",
+        "patch",
+        serde_json::json!({
+            "patch": "--- a/golden-patch.txt\n+++ b/golden-patch.txt\n@@ -1 +1 @@\n-value = old\n+value = new\n",
+            "apply": true
+        }),
+    ));
+    events.push(Ok(usage(72, 24)));
+    events.push(Ok(StreamEvent::Done {
+        stop_reason: StopReason::ToolUse,
+    }));
+    events
+}
+
+fn kernel_script(tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
+    if tool_results > 0 {
+        return scenario_finish("Kernel session wrote golden-kernel.txt.\n");
+    }
+    let mut events = vec![Ok(StreamEvent::ReasoningDelta {
+        text: "Running a Python snippet in a persistent kernel.".to_string(),
+    })];
+    events.extend(tool_call(
+        "demo_kernel_1",
+        "kernel",
+        serde_json::json!({
+            "code": "open('golden-kernel.txt', 'w').write('kernel-ok')"
+        }),
+    ));
+    events.push(Ok(usage(72, 24)));
+    events.push(Ok(StreamEvent::Done {
+        stop_reason: StopReason::ToolUse,
+    }));
+    events
+}
+
+fn failure_ladder_script(tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
+    if tool_results > 0 {
+        return scenario_finish("Recovered after the failing command.\n");
+    }
+    let mut events = vec![Ok(StreamEvent::ReasoningDelta {
+        text: "Running a command that intentionally fails so the ladder can react.".to_string(),
+    })];
+    events.extend(tool_call(
+        "demo_failure_1",
+        "shell",
+        serde_json::json!({
+            "command": "sh -c 'echo \"test result: FAILED\"; exit 1'"
+        }),
+    ));
+    events.push(Ok(usage(72, 24)));
+    events.push(Ok(StreamEvent::Done {
+        stop_reason: StopReason::ToolUse,
+    }));
+    events
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,7 +338,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        let first = collect(script(0));
+        let first = collect(script(0, Scenario::Standard));
         assert!(matches!(&first[0], StreamEvent::ReasoningDelta { .. }));
         assert!(first.iter().any(
             |event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "write")
@@ -243,7 +350,7 @@ mod tests {
             })
         ));
 
-        let second = collect(script(1));
+        let second = collect(script(1, Scenario::Standard));
         assert!(second.iter().any(
             |event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "read")
         ));
@@ -251,7 +358,7 @@ mod tests {
             |event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "todo")
         ));
 
-        let final_turn = collect(script(2));
+        let final_turn = collect(script(2, Scenario::Standard));
         let text: String = final_turn
             .iter()
             .filter_map(|event| match event {
