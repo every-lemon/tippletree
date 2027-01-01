@@ -10,7 +10,7 @@ pub const DEFAULT_WORKDIR: &str = "/workspace";
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 pub const MIN_TIMEOUT_MS: u64 = 100;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EnvironmentSpec {
     pub image: Option<String>,
