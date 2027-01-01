@@ -61,6 +61,7 @@ writes `config.toml` for you.
 | `tipple pr create` | Commit, push, and open a PR with a generated body on a fresh branch (`--title`, `--body`, `--branch`, `--base`, `--draft`, `--label`, `--issue`, `--verify`, `--json`); prints exact push/PR commands when `gh` is missing or unauthenticated; also `tipple run --pr`, TUI/chat `/pr`, app-server `pr/create` |
 | `tipple pr review <number>` | PR review assistant: groups review/issue comments by file and line, skips bots and resolved threads, lists them as a dry run, and with `--apply` applies GitHub suggestion blocks, commits, pushes, replies in-thread, resolves threads, and re-requests review; also `/pr review <n>` in chat/TUI and app-server `pr/review` with progress notifications |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
+| `tipple sessions list --live` / `tipple attach <id>` | List sessions hosted by running servers and attach to one from another terminal over the web bridge (live transcript/events, prompts into the same session, `/detach` leaves it running) |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple config [show\|validate\|migrate\|set <key> <value>]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, or set a scalar key |

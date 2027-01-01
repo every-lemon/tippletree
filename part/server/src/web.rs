@@ -64,6 +64,12 @@ pub async fn bind_web(
     let listener = TcpListener::bind((host, port)).await?;
     let addr = listener.local_addr()?;
     let token_for_task = token.clone();
+    let mut options = options;
+    options.live = crate::LiveOptions {
+        transport: "web".to_string(),
+        url: Some(format!("http://{addr}")),
+        token: Some(token.clone()),
+    };
     let task = tokio::spawn(async move { serve_web_with(listener, token_for_task, options).await });
     Ok(WebHandle { addr, token, task })
 }
@@ -724,6 +730,7 @@ mod tests {
             session_store: store,
             provider_factory: factory,
             default_agent: Some("general".to_string()),
+            live: Default::default(),
         };
         (options, dir)
     }
