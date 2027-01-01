@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Updater version comparison follows semver prerelease precedence: numeric
+  identifiers compare numerically (`rc.10` > `rc.2`), numeric identifiers rank
+  below alphanumeric ones, and shorter lists rank lower when prefixes match;
+  `Version::parse` rejects empty prerelease identifiers.
+
 - Worklog reads now skip a malformed or torn line in `entries.jsonl` instead
   of failing the whole read, matching the usage ledger and session store; the
   active timer still reports a corrupt state.
