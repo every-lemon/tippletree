@@ -32,6 +32,8 @@ pub struct LoopConfig {
     pub role_tool: Option<String>,
     pub checkpoint_dir: Option<std::path::PathBuf>,
     pub snapshot_dir: Option<std::path::PathBuf>,
+    pub tool_output_dir: Option<std::path::PathBuf>,
+    pub tool_output_max_chars: Option<usize>,
     pub lint_auto_after_edit: Option<bool>,
     pub auto_continue_max: usize,
     pub ledger_path: Option<std::path::PathBuf>,
@@ -71,6 +73,8 @@ impl LoopConfig {
             role_tool: None,
             checkpoint_dir: None,
             snapshot_dir: None,
+            tool_output_dir: None,
+            tool_output_max_chars: None,
             lint_auto_after_edit: None,
             auto_continue_max: 2,
             ledger_path: None,
@@ -196,6 +200,16 @@ impl LoopConfig {
 
     pub fn with_lint_auto_after_edit(mut self, enabled: bool) -> Self {
         self.lint_auto_after_edit = Some(enabled);
+        self
+    }
+
+    pub fn with_tool_output_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.tool_output_dir = Some(dir.into());
+        self
+    }
+
+    pub fn with_tool_output_max_chars(mut self, max_chars: usize) -> Self {
+        self.tool_output_max_chars = Some(max_chars);
         self
     }
 

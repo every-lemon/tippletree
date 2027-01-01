@@ -212,6 +212,13 @@ First release of TippleTree, a terminal coding agent.
   bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
   the culprit commit, patch excerpt, command steps, and `git revert` hint;
   documented in docs/bisect.md.
+- Tool output compression: the agent loop saves any tool result over
+  `[tools.tool_output] max_chars` (default 20,000) to the `tool-output` state
+  directory and hands the model a head/tail summary with the omitted line and
+  character counts plus the stored id; the new `tool_output` tool (default
+  allow) reads numbered line ranges, greps with a regex, or lists stored
+  outputs, and `head_lines`/`tail_lines`/`compress` tune the split;
+  documented in docs/tool-output.md.
 - Debugger-driven agent: DAP client over JSON/stdio with adapter detection
   for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
   Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,

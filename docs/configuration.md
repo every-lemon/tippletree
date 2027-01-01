@@ -506,6 +506,17 @@ See [snapshots.md](snapshots.md).
 
 See [quality.md](quality.md).
 
+#### Tool output: `[tools.tool_output]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `compress` | bool | `true` | compress oversized tool results before they reach the model |
+| `max_chars` | integer | `20000` | character budget for one tool result; larger results are stored and compressed |
+| `head_lines` | integer | `80` | leading lines kept in the compressed result |
+| `tail_lines` | integer | `40` | trailing lines kept in the compressed result |
+
+See [tool-output.md](tool-output.md).
+
 #### Shell: `[tools.shell]`
 
 | Key | Type | Default | Meaning |
