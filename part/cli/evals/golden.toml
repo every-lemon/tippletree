@@ -1,0 +1,270 @@
+name = "golden"
+description = "Offline golden tasks for the newest surface features"
+
+[[cases]]
+name = "compaction-preview"
+prompt = "Golden: compaction preview."
+max_turns = 4
+
+[cases.files]
+".golden/compaction-preview.sh" = '''#!/bin/sh
+set -eu
+mkdir -p .home/config .home/state
+export HOME="$PWD/.home"
+export XDG_CONFIG_HOME="$PWD/.home/config"
+export XDG_STATE_HOME="$PWD/.home/state"
+export TIPPLETREE_KEYCHAIN=off
+printf '/compact preview\n/quit\n' | "$TIPPLETREE_EVAL_BIN" --demo chat
+'''
+
+[[cases.checks]]
+type = "command"
+command = "sh .golden/compaction-preview.sh"
+stdout_contains = "(nothing to compact)"
+
+[[cases]]
+name = "session-replay"
+prompt = "Golden: session replay export."
+max_turns = 4
+
+[cases.files]
+".golden/session-replay.sh" = '''#!/bin/sh
+set -eu
+mkdir -p .home/config .home/state
+export HOME="$PWD/.home"
+export XDG_CONFIG_HOME="$PWD/.home/config"
+export XDG_STATE_HOME="$PWD/.home/state"
+export TIPPLETREE_KEYCHAIN=off
+printf 'hello\n/quit\n' | "$TIPPLETREE_EVAL_BIN" --demo chat >/dev/null
+session=$(ls "$XDG_STATE_HOME"/tippletree/sessions/*.jsonl | head -n 1)
+id=$(basename "$session" .jsonl)
+"$TIPPLETREE_EVAL_BIN" sessions export "$id" --format cast
+'''
+
+[[cases.checks]]
+type = "command"
+command = "sh .golden/session-replay.sh"
+stdout_contains = '"version": 2'
+
+[[cases]]
+name = "patch-tool"
+prompt = "Golden: review-first patch tool."
+max_turns = 4
+
+[cases.files]
+"golden-patch.txt" = '''value = old
+'''
+".golden/patch-tool.sh" = '''#!/bin/sh
+set -eu
+mkdir -p .home/config .home/state
+export HOME="$PWD/.home"
+export XDG_CONFIG_HOME="$PWD/.home/config"
+export XDG_STATE_HOME="$PWD/.home/state"
+export TIPPLETREE_KEYCHAIN=off
+"$TIPPLETREE_EVAL_BIN" --demo run --json '[golden:patch] update the seeded file' > .golden/patch.json
+grep -q 'Patch applied' .golden/patch.json
+'''
+
+[[cases.checks]]
+type = "command"
+command = "sh .golden/patch-tool.sh"
+
+[[cases.checks]]
+type = "file_contains"
+path = "golden-patch.txt"
+text = "value = new"
+
+[[cases]]
+name = "kernel"
+prompt = "Golden: persistent python kernel."
+max_turns = 4
+
+[cases.files]
+".golden/kernel-tool.sh" = '''#!/bin/sh
+set -eu
+mkdir -p .home/config .home/state
+export HOME="$PWD/.home"
+export XDG_CONFIG_HOME="$PWD/.home/config"
+export XDG_STATE_HOME="$PWD/.home/state"
+export TIPPLETREE_KEYCHAIN=off
+"$TIPPLETREE_EVAL_BIN" --demo run --json '[golden:kernel] write from a python kernel' > .golden/kernel.json
+grep -q 'golden-kernel.txt' .golden/kernel.json
+'''
+
+[[cases.checks]]
+type = "command"
+command = "sh .golden/kernel-tool.sh"
+
+[[cases.checks]]
+type = "file_exists"
+path = "golden-kernel.txt"
+
+[[cases.checks]]
+type = "file_contains"
+path = "golden-kernel.txt"
+text = "kernel-ok"
+
+[[cases]]
+name = "failure-ladder"
+prompt = "Golden: failure ladder recovery."
+max_turns = 4
+
+[cases.files]
+".golden/failure-ladder.sh" = '''#!/bin/sh
+set -eu
+mkdir -p .home/config .home/state
+export HOME="$PWD/.home"
+export XDG_CONFIG_HOME="$PWD/.home/config"
+export XDG_STATE_HOME="$PWD/.home/state"
+export TIPPLETREE_KEYCHAIN=off
+"$TIPPLETREE_EVAL_BIN" --demo run --json '[golden:failure-ladder] exercise the ladder' > .golden/ladder.json
+grep -q '"FailureLadder"' .golden/ladder.json
+grep -q 'test_failure' .golden/ladder.json
+'''
+
+[[cases.checks]]
+type = "command"
+command = "sh .golden/failure-ladder.sh"
+
+[[cases]]
+name = "review-bots"
+prompt = "Golden: offline review bots fan-out."
+max_turns = 4
+
+[cases.files]
+".golden/review_mock.py" = '''import http.server
+import json
+import pathlib
+import socketserver
+import sys
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("content-length", "0"))
+        self.rfile.read(length)
+        reply = json.dumps({
+            "summary": "security reviewed",
+            "findings": [{
+                "severity": "high",
+                "file": "src/lib.rs",
+                "line": 2,
+                "reason": "shell command uses untrusted input",
+            }],
+        })
+        events = []
+        events.append('data: ' + json.dumps({
+            "type": "message_start",
+            "message": {"usage": {"input_tokens": 20, "output_tokens": 0}},
+        }) + '\n\n')
+        events.append('data: ' + json.dumps({
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "text", "text": ""},
+        }) + '\n\n')
+        events.append('data: ' + json.dumps({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": reply},
+        }) + '\n\n')
+        events.append('data: ' + json.dumps({
+            "type": "content_block_stop",
+            "index": 0,
+        }) + '\n\n')
+        events.append('data: ' + json.dumps({
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn"},
+            "usage": {"output_tokens": 5},
+        }) + '\n\n')
+        events.append('data: ' + json.dumps({"type": "message_stop"}) + '\n\n')
+        body = "".join(events).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+    pathlib.Path(sys.argv[1]).write_text(str(server.server_address[1]))
+    server.serve_forever()
+'''
+".golden/review-bots.sh" = '''#!/bin/sh
+set -eu
+git init -q
+git config user.email golden@example.com
+git config user.name Golden
+mkdir -p src
+cat > src/lib.rs <<'RS'
+pub fn run(input: &str) {
+    println!("{input}");
+}
+RS
+git add -A
+git commit -q -m initial
+cat > src/lib.rs <<'RS'
+pub fn run(input: &str) {
+    std::process::Command::new(input).status().unwrap();
+}
+RS
+mkdir -p .home/config/tippletree .home/state
+python3 .golden/review_mock.py .golden/port &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+i=0
+while [ ! -s .golden/port ]; do
+  i=$((i + 1))
+  [ "$i" -lt 100 ] || exit 1
+  sleep 0.05
+done
+port=$(cat .golden/port)
+cat > .home/config/tippletree/config.toml <<EOF
+[general]
+default_provider = "anthropic"
+
+[providers.anthropic]
+api_key = "test-key"
+base_url = "http://127.0.0.1:$port"
+EOF
+HOME="$PWD/.home" XDG_CONFIG_HOME="$PWD/.home/config" XDG_STATE_HOME="$PWD/.home/state" TIPPLETREE_KEYCHAIN=off "$TIPPLETREE_EVAL_BIN" review --bots --bot correctness --json > .golden/review.json
+grep -q '"severity": "high"' .golden/review.json
+grep -q 'src/lib.rs' .golden/review.json
+'''
+
+[[cases.checks]]
+type = "command"
+command = "sh .golden/review-bots.sh"
+
+[[cases]]
+name = "test-selection"
+prompt = "Golden: changed-file test selection."
+max_turns = 4
+
+[cases.files]
+"src/util.rs" = '''pub fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+'''
+"tests/util_test.rs" = '''#[test]
+fn adds() {
+    assert_eq!(2, 1 + 1);
+}
+'''
+".golden/test-selection.sh" = '''#!/bin/sh
+set -eu
+mkdir -p .home/config .home/state
+export HOME="$PWD/.home"
+export XDG_CONFIG_HOME="$PWD/.home/config"
+export XDG_STATE_HOME="$PWD/.home/state"
+export TIPPLETREE_KEYCHAIN=off
+"$TIPPLETREE_EVAL_BIN" impact src/util.rs --json
+'''
+
+[[cases.checks]]
+type = "command"
+command = "sh .golden/test-selection.sh"
+stdout_contains = "tests/util_test.rs"
