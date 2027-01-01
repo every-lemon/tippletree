@@ -447,3 +447,85 @@ fn sync_hub_two_clients_round_trip_with_conflict() {
     let _ = fs::remove_dir_all(&a);
     let _ = fs::remove_dir_all(&b);
 }
+
+#[test]
+fn sync_hub_push_pull_and_status_use_hub_backend() {
+    let hub_root = temp_root("sync-hub-push");
+    if !command_available(&hub_root, &["sync", "serve"]) {
+        eprintln!("skipping sync hub push/pull test: `tipple sync serve` is not on main yet");
+        return;
+    }
+    let (port, _hub_guard) = start_sync_hub(&hub_root);
+    let url = format!("http://127.0.0.1:{port}");
+    let a = temp_root("sync-push-a");
+    let b = temp_root("sync-push-b");
+    let c = temp_root("sync-push-c");
+    for root in [&a, &b, &c] {
+        let connect = run_tipple(root, &["sync", "connect", &url, "hub-secret"]);
+        assert!(connect.status.success(), "{}", stderr(&connect));
+    }
+    let memory_a = a.join("config").join("tippletree").join("memory.md");
+    let memory_b = b.join("config").join("tippletree").join("memory.md");
+    let memory_c = c.join("config").join("tippletree").join("memory.md");
+    fs::write(&memory_a, "hub push fact\n").unwrap();
+
+    let status_a = run_tipple(&a, &["sync", "--json", "status"]);
+    assert!(status_a.status.success(), "{}", stderr(&status_a));
+    let parsed_a: serde_json::Value =
+        serde_json::from_str(&stdout(&status_a)).expect("sync status JSON");
+    assert_eq!(parsed_a["backend"], "hub");
+    assert_eq!(parsed_a["workspace"], "default");
+    assert!(
+        parsed_a["pending_upload"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item == "settings/memory.md"),
+        "{parsed_a}"
+    );
+
+    let push = run_tipple(&a, &["sync", "push"]);
+    assert!(push.status.success(), "{}", stderr(&push));
+    assert!(
+        stdout(&push).contains("uploaded settings/memory.md"),
+        "{}",
+        stdout(&push)
+    );
+
+    let status_b = run_tipple(&b, &["sync", "--json", "status"]);
+    assert!(status_b.status.success(), "{}", stderr(&status_b));
+    let parsed_b: serde_json::Value =
+        serde_json::from_str(&stdout(&status_b)).expect("sync status JSON");
+    assert_eq!(parsed_b["backend"], "hub");
+    assert!(
+        parsed_b["pending_download"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item == "settings/memory.md"),
+        "{parsed_b}"
+    );
+
+    let pull = run_tipple(&b, &["sync", "pull"]);
+    assert!(pull.status.success(), "{}", stderr(&pull));
+    assert!(
+        stdout(&pull).contains("pulled settings/memory.md"),
+        "{}",
+        stdout(&pull)
+    );
+    assert_eq!(fs::read_to_string(&memory_b).unwrap(), "hub push fact\n");
+
+    let run = run_tipple(&c, &["sync"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert!(
+        stdout(&run).contains("pulled settings/memory.md"),
+        "{}",
+        stdout(&run)
+    );
+    assert_eq!(fs::read_to_string(&memory_c).unwrap(), "hub push fact\n");
+
+    let _ = fs::remove_dir_all(&hub_root);
+    let _ = fs::remove_dir_all(&a);
+    let _ = fs::remove_dir_all(&b);
+    let _ = fs::remove_dir_all(&c);
+}
