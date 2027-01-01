@@ -521,7 +521,7 @@ fn finish(
         }
         None => {
             let narrative_options = crate::pr_narrative::NarrativeOptions {
-                base: Some(base.clone()),
+                base: Some(base.to_string()),
                 title: Some(title.to_string()),
                 issue: options.issue.clone(),
                 verification: options.verification.clone(),
