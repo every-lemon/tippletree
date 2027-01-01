@@ -29,6 +29,7 @@ pub struct LoopConfig {
     pub auto_continue_max: usize,
     pub ledger_path: Option<std::path::PathBuf>,
     pub budget: tipple_config::BudgetConfig,
+    pub agent_mode: Option<String>,
 }
 
 impl LoopConfig {
@@ -57,6 +58,7 @@ impl LoopConfig {
             auto_continue_max: 2,
             ledger_path: None,
             budget: tipple_config::BudgetConfig::default(),
+            agent_mode: None,
         }
     }
 
@@ -160,6 +162,14 @@ impl LoopConfig {
 
     pub fn with_hooks(mut self, hooks: &tipple_config::HooksConfig) -> Self {
         self.hooks = hooks.clone();
+        self
+    }
+
+    pub fn with_agent_mode(mut self, mode: impl Into<String>) -> Self {
+        let mode = mode.into();
+        if !mode.trim().is_empty() {
+            self.agent_mode = Some(mode);
+        }
         self
     }
 

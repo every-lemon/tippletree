@@ -385,7 +385,7 @@ impl AgentLoop {
         let mut stop_reason = StopReason::EndTurn;
         let mut permission_required: Option<PermissionRequest> = None;
         let mut compaction_blocked = false;
-        let mut last_todos = self.tools.todo_list().items();
+        let mut last_todos: Vec<tipple_tools::TodoItem> = Vec::new();
 
         if let Some(session) = &self.session {
             match session.state() {
@@ -394,6 +394,30 @@ impl AgentLoop {
                     if let Some(previous_cost) = state.cost_usd {
                         total_cost = previous_cost;
                         has_cost = true;
+                    }
+                    if let Some(mode) = self.config.agent_mode.clone() {
+                        if state.agent_mode.as_deref() != Some(mode.as_str()) {
+                            if let Err(err) = session.set_agent_mode(&mode) {
+                                let _ = sink.send(AgentEvent::Error {
+                                    message: format!("session write failed: {err}"),
+                                });
+                            }
+                        }
+                    }
+                    if !state.todos.is_empty() {
+                        let restored: Vec<tipple_tools::TodoItem> = state
+                            .todos
+                            .iter()
+                            .map(|todo| tipple_tools::TodoItem {
+                                id: todo.id.clone(),
+                                content: todo.content.clone(),
+                                status: tipple_tools::TodoStatus::parse(&todo.status)
+                                    .unwrap_or_default(),
+                            })
+                            .collect();
+                        self.tools.todo_list().replace(restored.clone());
+                        last_todos = restored.clone();
+                        let _ = sink.send(AgentEvent::TodoUpdated { items: restored });
                     }
                     let persisted = state.messages.len();
                     if messages.len() > persisted {
@@ -413,6 +437,10 @@ impl AgentLoop {
                     });
                 }
             }
+        }
+
+        if last_todos.is_empty() {
+            last_todos = self.tools.todo_list().items();
         }
 
         let mut mcp_context = String::new();
@@ -537,6 +565,21 @@ impl AgentLoop {
             let current_todos = self.tools.todo_list().items();
             if current_todos != last_todos {
                 last_todos = current_todos.clone();
+                if let Some(session) = &self.session {
+                    let records: Vec<tipple_session::SessionTodo> = current_todos
+                        .iter()
+                        .map(|item| tipple_session::SessionTodo {
+                            id: item.id.clone(),
+                            content: item.content.clone(),
+                            status: item.status.as_str().to_string(),
+                        })
+                        .collect();
+                    if let Err(err) = session.set_todos(&records) {
+                        let _ = sink.send(AgentEvent::Error {
+                            message: format!("session write failed: {err}"),
+                        });
+                    }
+                }
                 let _ = sink.send(AgentEvent::TodoUpdated {
                     items: current_todos,
                 });
@@ -2657,6 +2700,73 @@ mod tests {
         let system = requests[0].system.clone().unwrap_or_default();
         assert!(system.contains("Project memory:"));
         assert!(system.contains("this repo uses uv"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn todo_state_and_agent_mode_persist_and_restore_on_resume() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-state-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = tipple_session::SessionStore::new(&dir);
+        let session = Arc::new(store.create(".", "model").unwrap());
+        let mut registry = ToolRegistry::new();
+        let todo_list = registry.todo_list();
+        registry.register(Arc::new(tipple_tools::builtins::todo::TodoTool::new(todo_list)));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "call_1",
+                    "todo",
+                    json!({"todos": [
+                        {"id": "1", "content": "first", "status": "in_progress"},
+                        {"id": "2", "content": "second", "status": "pending"}
+                    ]}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let config = LoopConfig::new("model").with_agent_mode("plan");
+        let agent = AgentLoop::new(provider, Arc::new(registry), config, ".")
+            .with_session(session.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("track")], cancel);
+        let _ = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let state = store.resume(session.id()).unwrap();
+        assert_eq!(state.todos.len(), 2);
+        assert_eq!(state.agent_mode.as_deref(), Some("plan"));
+        let inspection = store.inspect(session.id()).unwrap();
+        assert_eq!(inspection.todos[0].content, "first");
+        assert!(inspection.usage.input_tokens > 0);
+
+        let mut resumed_registry = ToolRegistry::new();
+        let resumed_todos = resumed_registry.todo_list();
+        resumed_registry.register(Arc::new(tipple_tools::builtins::todo::TodoTool::new(
+            resumed_todos.clone(),
+        )));
+        let provider2 = Arc::new(MockProvider::new("anthropic", vec![text_events("resumed")]));
+        let agent2 = AgentLoop::new(
+            provider2,
+            Arc::new(resumed_registry),
+            LoopConfig::new("model"),
+            ".",
+        )
+        .with_session(session.clone());
+        let cancel2 = Cancellation::new();
+        let (mut rx2, handle2) = agent2.run_in_background(state.messages, cancel2);
+        let _ = handle2.await.unwrap();
+        let events = drain(&mut rx2);
+        assert_eq!(resumed_todos.items().len(), 2);
+        assert_eq!(resumed_todos.items()[0].content, "first");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::TodoUpdated { items } if items.len() == 2 && items[0].content == "first"
+        )));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

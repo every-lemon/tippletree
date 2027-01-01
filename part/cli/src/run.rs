@@ -153,6 +153,9 @@ pub fn apply_agent_instructions(
     tools: &ToolRegistry,
     selection: &AgentSelection,
 ) -> LoopConfig {
+    if !selection.name.trim().is_empty() {
+        config = config.with_agent_mode(selection.name.clone());
+    }
     let Some(extra) = &selection.instructions else {
         return config;
     };
