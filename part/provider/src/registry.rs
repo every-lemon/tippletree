@@ -304,6 +304,7 @@ mod tests {
             hooks: Default::default(),
             review: Default::default(),
             auto_pr: Default::default(),
+            pr_review: Default::default(),
             long_session: Default::default(),
             sessions: Default::default(),
             budget: Default::default(),

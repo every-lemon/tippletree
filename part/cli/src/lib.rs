@@ -136,6 +136,24 @@ pub struct PrArgs {
 pub enum PrAction {
     #[command(about = "Commit, push, and open a pull request")]
     Create(PrCreateArgs),
+    #[command(about = "Read review comments, apply suggested fixes, reply, and re-request review")]
+    Review(PrReviewArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrReviewArgs {
+    #[arg(help = "Pull request number")]
+    pub number: u64,
+    #[arg(long, help = "List the comments that would be addressed without changing anything")]
+    pub dry_run: bool,
+    #[arg(long, help = "Apply suggested fixes, reply in-thread, resolve threads, and push")]
+    pub apply: bool,
+    #[arg(long, help = "Maximum comments to address in one pass")]
+    pub max_comments: Option<usize>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the report as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug, Default)]
@@ -1029,11 +1047,19 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
 fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    let auto = load_config().map(|config| config.auto_pr).unwrap_or_default();
-    let create = match args.action {
-        Some(PrAction::Create(create)) => create,
-        None => args.create,
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
     };
+    match args.action {
+        Some(PrAction::Review(review)) => pr_review_command(review, &directory, &config),
+        Some(PrAction::Create(create)) => pr_create_command(create, &directory, &config),
+        None => pr_create_command(args.create, &directory, &config),
+    }
+}
+
+fn pr_create_command(create: PrCreateArgs, directory: &Path, config: &Config) -> Output {
+    let auto = config.auto_pr.clone();
     let options = tipple_tools::AutoPrOptions {
         branch_prefix: auto.branch_prefix,
         branch: create.branch,
@@ -1051,13 +1077,34 @@ fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
         verification: create.verification,
         create_branch: true,
     };
-    match tipple_tools::create_auto_pr(&directory, &options) {
+    match tipple_tools::create_auto_pr(directory, &options) {
         Ok(report) if create.json => match serde_json::to_string_pretty(&report) {
             Ok(json) => Output::ok(format!("{json}\n")),
             Err(err) => Output::error(format!("tipple pr: {err}")),
         },
         Ok(report) => Output::ok(tipple_tools::format_report(&report)),
         Err(err) => Output::error(format!("tipple pr: {err}")),
+    }
+}
+
+fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> Output {
+    let review = &config.pr_review;
+    let auto_apply = args.apply || (review.auto_apply && !args.dry_run);
+    let options = tipple_tools::PrReviewOptions {
+        repo: args.repo.clone(),
+        max_comments: args.max_comments.unwrap_or(review.max_comments),
+        auto_apply,
+        ignore_users: review.ignore_users.clone(),
+        ignore_resolved: review.ignore_resolved,
+        request_review: review.request_review,
+    };
+    match tipple_tools::review_pr(directory, args.number, &options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple pr review: {err}")),
+        },
+        Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
+        Err(err) => Output::error(format!("tipple pr review: {err}")),
     }
 }
 
@@ -3295,6 +3342,34 @@ mod tests {
         {
             Some(Command::Run(args)) => assert!(args.pr),
             _ => panic!("expected run"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "review",
+            "42",
+            "--dry-run",
+            "--max-comments",
+            "5",
+            "--repo",
+            "acme/demo",
+            "--json",
+        ])
+        .expect("parse pr review")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Review(review)) => {
+                    assert_eq!(review.number, 42);
+                    assert!(review.dry_run);
+                    assert!(!review.apply);
+                    assert_eq!(review.max_comments, Some(5));
+                    assert_eq!(review.repo.as_deref(), Some("acme/demo"));
+                    assert!(review.json);
+                }
+                _ => panic!("expected pr review"),
+            },
+            _ => panic!("expected pr"),
         }
     }
 

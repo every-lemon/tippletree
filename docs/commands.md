@@ -433,6 +433,35 @@ the URL, branch, title, `existing` flag and fallback instructions. With
 `[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
 PR automatically after a successful run.
 
+## `tipple pr review <number>`
+
+Read a pull request's review comments and issue comments, ignore configured
+authors and resolved threads, group the rest by file and line, and list them
+as a dry run by default. With `--apply` (or `[pr_review] auto_apply = true`)
+it applies GitHub `suggestion` blocks for the selected comments on the
+current branch, commits, pushes, replies in each thread with what changed,
+resolves the thread, and re-requests review from reviewers who requested
+changes. It never switches branches, never force-pushes, and never pushes to
+a branch other than the one checked out or to a fork's branch.
+
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | list the comments that would be addressed without changing anything |
+| `--apply` | apply suggested fixes, commit, push, reply, resolve, and re-request review |
+| `--max-comments <n>` | maximum comments to address in one pass |
+| `--repo <owner/repo>` | repository (defaults to `origin`) |
+| `--json` | emit the full report as JSON |
+
+```sh
+tipple pr review 42
+tipple pr review 42 --apply
+```
+
+The same flow is available as `/pr review <n> [--apply]` in `tipple chat` and
+the TUI, and as the app-server `pr/review` request, which emits
+`pr/reviewStarted`, `pr/reviewItem`, `pr/reviewApplied`, and `pr/reviewFinished`
+notifications for progress in the web UI.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -462,6 +491,7 @@ tipple git log --oneline -5
 | `/git stash [list\|push [message]\|pop\|apply <n>\|drop <n>]` | manage stashes (untracked files included) |
 | `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
 | `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
+| `/pr review <n> [--apply]` | read review comments, apply suggested fixes, reply, and re-request review |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
 | `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 

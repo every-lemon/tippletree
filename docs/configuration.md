@@ -76,6 +76,9 @@ validates the value before saving:
 | `compaction.enabled`, `compaction.threshold`, `compaction.keep_recent_turns` | bool, 0–1 number, integer |
 | `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel`, `subagents.timeout_secs` | bool and positive integers |
 | `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
+| `pr_review.enabled`, `pr_review.auto_apply`, `pr_review.ignore_resolved`, `pr_review.request_review` | `true` or `false` |
+| `pr_review.max_comments` | integer at least 0 (`0` means no limit) |
+| `pr_review.ignore_users` | comma-separated author wildcard patterns (`none` clears) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
@@ -487,6 +490,37 @@ uses `gh` when available and authenticated; otherwise it pushes the branch and
 prints the exact `git push` and `gh pr create` commands. Commit subject and PR
 footer conventions can be set in `TIPPLE.md` with `commit subject:` and
 `pr footer:` lines.
+
+### `[pr_review]`
+
+The PR review assistant (`tipple pr review <number>`, chat and TUI
+`/pr review <n>`, app-server `pr/review`) reads a pull request's review and
+issue comments, ignores configured authors and resolved threads, groups the
+remaining comments by file and line, and lists them first as a dry run. With
+`--apply` (or `auto_apply = true`) it applies GitHub suggestion blocks for
+the selected comments on the current branch, commits, pushes, replies in each
+thread with what changed, resolves the thread, and re-requests review from
+reviewers who requested changes. It never switches branches or pushes to a
+branch other than the one checked out (or to a fork's branch).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | allow the PR review assistant |
+| `max_comments` | integer | `10` | maximum comments to address in one pass (`0` means no limit) |
+| `auto_apply` | bool | `false` | apply fixes without requiring `--apply`; `false` keeps the default dry-run |
+| `ignore_users` | array of strings | `["*[bot]"]` | wildcard patterns for authors to skip (e.g. `dependabot*`, `*[bot]`) |
+| `ignore_resolved` | bool | `true` | skip threads that are already resolved |
+| `request_review` | bool | `true` | re-request review from authors who requested changes after fixes are pushed |
+
+```toml
+[pr_review]
+enabled = true
+max_comments = 10
+auto_apply = false
+ignore_users = ["*[bot]", "dependabot*"]
+ignore_resolved = true
+request_review = true
+```
 
 ### `[budget]`
 

@@ -1,5 +1,6 @@
 pub mod auto_pr;
 pub mod builtins;
+pub mod pr_review;
 pub mod checkpoint;
 pub mod custom;
 pub mod git_ops;
@@ -15,6 +16,9 @@ pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
 pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
     AutoPrReport, PrConventions,
+};
+pub use pr_review::{
+    format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
 };
 pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
 pub use builtins::web_search::{WebSearchResult, WebSearchTool};

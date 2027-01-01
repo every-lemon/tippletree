@@ -13,6 +13,16 @@ First release of TippleTree, a terminal coding agent.
 - `tipple` interactive TUI, `tipple models`, `tipple auth set|status`,
   `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
   `tipple completions`.
+- PR review assistant: `tipple pr review <number>` (plus chat/TUI `/pr review <n>`
+  and app-server `pr/review` with `pr/reviewStarted`, `pr/reviewItem`,
+  `pr/reviewApplied`, and `pr/reviewFinished` notifications) groups review and
+  issue comments by file and line, honours `[pr_review]` (`enabled`,
+  `max_comments`, `auto_apply`, `ignore_users`, `ignore_resolved`,
+  `request_review`) to skip bots and resolved threads, dry-runs by default,
+  and with `--apply` applies GitHub suggestion blocks on the current branch,
+  commits, pushes, replies in-thread, resolves threads, and re-requests review
+  from reviewers who requested changes; never switches branches, force-pushes,
+  or pushes to a fork's branch.
 - Auto-PR: `[auto_pr]` config (`enabled`, `branch_prefix`, `draft`, `base`,
   `labels`, `run_on_finish`), `tipple pr create` with generated summary and
   verification body, `TIPPLE.md` commit-subject/PR-footer conventions, default
