@@ -228,6 +228,13 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
             '$' if chars.peek() == Some(&'(') => {
                 return Err("command substitution requires approval".to_string())
             }
+            '>' | '<' => {
+                if chars.peek() == Some(&'&') {
+                    current.push(character);
+                } else {
+                    return Err("redirection requires approval".to_string());
+                }
+            }
             '(' | ')' => return Err("subshell syntax requires approval".to_string()),
             ';' | '\n' => {
                 let segment = current.trim().to_string();
@@ -512,6 +519,30 @@ mod tests {
         assert_eq!(
             decision(&list, "cargo test 2>&1"),
             Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test > out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >> /etc/cron.d/job"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test < /etc/shadow"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test --filter \"a > b\""),
+            Some(PolicyDecision::Allow)
+        );
+        let redirected = list.evaluate("cargo test > ~/.bashrc");
+        assert!(
+            redirected
+                .explanation
+                .contains("redirection requires approval"),
+            "{}",
+            redirected.explanation
         );
         assert_eq!(
             decision(&list, "echo \"a; b | c\""),
