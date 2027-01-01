@@ -91,6 +91,8 @@ fn is_binary_name(name: &str) -> bool {
     name == "tipple" || name == "tipple.exe"
 }
 
+const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
 pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateError> {
     let lower = asset_name.to_ascii_lowercase();
     if lower.ends_with(".zip") {
@@ -116,6 +118,11 @@ pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
             .and_then(|name| name.to_str())
             .unwrap_or("");
         if is_binary_name(name) {
+            if entry.size() > MAX_ARCHIVE_BYTES {
+                return Err(UpdateError::Parse(format!(
+                    "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
+                )));
+            }
             let mut content = Vec::new();
             entry
                 .read_to_end(&mut content)
@@ -145,6 +152,11 @@ fn extract_zip_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
             .unwrap_or_default();
         if !is_binary_name(&name) {
             continue;
+        }
+        if file.size() > MAX_ARCHIVE_BYTES {
+            return Err(UpdateError::Parse(format!(
+                "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
+            )));
         }
         let mut content = Vec::new();
         file.read_to_end(&mut content)
@@ -230,6 +242,13 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
+    #[test]
+    fn extract_binary_rejects_an_oversized_entry() {
+        let archive = oversized_archive();
+        let err = extract_binary("tipple-linux-x86_64.tar.gz", &archive).unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err}");
+    }
+
     fn test_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
         use flate2::write::GzEncoder;
         use flate2::Compression;
@@ -242,6 +261,22 @@ mod tests {
             builder.append_data(&mut header, *name, *content).unwrap();
         }
         let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn oversized_archive() -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(MAX_ARCHIVE_BYTES + 1);
+        header.set_mode(0o755);
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_path("tipple").unwrap();
+        header.set_cksum();
+        let mut tar_bytes = header.as_bytes().to_vec();
+        tar_bytes.extend_from_slice(&[0u8; 1024]);
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
         encoder.finish().unwrap()

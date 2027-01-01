@@ -41,9 +41,9 @@ pub use install::{
     InstalledSkillOutcome, PluginSummary,
 };
 pub use plugins::{
-    effective_hooks, plugin_hooks, plugin_tool_specs, InstallRegistry, InstalledPlugin,
-    InstalledSkill, PluginHook, PluginManifest, PluginTool, PluginToolSpec, MANIFEST_FILE,
-    PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+    effective_hooks, plugin_hooks, plugin_tool_specs, safe_relative_path, validate_extension_name,
+    InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook, PluginManifest, PluginTool,
+    PluginToolSpec, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,

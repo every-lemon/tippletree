@@ -243,6 +243,48 @@ files and registry record untouched and exits non-zero. Versions are compared
 numerically segment by segment (`1.10.0` is newer than `1.9.9`; a pre-release
 suffix sorts before the plain version).
 
+## Authoring and publishing
+
+Two commands help plugin authors prepare an archive for an index:
+
+```sh
+tipple plugins validate ./rust-review
+tipple plugins pack ./rust-review --output dist/rust-review-1.0.0.tar.gz
+```
+
+`validate` checks the directory before anything is published: it loads and
+validates `.tipple-plugin.toml`, confirms the skills directory exists, and
+reports every hook script and WASM module that the manifest names but the
+directory does not contain. It exits non-zero listing each problem, and on
+success prints the name, version, hook and tool counts, and warnings such as
+an empty description or a plugin that contributes no skills, hooks, or tools.
+`--json` prints the same facts as an object.
+
+`pack` validates first, then writes a `.tar.gz` archive named
+`<name>-<version>.tar.gz` (override with `--output`) whose entries live under
+a single `<name>-<version>/` directory, skipping `.git`, `target`, and
+symlinks. File timestamps are zeroed, so packing the same directory twice
+produces the same bytes and the same hash. It prints the archive path, the
+sha256, and a ready-to-paste index entry:
+
+```json
+{
+  "name": "rust-review",
+  "kind": "plugin",
+  "version": "1.0.0",
+  "description": "Review Rust diffs against project conventions",
+  "source": "https://example.test/rust-review-1.0.0.tar.gz",
+  "sha256": "<64 hex characters>",
+  "tags": []
+}
+```
+
+Upload the archive to wherever `source` points, replace `source` and `tags`
+in the entry, bump `version` in the manifest for the next release, and add the
+entry to the index. `tipple plugins install <name>` then verifies the archive
+against that hash; `tipple plugins update` picks it up for anyone who already
+has the plugin installed.
+
 ## Layout
 
 | Path | What it holds |
