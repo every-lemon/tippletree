@@ -175,6 +175,69 @@ pub struct PrReviewArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct IssueArgs {
+    #[command(subcommand)]
+    pub action: IssueAction,
+    #[arg(long, global = true, help = "Issue tracker provider: github or linear")]
+    pub provider: Option<String>,
+    #[arg(long, global = true, help = "Repository in owner/repo form (GitHub)")]
+    pub repo: Option<String>,
+    #[arg(long, global = true, help = "Emit the result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum IssueAction {
+    #[command(about = "List or search issues")]
+    List {
+        #[arg(help = "Search text")]
+        query: Vec<String>,
+        #[arg(long, help = "Filter state: open, closed, or all")]
+        state: Option<String>,
+    },
+    #[command(about = "Show one issue with comments")]
+    Show {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+    },
+    #[command(about = "Create an issue")]
+    Create {
+        #[arg(help = "Issue title")]
+        title: String,
+        #[arg(long, help = "Issue body")]
+        body: Option<String>,
+        #[arg(long = "label", help = "Label to add (repeatable)")]
+        labels: Vec<String>,
+    },
+    #[command(about = "Comment on an issue")]
+    Comment {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+        #[arg(help = "Comment body")]
+        text: Vec<String>,
+    },
+    #[command(about = "Close an issue")]
+    Close {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+    },
+    #[command(about = "Add labels to an issue")]
+    Label {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+        #[arg(help = "Labels to add")]
+        labels: Vec<String>,
+    },
+    #[command(about = "Assign an issue to a user")]
+    Assign {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+        #[arg(help = "Assignee login")]
+        assignee: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct CiArgs {
     #[command(subcommand)]
     pub action: CiAction,
@@ -724,6 +787,8 @@ pub enum Command {
     Pr(PrArgs),
     #[command(about = "Watch pull request CI checks and attempt fixes on failure")]
     Ci(CiArgs),
+    #[command(about = "List, show, create, comment, label, assign, or close issues")]
+    Issue(IssueArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -1279,6 +1344,104 @@ fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> O
         },
         Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
         Err(err) => Output::error(format!("tipple pr review: {err}")),
+    }
+}
+
+async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let mut options = tipple_tools::IssueTrackerOptions::from_config(&config.issues);
+    if let Some(provider) = &args.provider {
+        options.provider = provider.clone();
+    }
+    if let Some(repo) = &args.repo {
+        options.repo = Some(repo.clone());
+    }
+    match args.action {
+        IssueAction::List { query, state } => {
+            options.state = state;
+            let query_text = query.join(" ");
+            let query = if query_text.trim().is_empty() {
+                None
+            } else {
+                Some(query_text)
+            };
+            match tipple_tools::list_issues(&directory, query.as_deref(), &options).await {
+                Ok(issues) if args.json => match serde_json::to_string_pretty(&issues) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple issue: {err}")),
+                },
+                Ok(issues) => Output::ok(tipple_tools::format_issue_list(&issues)),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Show { id } => match tipple_tools::get_issue(&directory, &id, &options).await {
+            Ok(detail) if args.json => match serde_json::to_string_pretty(&detail) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            },
+            Ok(detail) => Output::ok(tipple_tools::format_issue_detail(&detail)),
+            Err(err) => Output::error(format!("tipple issue: {err}")),
+        },
+        IssueAction::Create { title, body, labels } => {
+            let body = body.unwrap_or_default();
+            match tipple_tools::create_issue(&directory, &title, &body, &labels, &options).await {
+                Ok(issue) if args.json => match serde_json::to_string_pretty(&issue) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple issue: {err}")),
+                },
+                Ok(issue) => Output::ok(format!(
+                    "created issue {} {}\n",
+                    issue
+                        .number
+                        .map(|number| format!("#{number}"))
+                        .unwrap_or_else(|| issue.id.clone()),
+                    issue.url.clone().unwrap_or_default()
+                )),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Comment { id, text } => {
+            let body = text.join(" ");
+            match tipple_tools::comment_issue(&directory, &id, &body, &options).await {
+                Ok(message) if args.json => {
+                    Output::ok(format!("{}\n", serde_json::json!({"message": message})))
+                }
+                Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Close { id } => {
+            match tipple_tools::close_issue(&directory, &id, &options).await {
+                Ok(message) if args.json => {
+                    Output::ok(format!("{}\n", serde_json::json!({"message": message})))
+                }
+                Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Label { id, labels } => {
+            match tipple_tools::label_issue(&directory, &id, &labels, &options).await {
+                Ok(message) if args.json => {
+                    Output::ok(format!("{}\n", serde_json::json!({"message": message})))
+                }
+                Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Assign { id, assignee } => {
+            match tipple_tools::assign_issue(&directory, &id, &assignee, &options).await {
+                Ok(message) if args.json => {
+                    Output::ok(format!("{}\n", serde_json::json!({"message": message})))
+                }
+                Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
     }
 }
 
@@ -3212,6 +3375,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
+        Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -4065,6 +4229,57 @@ mod tests {
                 _ => panic!("expected pr review"),
             },
             _ => panic!("expected pr"),
+        }
+    }
+
+    #[test]
+    fn issue_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "issue",
+            "--json",
+            "--provider",
+            "linear",
+            "list",
+            "parser",
+            "--state",
+            "open",
+        ])
+        .expect("parse issue list")
+        .command
+        {
+            Some(Command::Issue(args)) => {
+                assert!(args.json);
+                assert_eq!(args.provider.as_deref(), Some("linear"));
+                match args.action {
+                    IssueAction::List { query, state } => {
+                        assert_eq!(query, vec!["parser".to_string()]);
+                        assert_eq!(state.as_deref(), Some("open"));
+                    }
+                    _ => panic!("expected issue list"),
+                }
+            }
+            _ => panic!("expected issue"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "issue",
+            "comment",
+            "42",
+            "fixed",
+            "now",
+        ])
+        .expect("parse issue comment")
+        .command
+        {
+            Some(Command::Issue(args)) => match args.action {
+                IssueAction::Comment { id, text } => {
+                    assert_eq!(id, "42");
+                    assert_eq!(text.join(" "), "fixed now");
+                }
+                _ => panic!("expected issue comment"),
+            },
+            _ => panic!("expected issue"),
         }
     }
 

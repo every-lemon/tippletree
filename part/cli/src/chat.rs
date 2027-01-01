@@ -26,6 +26,7 @@ Commands:
   /pr [title]     commit, push, and open a pull request for workspace changes
   /pr review <n> [--apply] read review comments, apply suggested fixes, reply, and re-request review
   /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
+  /issue <n> | /issue list [query] | /issue create <title> load, list, or create tracker issues
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -50,6 +51,7 @@ pub enum ChatCommand {
     Git(Option<String>),
     Pr(Option<String>),
     Ci(Option<String>),
+    Issue(Option<String>),
     Sessions,
     Subagents,
     Resume(Option<String>),
@@ -82,6 +84,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "git" => ChatCommand::Git(arg),
         "pr" => ChatCommand::Pr(arg),
         "ci" => ChatCommand::Ci(arg),
+        "issue" | "issues" => ChatCommand::Issue(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
@@ -813,6 +816,79 @@ impl ChatRuntime {
                 }
                 true
             }
+            ChatCommand::Issue(raw) => {
+                let raw = raw.unwrap_or_default();
+                let tokens: Vec<&str> = raw.split_whitespace().collect();
+                let options =
+                    tipple_tools::IssueTrackerOptions::from_config(&self.config.issues);
+                match tokens.first().map(|token| token.to_ascii_lowercase()).as_deref() {
+                    None => {
+                        let _ = writeln!(
+                            err,
+                            "usage: /issue <n> | /issue list [query] | /issue create <title>"
+                        );
+                    }
+                    Some("list") => {
+                        let query = tokens[1..].join(" ");
+                        let query = if query.trim().is_empty() {
+                            None
+                        } else {
+                            Some(query)
+                        };
+                        match tipple_tools::list_issues(&self.cwd, query.as_deref(), &options)
+                            .await
+                        {
+                            Ok(issues) => {
+                                let _ = writeln!(
+                                    out,
+                                    "{}",
+                                    tipple_tools::format_issue_list(&issues)
+                                );
+                            }
+                            Err(error) => {
+                                let _ = writeln!(err, "issue error: {error}");
+                            }
+                        }
+                    }
+                    Some("create") => {
+                        let title = tokens[1..].join(" ");
+                        if title.trim().is_empty() {
+                            let _ = writeln!(err, "usage: /issue create <title>");
+                            return true;
+                        }
+                        match tipple_tools::create_issue(&self.cwd, &title, "", &[], &options)
+                            .await
+                        {
+                            Ok(issue) => {
+                                let _ = writeln!(
+                                    out,
+                                    "created issue {}",
+                                    issue.url.unwrap_or(issue.id)
+                                );
+                            }
+                            Err(error) => {
+                                let _ = writeln!(err, "issue error: {error}");
+                            }
+                        }
+                    }
+                    Some(id) => {
+                        let id = id.trim_start_matches('#');
+                        match tipple_tools::get_issue(&self.cwd, id, &options).await {
+                            Ok(detail) => {
+                                let text = tipple_tools::format_issue_detail(&detail);
+                                let _ = writeln!(out, "{text}");
+                                self.history.push(Message::user(format!(
+                                    "Issue context:\n{text}"
+                                )));
+                            }
+                            Err(error) => {
+                                let _ = writeln!(err, "issue error: {error}");
+                            }
+                        }
+                    }
+                }
+                true
+            }
             ChatCommand::Git(args) => {
                 self.git_command(args.as_deref().unwrap_or("status"), out, err);
                 true
@@ -1066,6 +1142,10 @@ mod tests {
         assert_eq!(
             parse_chat_input("/ci watch 9 --once"),
             ChatCommand::Ci(Some("watch 9 --once".to_string()))
+        );
+        assert_eq!(
+            parse_chat_input("/issue 7"),
+            ChatCommand::Issue(Some("7".to_string()))
         );
         assert_eq!(parse_chat_input("/quit"), ChatCommand::Quit);
         assert_eq!(

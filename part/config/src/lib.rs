@@ -635,6 +635,34 @@ impl Default for CiWatchConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IssuesConfig {
+    pub provider: String,
+    pub repo: Option<String>,
+    pub github_token: Option<String>,
+    pub github_api: Option<String>,
+    pub linear_api_key: Option<String>,
+    pub linear_team_id: Option<String>,
+    pub linear_endpoint: Option<String>,
+    pub labels: Vec<String>,
+}
+
+impl Default for IssuesConfig {
+    fn default() -> Self {
+        Self {
+            provider: "github".to_string(),
+            repo: None,
+            github_token: None,
+            github_api: None,
+            linear_api_key: None,
+            linear_team_id: None,
+            linear_endpoint: None,
+            labels: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelRouteConfig {
@@ -702,6 +730,7 @@ pub struct Config {
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
+    pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
     #[serde(default)]
@@ -726,6 +755,7 @@ impl Default for Config {
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
+            issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
             keys: BTreeMap::new(),

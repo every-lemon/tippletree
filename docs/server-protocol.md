@@ -42,7 +42,8 @@ Result:
     "jobs": true,
     "pullRequests": true,
     "prReview": true,
-    "ciWatch": true
+    "ciWatch": true,
+    "issues": true
   }
 }
 ```
@@ -373,6 +374,25 @@ Notifications emitted while watching:
 - `ci/failure` — `{ sessionId, number, failing, mapped, logExcerpt }`
 - `ci/fix` — `{ sessionId, number, attempt, command, changed, commit, pushed, message }`
 - `ci/result` — `{ sessionId, report }`
+
+### `issue/list`, `issue/show`, `issue/create`, `issue/comment`, `issue/close`
+
+Issue tracker operations for GitHub Issues (authenticated `gh` or REST token)
+and Linear (API key). `provider`, `repo`, and `state` may override `[issues]`
+config.
+
+```json
+{ "id": 1, "method": "issue/list", "params": { "query": "parser", "state": "open" } }
+{ "id": 2, "method": "issue/show", "params": { "id": "42" } }
+{ "id": 3, "method": "issue/create", "params": { "title": "Parser crash", "body": "...", "labels": ["bug"] } }
+{ "id": 4, "method": "issue/comment", "params": { "id": "42", "body": "Fixed in #57" } }
+{ "id": 5, "method": "issue/close", "params": { "id": "42" } }
+```
+
+Notifications: `issue/listed`, `issue/loaded`, `issue/created`,
+`issue/commented`, and `issue/closed` carry the issue payload or message so the
+web UI can show progress. Missing credentials return a friendly error that
+names the env var or config key to set.
 
 ### `jobs/list`
 

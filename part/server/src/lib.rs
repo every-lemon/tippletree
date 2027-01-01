@@ -600,6 +600,11 @@ impl Server {
             "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
             "pr/review" => RequestOutcome::Immediate(self.pr_review(params)),
             "ci/watch" => RequestOutcome::Immediate(self.ci_watch(params)),
+            "issue/list" => RequestOutcome::Immediate(self.issue_list(params).await),
+            "issue/show" => RequestOutcome::Immediate(self.issue_show(params).await),
+            "issue/create" => RequestOutcome::Immediate(self.issue_create(params).await),
+            "issue/comment" => RequestOutcome::Immediate(self.issue_comment(params).await),
+            "issue/close" => RequestOutcome::Immediate(self.issue_close(params).await),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             other => RequestOutcome::Immediate(Err(RpcError::new(
                 -32601,
@@ -630,7 +635,8 @@ impl Server {
                 "prReview": true,
                 "attach": true,
                 "live": true,
-                "ciWatch": true
+                "ciWatch": true,
+                "issues": true
             }
         }))
     }
@@ -1458,6 +1464,131 @@ impl Server {
         .map_err(|err| RpcError::new(-32000, err))?;
         serde_json::to_value(&report)
             .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
+    }
+
+    fn issue_cwd(&self, params: &Value) -> PathBuf {
+        params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn issue_options(&self, params: &Value) -> tipple_tools::IssueTrackerOptions {
+        let mut options =
+            tipple_tools::IssueTrackerOptions::from_config(&self.options.config.issues);
+        if let Some(provider) = params.get("provider").and_then(Value::as_str) {
+            options.provider = provider.to_string();
+        }
+        if let Some(repo) = params.get("repo").and_then(Value::as_str) {
+            options.repo = Some(repo.to_string());
+        }
+        if let Some(state) = params.get("state").and_then(Value::as_str) {
+            options.state = Some(state.to_string());
+        }
+        options
+    }
+
+    async fn issue_list(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let query = params.get("query").and_then(Value::as_str);
+        let issues = tipple_tools::list_issues(&cwd, query, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "issue/listed",
+            json!({"count": issues.len(), "issues": issues}),
+        );
+        serde_json::to_value(&issues)
+            .map_err(|err| RpcError::new(-32000, format!("serialize issues: {err}")))
+    }
+
+    async fn issue_show(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let id = params
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "id is required"))?;
+        let detail = tipple_tools::get_issue(&cwd, id, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "issue/loaded",
+            json!({"id": id, "issue": detail.issue, "body": detail.body, "comments": detail.comments}),
+        );
+        serde_json::to_value(&detail)
+            .map_err(|err| RpcError::new(-32000, format!("serialize issue: {err}")))
+    }
+
+    async fn issue_create(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let title = params
+            .get("title")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "title is required"))?;
+        let body = params.get("body").and_then(Value::as_str).unwrap_or("");
+        let labels: Vec<String> = params
+            .get("labels")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let issue = tipple_tools::create_issue(&cwd, title, body, &labels, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification("issue/created", json!({"issue": issue}));
+        serde_json::to_value(&issue)
+            .map_err(|err| RpcError::new(-32000, format!("serialize issue: {err}")))
+    }
+
+    async fn issue_comment(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let id = params
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "id is required"))?;
+        let body = params
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "body is required"))?;
+        let message = tipple_tools::comment_issue(&cwd, id, body, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification("issue/commented", json!({"id": id, "message": message}));
+        Ok(json!({"id": id, "message": message}))
+    }
+
+    async fn issue_close(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let id = params
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "id is required"))?;
+        let message = tipple_tools::close_issue(&cwd, id, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification("issue/closed", json!({"id": id, "message": message}));
+        Ok(json!({"id": id, "message": message}))
     }
 
     fn workspace_diff(&self, params: Value) -> Result<Value, RpcError> {

@@ -86,6 +86,10 @@ validates the value before saving:
 | `ci_watch.poll_interval_secs`, `ci_watch.max_attempts` | integer at least 0 |
 | `ci_watch.react_to` | comma-separated check conclusions (`none` clears) |
 | `ci_watch.fix_command` | shell command (`none`/`unset` clears) |
+| `issues.provider` | `github` or `linear` |
+| `issues.repo`, `issues.linear_team_id` | repository `owner/name` or Linear team id (`none` clears) |
+| `issues.github_token`, `issues.linear_api_key` | token/key (`none` clears; stored value is redacted in output) |
+| `issues.labels` | comma-separated default labels (`none` clears) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
@@ -667,6 +671,34 @@ max_attempts = 3
 react_to = ["failure", "timed_out"]
 auto_push_fixes = true
 fix_command = "cargo fmt"
+```
+
+### `[issues]`
+
+Issue tracker integration for GitHub Issues (via an authenticated `gh`, or the
+GitHub REST API with a token) and Linear (GraphQL with an API key). The same
+operations are agent tools (`issue_list`, `issue_show`, `issue_create`,
+`issue_comment`, `issue_close`, `issue_label`, `issue_assign`), CLI commands
+(`tipple issue ...`), chat/TUI `/issue <n>`, and app-server `issue/*` methods.
+Keys are read from this config or the environment (`GITHUB_TOKEN` / `GH_TOKEN`,
+`LINEAR_API_KEY`) and are never hardcoded; `tipple config show` redacts them.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `provider` | string | `"github"` | default tracker: `github` or `linear` |
+| `repo` | string | unset | GitHub `owner/name` (defaults to the `origin` remote) |
+| `github_token` | string | unset | REST API token when `gh` is not authenticated |
+| `github_api` | string | unset | GitHub API base URL (defaults to `https://api.github.com`) |
+| `linear_api_key` | string | unset | Linear API key (or `LINEAR_API_KEY`) |
+| `linear_team_id` | string | unset | Linear team used for creating issues |
+| `linear_endpoint` | string | unset | Linear GraphQL endpoint (defaults to `https://api.linear.app/graphql`) |
+| `labels` | array of strings | `[]` | default labels added to created issues |
+
+```toml
+[issues]
+provider = "github"
+linear_team_id = "team-uuid"
+labels = ["triage"]
 ```
 
 ### `[budget]`
