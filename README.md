@@ -54,6 +54,7 @@ writes `config.toml` for you.
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
 | `tipple serve --web [--host <addr>] [--port <port>] [--token <token>]` | Serve the embedded, token-authenticated browser UI from the same app-server over HTTP/SSE (`/ui`); defaults to `127.0.0.1:8787` |
+| Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
 | `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
 | `tipple mcp list\|add\|remove\|test` | Manage MCP servers and test stdio/HTTP connections; tools register as `mcp__<server>__<tool>` under normal permissions |
 | `tipple auth set <provider> [key]` | Store a provider API key in the OS keychain or secure fallback file (prompts on a TTY) |
@@ -70,6 +71,7 @@ writes `config.toml` for you.
 | `tipple sessions diff <left> <right>` | Compare two sessions step by step (text, tool calls, tool results) with `changed`/`removed`/`added` entries, per-side token/cost headers, `--only-changes`, `--ignore-whitespace`, `--include-thinking`, `--max-chars`, `--json`, `-o file`; also app-server `session/diff` |
 | `tipple sessions list --live` / `tipple attach <id>` | List sessions hosted by running servers and attach to one from another terminal over the web bridge (live transcript/events, prompts into the same session, `/detach` leaves it running) |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
+| `tipple audit` | Audit dependencies for known vulnerabilities (`cargo audit`, `npm audit`, `pip-audit`, or a configured command), sorted by severity with fixed versions and advisory links (`--fix`, `--command`, `--json`); also the `dependency_audit` agent tool, chat/TUI `/audit`, and `[tools.audit]` config |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
 | `tipple search --semantic <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
@@ -101,6 +103,11 @@ writes `config.toml` for you.
   `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
   `/undo`, `/checkpoints`, `/copy`, `/tool`, `/export`, `/skill`, `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
+- Notifications: when a turn ends or a tool needs approval while the terminal
+  is unfocused, the TUI rings the bell and sends an OSC 777 desktop
+  notification; the settings overlay toggles notifications and their sound,
+  `tui.toml` sets `notify_command` to run a custom notifier, and
+  `tipple notify` sends the same notification from scripts.
 - Memory: `/memory` opens an overlay listing global and project memory
   entries with scope tags; press `a` to add from a prompt (`Tab` toggles
   global/project) and `d` to remove the selected entry. The settings overlay
@@ -120,6 +127,10 @@ writes `config.toml` for you.
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
+- Swarm mode: shared task board (`T-N` tasks with owner, branch, notes) and a
+  FIFO merge queue (`Q-N` items) in the state directory, driven by the
+  `swarm_board` / `swarm_queue` tools and `tipple swarm board|add|claim|done|queue|push|merge`;
+  see [docs/swarm.md](docs/swarm.md).
 - Agent teams: named teammate rosters under `[teams.<name>]` (agent type, role,
   model, turn budget) that the main agent orchestrates with `team_task` —
   teammates keep their conversation between calls — and `team_parallel`;
@@ -149,6 +160,12 @@ writes `config.toml` for you.
   `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
   results and auto-detection, optional `[tools.lint] auto_after_edit` appending
   lint issues to edit results; see [docs/quality.md](docs/quality.md).
+- Dependency audit: `tipple audit` and the `dependency_audit` tool run
+  `cargo audit`, `npm audit`, or `pip-audit` and return vulnerabilities sorted
+  by severity with fixed versions and advisory links, with `--fix` for the
+  ecosystem fixer and `[tools.audit] auto_after_edit` appending `[audit]`
+  findings when an edit touches a dependency manifest; see
+  [docs/quality.md](docs/quality.md).
 - Package manager tools: `package_projects` (manifest, manager, lockfile
   and dependency detection), `package_add`, and `package_remove` for cargo,
   npm, pnpm, yarn, uv, and pip with dry-run planning, ask-permission
@@ -159,6 +176,11 @@ writes `config.toml` for you.
   ...) and roll back restored and removed files on demand; limits and
   auto-snapshot are configurable under `[tools.snapshot]`; see
   [docs/snapshots.md](docs/snapshots.md).
+- Tool output compression: tool results over `[tools.tool_output] max_chars`
+  (default 20,000) are saved to the state directory and replaced with a
+  head/tail summary that names the stored id; the `tool_output` tool pages,
+  greps, or lists those stored results so the full text stays addressable
+  without sitting in context; see [docs/tool-output.md](docs/tool-output.md).
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
@@ -217,6 +239,8 @@ writes `config.toml` for you.
   reasoning, tool cards, highlighted code, and token/cost footer.
 - Customizable keybindings via `[keys]` in config.toml, with `tipple keys`
   listing actions/chords and `tipple keys set <action> <chord>` to remap;
+  `keys.preset` / `tipple keys preset` applies built-in `vim`, `emacs`, or
+  `chrome` profiles (individual actions still override the preset), and
   invalid entries and conflicts warn and keep the first binding.
 - Multi-session tabs with per-tab workers: `Ctrl+T` new tab, `Ctrl+W` close
   (confirming when a turn is streaming), `Alt+1..9`/`Ctrl+Tab` switch;
@@ -240,7 +264,10 @@ writes `config.toml` for you.
   `crash-*.log` report with a printed path, and `tipple doctor` lists the log
   directory and last crash.
 - Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in
-  transcript focus, copied with OSC 52 — no external clipboard tool).
+  transcript focus, copied with OSC 52 — no external clipboard tool); the
+  explain hotkey (`Ctrl+Shift+E`, `/explain [text]`, or `e` in visual mode)
+  sends selected transcript blocks, the composer draft, or the last tool
+  command to the agent in an "Explain this" prompt.
 - Five built-in themes plus custom TOML themes loaded from
   `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
   user; a starter template is written on first use; `tipple themes list` shows

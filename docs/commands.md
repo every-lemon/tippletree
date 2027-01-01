@@ -45,10 +45,13 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
-templates, and an `@`-mention context injector. Image chips show filename,
+templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
+`/explain [text]`, or `e` in visual mode) sends the selected transcript blocks,
+the composer draft, or the last tool command to the agent as an "Explain this"
+prompt. Image chips show filename,
 dimensions, and size; `Alt+Backspace` removes the last chip before sending, and
 text-only models warn and drop attachments cleanly. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -233,10 +236,17 @@ its effective chord and description; invalid or conflicting entries in
 the action and chord, rejects conflicts, and writes the mapping to `[keys]`
 in config.toml.
 
+`tipple keys preset list` prints the built-in presets — `vim`, `emacs`, and
+`chrome` — and `tipple keys preset <name>` writes `keys.preset` to config,
+clearing earlier per-action overrides; `tipple keys preset default` resets to
+the stock bindings.
+
 ```sh
 tipple keys list
 tipple keys set quit ctrl+q
 tipple keys set command_palette ctrl+shift+p
+tipple keys preset list
+tipple keys preset vim
 ```
 
 ## Logging and crash reports
@@ -818,6 +828,26 @@ Show spend and token totals from the usage ledger by day, model, and provider.
 | `--days <n>` | number of days in the daily breakdown (default 7) |
 | `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider` |
 
+## `tipple audit`
+
+Audit project dependencies for known vulnerabilities. The auditor is detected
+from the workspace: `cargo audit --json` for Cargo projects, `npm audit
+--json` for npm projects, `pip-audit --format json` for Python projects, or a
+custom command. Findings list severity, package, version, fixed version, and
+advisory link; the command exits 1 when vulnerabilities are found.
+
+| Flag | Meaning |
+| --- | --- |
+| `--fix` | run the ecosystem fixer (`npm audit fix`, `cargo audit fix`) and report its output |
+| `--command <cmd>` | override the audit command for this run |
+| `--json` | emit the result as JSON |
+
+```sh
+tipple audit
+tipple audit --json
+tipple audit --fix
+```
+
 ## `tipple skills`
 
 `tipple skills` or `tipple skills list` lists loaded skills with name,
@@ -1114,6 +1144,27 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
+## `tipple swarm`
+
+Shared task board and merge queue for parallel agents (see
+[swarm.md](swarm.md)).
+
+```sh
+tipple swarm add "port the config loader" --owner alice
+tipple swarm board [--json]
+tipple swarm next
+tipple swarm claim T-1 --owner bob [--force]
+tipple swarm done T-1 [--notes "tests green"]
+tipple swarm release T-1
+tipple swarm queue [--json]
+tipple swarm push agent/alice-parser --task T-1 --owner alice
+tipple swarm merge [--once]
+tipple swarm cancel Q-2
+```
+
+`merge` runs `git merge --no-ff --no-edit <branch>` for the head of the queue
+in the current checkout, marks the item merged, and aborts plus records the
+failure on a conflict.
 ## `tipple team`
 
 Inspect configured agent teams, then run an agent as their orchestrator.
@@ -1164,6 +1215,20 @@ tipple safeguard egress check curl -d @.env https://api.github.com/x
 tipple safeguard egress check scp notes.txt user@unknown.example:/tmp/
 tipple safeguard egress check --url https://unknown-host.example/page
 tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
+```
+
+## `tipple notify`
+
+Send a terminal notification from a script, hook, or shell prompt: writes the
+OSC 777 notification sequence followed by a bell to stdout when stdout is a
+terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
+notification title (default `TippleTree`), `--no-bell` skips the bell, and
+`TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
+`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set.
+
+```sh
+tipple notify "build finished"
+tipple notify --title Deploy --no-bell "staging is green"
 ```
 
 ## Related docs

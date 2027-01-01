@@ -29,6 +29,7 @@ Commands:
   /issue <n> | /issue list [query] | /issue create <title> load, list, or create tracker issues
   /commit [message] scan staged changes for secrets, then commit
   /commit-style   learn the repo's commit message style and suggest a subject
+  /audit [--fix] [command] audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -56,6 +57,7 @@ pub enum ChatCommand {
     Issue(Option<String>),
     Commit(Option<String>),
     CommitStyle(Option<String>),
+    Audit(Option<String>),
     Sessions,
     Subagents,
     Resume(Option<String>),
@@ -91,6 +93,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "issue" | "issues" => ChatCommand::Issue(arg),
         "commit" => ChatCommand::Commit(arg),
         "commit-style" | "style" => ChatCommand::CommitStyle(arg),
+        "audit" => ChatCommand::Audit(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
@@ -986,6 +989,61 @@ impl ChatRuntime {
                 }
                 true
             }
+            ChatCommand::Audit(raw) => {
+                let raw = raw.unwrap_or_default();
+                let tokens: Vec<&str> = raw.split_whitespace().collect();
+                let timeout = self.config.tools.audit.timeout;
+                if tokens.iter().any(|token| *token == "--fix") {
+                    match tipple_tools::audit::run_audit_fix(&self.cwd, timeout).await {
+                        Ok(value) => {
+                            let text = tipple_tools::audit::format_audit_fix(&value);
+                            if value
+                                .get("ok")
+                                .and_then(serde_json::Value::as_bool)
+                                .unwrap_or(false)
+                            {
+                                let _ = writeln!(out, "{text}");
+                            } else {
+                                let _ = writeln!(err, "{text}");
+                            }
+                        }
+                        Err(error) => {
+                            let _ = writeln!(err, "audit error: {error}");
+                        }
+                    }
+                    return true;
+                }
+                let override_command = if tokens.is_empty() {
+                    None
+                } else {
+                    Some(tokens.join(" "))
+                };
+                let command = override_command.or_else(|| {
+                    if self.config.tools.audit.command.trim().is_empty() {
+                        None
+                    } else {
+                        Some(self.config.tools.audit.command.clone())
+                    }
+                });
+                match tipple_tools::audit::run_audit(&self.cwd, command.as_deref(), timeout).await {
+                    Ok(value) => {
+                        let text = tipple_tools::audit::format_audit_report(&value);
+                        if value
+                            .get("ok")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false)
+                        {
+                            let _ = writeln!(out, "{text}");
+                        } else {
+                            let _ = writeln!(err, "{text}");
+                        }
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "audit error: {error}");
+                    }
+                }
+                true
+            }
             ChatCommand::Git(args) => {
                 self.git_command(args.as_deref().unwrap_or("status"), out, err);
                 true
@@ -1250,6 +1308,11 @@ mod tests {
             parse_chat_input("/issue 7"),
             ChatCommand::Issue(Some("7".to_string()))
         );
+        assert_eq!(
+            parse_chat_input("/audit --fix"),
+            ChatCommand::Audit(Some("--fix".to_string()))
+        );
+        assert_eq!(parse_chat_input("/audit"), ChatCommand::Audit(None));
         assert_eq!(parse_chat_input("/quit"), ChatCommand::Quit);
         assert_eq!(
             parse_chat_input("/bogus"),

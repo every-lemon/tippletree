@@ -109,6 +109,9 @@ Built-in tools registered in `ToolRegistry`:
 - Language servers: `lsp` (generic LSP client for TypeScript, Python, Go, and Rust servers with diagnostics, hover, definition, and document symbols; edited non-Rust files get LSP diagnostics appended to the tool result)
 - Packages: `package_projects`, `package_add`, and `package_remove` for cargo, npm, pnpm, yarn, uv, and pip with lockfile snapshots and rollback
 - Planning: `todo`
+- Output: `tool_output` (reads, searches, and lists stored copies of tool
+  results the loop compressed because they exceeded the `[tools.tool_output]`
+  character budget; see [tool-output.md](tool-output.md))
 - Delegation: `task` (subagents, registered by the loop)
 - MCP tools loaded dynamically from configured servers
 
@@ -117,6 +120,11 @@ Permissions resolve through sandbox rules and config, with per-tool defaults.
 mutating tools capture checkpoints before execution.
 
 ## Sessions
+
+Tool results larger than the `[tools.tool_output]` budget are saved under the
+`tool-output` state directory and replaced by a head/tail summary carrying the
+stored id, so the model can page the original back in through `tool_output`
+without the full text occupying context.
 
 Sessions live as JSONL files under the state directory. Each file starts with
 metadata (`id`, timestamps, cwd, model, parent id, optional title) followed by
