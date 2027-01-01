@@ -152,6 +152,7 @@ async fn recording_round_trips_through_replay() {
     let mut registry = tipple_tools::ToolRegistry::with_sandbox(Arc::new(
         tipple_sandbox::Sandbox::new(cwd.clone()),
     ));
+    registry.set_default_permission(Permission::Allow);
     registry.register(recorder.tool(Arc::new(EchoTool)));
     let agent = AgentLoop::new(
         recorder.provider(provider),
