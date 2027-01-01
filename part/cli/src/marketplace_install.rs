@@ -98,6 +98,8 @@ fn safe_archive_path(path: &Path) -> bool {
         .all(|component| matches!(component, Component::Normal(_)))
 }
 
+const MAX_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
+
 pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|err| format!("cannot create {}: {err}", dest.display()))?;
     let reader: Box<dyn Read + '_> = if gzipped {
@@ -109,6 +111,7 @@ pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), St
     let entries = archive
         .entries()
         .map_err(|err| format!("cannot read marketplace archive: {err}"))?;
+    let mut total: u64 = 0;
     for entry in entries {
         let mut entry = entry.map_err(|err| format!("cannot read marketplace archive: {err}"))?;
         let path = entry
@@ -130,6 +133,12 @@ pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), St
         }
         if !entry_type.is_file() {
             continue;
+        }
+        total = total.saturating_add(entry.size());
+        if total > MAX_UNPACKED_BYTES {
+            return Err(format!(
+                "marketplace archive exceeds the {MAX_UNPACKED_BYTES} byte limit"
+            ));
         }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
@@ -343,6 +352,26 @@ mod tests {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
         encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn unpack_archive_rejects_an_oversized_entry() {
+        let root = temp_root("oversized");
+        let dest = root.join("out");
+        let mut header = tar::Header::new_gnu();
+        header.set_size(MAX_UNPACKED_BYTES + 1);
+        header.set_mode(0o644);
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_path("plugin/plugin.toml").unwrap();
+        header.set_cksum();
+        let mut tar_bytes = header.as_bytes().to_vec();
+        tar_bytes.extend_from_slice(&[0u8; 1024]);
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        let archive = encoder.finish().unwrap();
+        let err = unpack_archive(&archive, &dest, true).unwrap_err();
+        assert!(err.contains("exceeds"), "{err}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn write_archive(root: &Path, name: &str, version: &str, prefix: &str) -> (PathBuf, String) {

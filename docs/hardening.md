@@ -26,6 +26,7 @@ Long-session resource growth is checked by a scheduled workflow:
 
 - The web dashboard server reads request lines and headers through the bounded line reader, closing the connection as soon as a line passes 16 KiB instead of buffering to the next newline, and rejects bodies over 32 MiB.
 - The app-server accepts NDJSON lines and Content-Length frames up to 64 KiB per header line and 16 MiB per frame. Oversized input returns an `InvalidData` I/O error instead of allocating an unbounded buffer.
+- Updater and marketplace `.tar.gz` extraction rejects any archive whose inflated entries exceed 256 MiB (per entry for the updater binary, total for marketplace plugins) before unpacking them.
 - The debug adapter (DAP) client reads header lines through the bounded line reader and rejects a `Content-Length` over 16 MiB, matching the LSP client, instead of allocating a buffer of any declared size.
 - The provider event-stream decoder rejects frame declarations larger than 16 MiB, clears malformed buffers, and caps partial buffer accumulation.
 - The SSE parser caps a partial unterminated line buffer at 16 MiB and accumulated event data at 8 MiB, dropping oversized malformed events and recovering on the next frame.
