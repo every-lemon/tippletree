@@ -426,6 +426,7 @@ markdown answer.
 ## Documentation
 
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
+- [docs/examples.md](docs/examples.md) — ready-made TIPPLE.md, agents, commands, skills, env recipes, hooks, and a fully commented config.toml under [examples/](examples/README.md)
 - [docs/reference/cli.md](docs/reference/cli.md) — generated CLI, tool, and slash-command reference (`tipple docs generate`, checked with `tipple docs check`)
 - `tipple docs site` — build a browsable static HTML site from these docs (`--out site`)
 - [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format

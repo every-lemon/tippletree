@@ -37,6 +37,10 @@ tipple init --global
 tipple init --force
 ```
 
+Ready-made templates covering the same files, plus agents, commands, snippets,
+and a fully commented `config.toml`, live in `examples/` of the repository;
+see [examples.md](examples.md).
+
 ## `tipple migrate`
 
 Import instruction files and settings from Claude Code (`CLAUDE.md`,

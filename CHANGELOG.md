@@ -4,6 +4,13 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Ready-made examples under `examples/`: a sample `TIPPLE.md`, `.tippletree/`
+  environment recipes, agents, commands, a skill, a prompt snippet, a review
+  checklist in `.tipple/review.md`, shell-hook and hook-script snippets, a
+  custom theme, and a fully commented `config.toml` listing every section and
+  key with its default; documented in docs/examples.md, linked from README and
+  the related docs pages, and `tipple init` prints where to find them.
+
 ### CLI
 
 - Changelog generation: `tipple changelog` reads git history and renders a
