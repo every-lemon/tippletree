@@ -729,6 +729,41 @@ tipple protect main --json
 
 Chat has `/protect [branch]`. The app-server exposes `protection/check` with a
 `protection/checked` notification.
+## `tipple changelog`
+
+Generate a changelog section from git history. Subjects in the repository's
+`Added for ...`, `Changed for ...`, `Fixed for ...`, `Removed for ...` style,
+conventional-commit prefixes (`feat:`, `fix:`, `docs:`, ...), and plain verbs
+are grouped under `### Added`, `### Changed`, `### Fixed`, and `### Removed`
+headings; a trailing `(#123)` becomes a pull request link when a repository URL
+is known. Merge commits are skipped unless `--include-merges` is passed, and
+duplicate summaries are listed once.
+
+The range defaults to the newest tag reachable from `HEAD` up to `HEAD`, or the
+whole history when the repository has no tags.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple changelog` | print the section for the latest tag..HEAD as `Unreleased` |
+| `tipple changelog --from <ref> --to <ref>` | pick the commit range explicitly |
+| `tipple changelog --version <version>` | use a version heading instead of `Unreleased` |
+| `tipple changelog --date <YYYY-MM-DD>` | set the release date shown in the heading (defaults to today) |
+| `tipple changelog --include-merges` | include merge commits |
+| `tipple changelog --repo-url <url>` | base URL for pull request links |
+| `tipple changelog --write` | prepend the section to the configured changelog file |
+| `tipple changelog --output <path>` | prepend the section to this file instead of printing it |
+| `tipple changelog --json` | emit the section, range, and parsed commits as JSON |
+
+```sh
+tipple changelog
+tipple changelog --version 0.1.0 --date 2027-01-01 --write
+tipple changelog --from v0.0.1 --to HEAD --json > section.json
+```
+
+`--write` and `--output` are idempotent for an `Unreleased` section: the
+existing `## Unreleased` block is replaced in place, while a versioned section
+is inserted under the `# Changelog` title. The file defaults to `CHANGELOG.md`
+and is set with `[changelog] file`.
 
 ## `tipple git <args>`
 

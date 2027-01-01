@@ -440,6 +440,28 @@ pub struct ProtectArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ChangelogArgs {
+    #[arg(long, help = "Start of the commit range (defaults to the latest tag)")]
+    pub from: Option<String>,
+    #[arg(long, help = "End of the commit range (defaults to HEAD)")]
+    pub to: Option<String>,
+    #[arg(long, help = "Version heading (defaults to Unreleased)")]
+    pub version: Option<String>,
+    #[arg(long, help = "Release date shown in the heading")]
+    pub date: Option<String>,
+    #[arg(long, help = "Include merge commits")]
+    pub include_merges: bool,
+    #[arg(long, help = "Base repository URL for pull request links")]
+    pub repo_url: Option<String>,
+    #[arg(long, help = "Prepend the section to the configured changelog file")]
+    pub write: bool,
+    #[arg(long, help = "Prepend the section to this file instead of printing it")]
+    pub output: Option<PathBuf>,
+    #[arg(long, help = "Emit the section as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct CiArgs {
     #[command(subcommand)]
     pub action: CiAction,
@@ -1507,6 +1529,8 @@ pub enum Command {
     Signing(SigningArgs),
     #[command(about = "Check GitHub branch protection for the current branch")]
     Protect(ProtectArgs),
+    #[command(about = "Generate a changelog section from git commits")]
+    Changelog(ChangelogArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "Show cost analytics: spend, tokens, and models over time")]
@@ -3040,6 +3064,60 @@ fn protect_command(args: ProtectArgs, cwd: Option<PathBuf>) -> Output {
         },
         Ok(status) => Output::ok(tipple_tools::format_protection(&status)),
         Err(err) => Output::error(format!("tipple protect: {err}")),
+    }
+}
+
+fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let mut options = tipple_tools::ChangelogOptions::from_config(&config.changelog);
+    options.from = args.from.clone().or(options.from);
+    options.to = args.to.clone().or(options.to);
+    options.version = args.version.clone().or(options.version);
+    options.date = args.date.clone().or(options.date);
+    options.repo_url = args.repo_url.clone().or(options.repo_url);
+    options.include_merges = args.include_merges;
+    let write_path = match &args.output {
+        Some(path) => Some(path.clone()),
+        None if args.write => Some(directory.join(&options.file)),
+        None => None,
+    };
+    let written = match write_path {
+        Some(path) => {
+            options.file = path.to_string_lossy().into_owned();
+            match tipple_tools::write_changelog(&directory, &options) {
+                Ok(written) => Some(written),
+                Err(err) => return Output::error(format!("tipple changelog: {err}")),
+            }
+        }
+        None => None,
+    };
+    let section = match &written {
+        Some((section, _)) => section.clone(),
+        None => match tipple_tools::build_changelog(&directory, &options) {
+            Ok(section) => section,
+            Err(err) => return Output::error(format!("tipple changelog: {err}")),
+        },
+    };
+    if args.json {
+        return match serde_json::to_string_pretty(&section) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple changelog: {err}")),
+        };
+    }
+    match written {
+        Some((_, path)) => Output::ok(format!(
+            "{}\nwrote {} ({} commits from {})",
+            section.markdown.trim_end(),
+            path.display(),
+            section.commits.len(),
+            section.range
+        )),
+        None => Output::ok(section.markdown),
     }
 }
 
@@ -6620,6 +6698,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Commit(args)) => commit_command(args, cli.cwd.clone()),
         Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
+        Some(Command::Changelog(args)) => changelog_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
@@ -7760,6 +7839,53 @@ mod tests {
         {
             Some(Command::Commit(args)) => assert!(args.scan_only),
             _ => panic!("expected commit"),
+        }
+    }
+
+    #[test]
+    fn changelog_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "changelog",
+            "--from",
+            "v0.1.0",
+            "--version",
+            "0.2.0",
+            "--date",
+            "2027-01-01",
+            "--write",
+            "--json",
+        ])
+        .expect("parse changelog")
+        .command
+        {
+            Some(Command::Changelog(args)) => {
+                assert_eq!(args.from.as_deref(), Some("v0.1.0"));
+                assert_eq!(args.version.as_deref(), Some("0.2.0"));
+                assert_eq!(args.date.as_deref(), Some("2027-01-01"));
+                assert!(args.write);
+                assert!(args.json);
+                assert!(!args.include_merges);
+                assert!(args.output.is_none());
+            }
+            _ => panic!("expected changelog"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "changelog",
+            "--include-merges",
+            "--output",
+            "out.md",
+        ])
+        .expect("parse changelog output")
+        .command
+        {
+            Some(Command::Changelog(args)) => {
+                assert!(args.include_merges);
+                assert_eq!(args.output.as_deref(), Some(Path::new("out.md")));
+                assert!(!args.write);
+            }
+            _ => panic!("expected changelog"),
         }
     }
 

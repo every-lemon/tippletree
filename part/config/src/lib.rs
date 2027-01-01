@@ -1070,6 +1070,22 @@ impl Default for ApprovalPushConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ChangelogConfig {
+    pub file: String,
+    pub repo_url: Option<String>,
+}
+
+impl Default for ChangelogConfig {
+    fn default() -> Self {
+        Self {
+            file: "CHANGELOG.md".to_string(),
+            repo_url: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
     pub repo: Option<String>,
@@ -1307,6 +1323,7 @@ pub struct Config {
     pub ci_watch: CiWatchConfig,
     pub commit: CommitConfig,
     pub approval_push: ApprovalPushConfig,
+    pub changelog: ChangelogConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
@@ -1343,6 +1360,7 @@ impl Default for Config {
             ci_watch: CiWatchConfig::default(),
             commit: CommitConfig::default(),
             approval_push: ApprovalPushConfig::default(),
+            changelog: ChangelogConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
