@@ -43,7 +43,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. Image chips show filename,
@@ -269,7 +269,9 @@ The first run writes a starter template to
 `$XDG_CONFIG_HOME/tippletree/themes/template.toml.example` so the full token
 list is discoverable. Copy it to `<name>.toml`, edit the hex colours, and pick
 the new theme with `/theme <name>`, the command palette, the settings overlay,
-`--theme <name>`, or `[general] theme`.
+`--theme <name>`, or `[general] theme`. In the TUI, `/theme editor` opens an
+overlay that edits the same tokens with live preview and saves the file for
+you.
 
 ## `tipple run --long`
 
@@ -901,6 +903,24 @@ tipple snapshot list
 tipple snapshot restore 19a1b2c3-1234-00 --cwd .
 ```
 
+## `tipple bisect`
+
+Bisect git history in throwaway worktrees to find the commit that introduced a
+failure; see [bisect.md](bisect.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--test <cmd>` | shell command that exits non-zero on the failing commit |
+| `--good <rev>` | known good revision (auto-searched when omitted) |
+| `--bad <rev>` | known bad revision (default `HEAD`) |
+| `--max-steps <n>` | maximum commits tested (default 20) |
+| `--timeout-ms <n>` | per-commit timeout in milliseconds |
+| `--json` | print the structured result as JSON |
+
+```sh
+tipple bisect --test "cargo test" --good HEAD~10
+```
+
 ## `tipple doctor`
 
 Diagnose config, providers, state directory, sandbox, configured budget caps,
@@ -945,6 +965,21 @@ Invalid edits keep the previous config and report the error.
 
 See [configuration.md](configuration.md) for the full list of settable keys
 and validation rules.
+
+## `tipple env`
+
+List, show, or run environment recipes from `.tippletree/env.md`.
+
+```sh
+tipple env list
+tipple env show test
+tipple env run test
+tipple env run test --dry-run
+```
+
+`run` executes each recipe step with `bash -lc` in the workspace, printing
+output and stopping at the first failing step. `--dry-run` only prints the
+commands. See [env.md](env.md) for the file format.
 
 ## `tipple update [--check]`
 
@@ -1028,11 +1063,26 @@ tipple safeguard log --tail 50
 ```
 
 `status` prints the mode, authorized-security-testing flag, exempt hosts,
-audit log path, and block/confirm/override counts. `check` classifies a
-shell command by default (`--prompt` treats the text as a user prompt) and
-exits `0` when allowed or `2` when blocked or confirmation is required;
-`--json` prints the decision payload. `log` shows the newest audit entries
-from `<state dir>/safeguard/audit.jsonl`.
+audit log path, block/confirm/override/allow counts, and the egress policy
+summary. `check` classifies a shell command by default (`--prompt` treats
+the text as a user prompt) and exits `0` when allowed or `2` when blocked or
+confirmation is required; `--json` prints the decision payload. `log` shows
+the newest audit entries from `<state dir>/safeguard/audit.jsonl`.
+
+### `tipple safeguard egress check`
+
+Classify outbound data transfers against `[safeguard.egress]` (curl/wget
+uploads, scp, rsync, nc, ssh, git push, package publishes, aws s3, stdin
+pipelines) or a URL fetch destination. Prints the rule, destination host,
+byte count, and files; exits `0` for allow, `2` for confirmation or block.
+See [safeguard.md](safeguard.md#network-egress).
+
+```sh
+tipple safeguard egress check curl -d @.env https://api.github.com/x
+tipple safeguard egress check scp notes.txt user@unknown.example:/tmp/
+tipple safeguard egress check --url https://unknown-host.example/page
+tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
+```
 
 ## Related docs
 

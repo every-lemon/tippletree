@@ -1,5 +1,6 @@
 pub mod ast;
 pub mod auto_pr;
+pub mod bisect;
 pub mod builtins;
 pub mod checkpoint;
 pub mod ci_watch;
@@ -10,6 +11,7 @@ pub mod git_ops;
 pub mod issues;
 pub mod lsp_support;
 pub mod mcp;
+pub mod packages;
 pub mod pr_review;
 pub mod quality;
 pub mod registry;

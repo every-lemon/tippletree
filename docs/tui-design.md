@@ -51,7 +51,7 @@ with the middle band split horizontally when the side panel is open:
 | Composer (input bar) | Below transcript, above status | Multiline prompt editor, slash-command and `@`-mention completion, model pill | 1–8 rows, auto-grows, drag-resizable |
 | Side panel | Right column, toggled | Files tree, working Diff viewer, Todo list, Usage/cost | Default 38 cols, clamped 24–50% of width, drag-resizable, hidden under 100 cols |
 | Status bar | Bottom, last row | Run state + spinner, active model, cwd, git branch, token/cost counters, key hint | 1 row, fixed |
-| Overlays | Centered modal | Model switcher, command palette, session list, help, theme picker, approval/question dialogs | 60–80% of screen, capped 80×24 |
+| Overlays | Centered modal | Model switcher, command palette, session list, help, theme picker and theme editor, approval/question dialogs | 60–80% of screen, capped 80×24 |
 
 ### Responsive rules
 
