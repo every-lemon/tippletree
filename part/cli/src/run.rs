@@ -237,6 +237,7 @@ pub async fn stream_agent_with_history(
         json,
         verbose,
         session,
+        None,
         Cancellation::new(),
         out,
         err,
@@ -254,6 +255,7 @@ pub async fn stream_agent_with_history_cancel(
     json: bool,
     verbose: bool,
     session: Option<Arc<tipple_session::Session>>,
+    mcp_config: Option<Config>,
     cancel: Cancellation,
     out: &mut dyn Write,
     err: &mut dyn Write,
@@ -262,6 +264,9 @@ pub async fn stream_agent_with_history_cancel(
     let mut agent = AgentLoop::new(provider, tools, config, cwd);
     if let Some(session) = session {
         agent = agent.with_session(session);
+    }
+    if let Some(mcp_config) = mcp_config {
+        agent = agent.with_mcp_config(mcp_config);
     }
     history.push(Message::user(prompt));
     let (mut rx, handle) = agent.run_in_background(history, cancel);

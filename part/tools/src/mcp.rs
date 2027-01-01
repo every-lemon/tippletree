@@ -119,7 +119,7 @@ impl McpClient {
         config: &McpServerConfig,
         timeout: Duration,
     ) -> Result<Arc<Self>, McpError> {
-        if config.transport.trim().eq_ignore_ascii_case("http") {
+        if config.is_http() {
             return Self::connect_http(name, config, timeout).await;
         }
         if config.command.trim().is_empty() {
@@ -907,7 +907,11 @@ pub async fn load_mcp_servers(
         if !server.enabled {
             continue;
         }
-        match McpClient::connect(name, server, timeout).await {
+        let server_timeout = server
+            .timeout_ms
+            .map(Duration::from_millis)
+            .unwrap_or(timeout);
+        match McpClient::connect(name, server, server_timeout).await {
             Ok(client) => match client.list_tools().await {
                 Ok(tools) => {
                     for definition in tools {
@@ -917,7 +921,7 @@ pub async fn load_mcp_servers(
                             name.clone(),
                             definition,
                             client.clone(),
-                            timeout,
+                            server_timeout,
                         )));
                     }
                     let resource_tool = format!("mcp__{name}__read_resource");
@@ -925,7 +929,7 @@ pub async fn load_mcp_servers(
                     registry.register_dynamic(Arc::new(McpResourceTool::new(
                         name.clone(),
                         client.clone(),
-                        timeout,
+                        server_timeout,
                     )));
                     if let Ok(resources) = client.list_resources().await {
                         if !resources.is_empty() {

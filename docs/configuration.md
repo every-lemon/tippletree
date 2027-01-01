@@ -281,20 +281,33 @@ timeout = 5000
 permission = "allow"
 ```
 
-### `[mcp.servers.<name>]`
+### `[mcp.<name>]`
+
+MCP servers are keyed by name directly under `[mcp]` (the older
+`[mcp.servers.<name>]` layout is still accepted). See [mcp.md](mcp.md) for the
+full MCP guide and CLI commands.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `command` | string | `""` | executable used to start the MCP server |
+| `command` | string | `""` | executable used to start a stdio MCP server |
 | `args` | array of strings | `[]` | arguments for the command |
 | `env` | table of strings | `{}` | extra environment for the server process |
+| `url` | string | `""` | endpoint for a streamable HTTP MCP server |
+| `headers` | table of strings | `{}` | extra HTTP request headers |
+| `bearer_token` | string | unset | optional Authorization Bearer token for HTTP |
+| `transport` | string | inferred | `stdio`, `http`, or `streamable-http` |
+| `timeout_ms` | integer | unset | per-server request timeout |
 | `enabled` | bool | `true` | set to `false` to keep the entry but skip it |
 
 ```toml
-[mcp.servers.docs]
+[mcp.docs]
 command = "npx"
 args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
 enabled = true
+
+[mcp.remote]
+url = "https://mcp.example.test/mcp"
+headers = { Authorization = "Bearer ..." }
 ```
 
 ### Hooks: `[[hooks.entries]]`

@@ -15,6 +15,7 @@ fn send(value: &Value) {
 }
 
 fn main() {
+    let malformed = std::env::args().any(|arg| arg == "--malformed");
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let line = match line {
@@ -33,6 +34,12 @@ fn main() {
         let method = message.get("method").and_then(Value::as_str).unwrap_or("");
         match method {
             "initialize" => {
+                if malformed {
+                    let mut stdout = io::stdout();
+                    let _ = writeln!(stdout, "this is not json-rpc");
+                    let _ = stdout.flush();
+                    continue;
+                }
                 let requested = message
                     .pointer("/params/protocolVersion")
                     .and_then(Value::as_str)
