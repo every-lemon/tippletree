@@ -497,6 +497,27 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             spent_micros: crate::usage::micros(spent_usd),
             cap_micros: crate::usage::micros(cap_usd),
         }],
+        AgentEvent::LongSessionUpdate {
+            status,
+            tick,
+            started_at_ms: _,
+            min_end_at_ms,
+            max_end_at_ms,
+            total_cost_usd,
+            report_path,
+        } => {
+            let now = tipple_loop::now_ms();
+            vec![AppEvent::LongSessionUpdate {
+                status,
+                tick,
+                remaining_secs: max_end_at_ms.saturating_sub(now) / 1000,
+                min_remaining_secs: min_end_at_ms.saturating_sub(now) / 1000,
+                cost_micros: total_cost_usd
+                    .map(|cost| (cost * 1_000_000.0) as u64)
+                    .unwrap_or(0),
+                report_path,
+            }]
+        }
         AgentEvent::ProviderWait {
             provider,
             reason,
@@ -560,7 +581,8 @@ fn subagent_text(event: &AgentEvent) -> String {
         | AgentEvent::ModelFallback { .. }
         | AgentEvent::AutoContinue { .. }
         | AgentEvent::BudgetWarning { .. }
-        | AgentEvent::BudgetExceeded { .. } => String::new(),
+        | AgentEvent::BudgetExceeded { .. }
+        | AgentEvent::LongSessionUpdate { .. } => String::new(),
     }
 }
 
@@ -747,16 +769,61 @@ impl Worker {
                 return None;
             }
         };
+        let tools = self.agent_tools(&self.agent);
+        let mut loop_config = self
+            .agent_loop_config(&self.agent, tools.as_ref())
+            .with_agent_mode(self.agent.clone());
+        let cancellation = Cancellation::new();
+        if self.config.long_session.enabled {
+            let mut long_config = self.config.long_session.clone();
+            long_config.enabled = true;
+            loop_config = loop_config.with_max_turns(long_config.max_turns_per_tick.max(1));
+            let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+                .with_mcp_config(self.config.clone());
+            let (sink, events) = mpsc::unbounded_channel();
+            let session_id = self
+                .session
+                .as_ref()
+                .map(|session| session.id().to_string())
+                .unwrap_or_else(|| format!("long-{}", tipple_loop::now_ms()));
+            let options = tipple_loop::LongSessionOptions {
+                session_id,
+                goal: text.clone(),
+                prompt: text,
+                config: long_config,
+                state_dir: None,
+                session: None,
+            };
+            let history = self.history.clone();
+            let cancel = cancellation.clone();
+            let handle = tokio::spawn(async move {
+                let outcome =
+                    tipple_loop::run_long_session(agent, history, options, sink, cancel).await;
+                outcome.last_outcome.unwrap_or_else(|| LoopOutcome {
+                    messages: outcome.history,
+                    usage: Default::default(),
+                    cost_usd: Some(outcome.state.total_cost_usd),
+                    turns: 0,
+                    stop_reason: tipple_provider::StopReason::EndTurn,
+                    permission_required: None,
+                    session_id: Some(outcome.state.session_id),
+                })
+            });
+            self.emit(AppEvent::MessageStarted(Role::Assistant));
+            return Some((
+                ActiveTurn {
+                    events,
+                    handle,
+                    history_len: self.history.len(),
+                },
+                cancellation,
+            ));
+        }
         let user_message = Message::user(text);
         self.append_message(&user_message);
         self.history.push(user_message);
-        let tools = self.agent_tools(&self.agent);
-        let loop_config = self
-            .agent_loop_config(&self.agent, tools.as_ref())
-            .with_agent_mode(self.agent.clone());
         let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
             .with_mcp_config(self.config.clone());
-        let cancellation = Cancellation::new();
         let (events, handle) =
             agent.run_in_background(self.history.clone(), cancellation.clone());
         self.emit(AppEvent::MessageStarted(Role::Assistant));

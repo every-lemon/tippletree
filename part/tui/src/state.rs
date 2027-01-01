@@ -326,6 +326,16 @@ pub struct CopyBlock {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LongSessionView {
+    pub status: String,
+    pub tick: usize,
+    pub remaining_secs: u64,
+    pub min_remaining_secs: u64,
+    pub cost_micros: u64,
+    pub report_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalPrompt {
     pub request_id: u64,
     pub tool: String,
@@ -822,6 +832,14 @@ pub enum AppEvent {
     Info(String),
     PermissionRequested { request_id: u64, tool: String, input: String },
     ReviewRequested { request_id: u64, change: tipple_tools::PendingChange },
+    LongSessionUpdate {
+        status: String,
+        tick: usize,
+        remaining_secs: u64,
+        min_remaining_secs: u64,
+        cost_micros: u64,
+        report_path: Option<String>,
+    },
     SessionChanged { id: String },
     SessionsLoaded(Vec<SessionEntry>),
     SessionRestored { id: String, messages: Vec<RestoredMessage>, tokens: u64, cost_micros: u64 },
@@ -959,6 +977,7 @@ pub struct TuiState {
     pub theme_name: String,
     pub approval: Option<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
+    pub long_session: Option<LongSessionView>,
     pub session_id: String,
     pub session_picker: Option<SessionPicker>,
     pub sessions: Vec<SessionEntry>,
@@ -1090,6 +1109,7 @@ impl TuiState {
             theme_name: "dark".to_string(),
             approval: None,
             review: None,
+            long_session: None,
             session_id: String::new(),
             session_picker: None,
             sessions: Vec::new(),
@@ -2358,6 +2378,34 @@ impl TuiState {
             AppEvent::ReviewRequested { request_id, change } => {
                 self.review = Some(ReviewPrompt::new(request_id, change));
                 self.status = Status::Streaming;
+            }
+            AppEvent::LongSessionUpdate {
+                status,
+                tick,
+                remaining_secs,
+                min_remaining_secs,
+                cost_micros,
+                report_path,
+            } => {
+                self.long_session = Some(LongSessionView {
+                    status: status.clone(),
+                    tick,
+                    remaining_secs,
+                    min_remaining_secs,
+                    cost_micros,
+                    report_path: report_path.clone(),
+                });
+                if status == "finished" && report_path.is_some() {
+                    self.messages.push(Message::new(
+                        Role::System,
+                        format!(
+                            "long session finished · {} tick(s) · report {}",
+                            tick,
+                            report_path.unwrap_or_default()
+                        ),
+                    ));
+                    self.scroll_from_bottom = 0;
+                }
             }
             AppEvent::SessionChanged { id } => {
                 self.session_id = id;

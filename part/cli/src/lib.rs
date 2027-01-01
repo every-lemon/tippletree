@@ -97,6 +97,24 @@ pub struct RunArgs {
     pub resume: Option<String>,
     #[arg(long, help = "With --resume, drop the last N user turn(s) before running")]
     pub rewind: Option<usize>,
+    #[arg(long, help = "Run as a bounded autonomous long session")]
+    pub long: bool,
+    #[arg(long, value_name = "START", help = "Long session start: now, HH:MM, or in 30m")]
+    pub start_at: Option<String>,
+    #[arg(long, value_name = "SECS", help = "Minimum long session duration")]
+    pub min_duration: Option<u64>,
+    #[arg(long, value_name = "SECS", help = "Maximum long session duration")]
+    pub max_duration: Option<u64>,
+    #[arg(long, value_name = "SECS", help = "Long session tick cadence")]
+    pub tick_secs: Option<u64>,
+    #[arg(long, value_name = "SECS", help = "Long session check-in interval")]
+    pub check_in_secs: Option<u64>,
+    #[arg(long, value_name = "USD", help = "Per-tick long session budget cap")]
+    pub turn_budget: Option<f64>,
+    #[arg(long, value_name = "USD", help = "Total long session budget cap")]
+    pub total_budget: Option<f64>,
+    #[arg(long, value_name = "GOAL", help = "Long session goal")]
+    pub goal: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -152,6 +170,11 @@ pub enum SessionsAction {
     Import {
         #[arg(help = "Path to an exported JSON file")]
         file: PathBuf,
+    },
+    #[command(about = "Resume an interrupted long session")]
+    Long {
+        #[arg(help = "Long session id")]
+        id: String,
     },
     #[command(about = "Delete sessions older than a number of days")]
     Prune {
@@ -877,20 +900,72 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         }
         Err(_) => None,
     };
-    let code = stream_agent_with_history(
-        provider,
-        tools,
-        loop_config,
-        cwd,
-        history,
-        prompt,
-        args.json,
-        args.verbose,
-        session,
-        &mut stdout,
-        &mut stderr,
-    )
-    .await;
+    let code = if args.long {
+        let mut long_config = config.long_session.clone();
+        long_config.enabled = true;
+        if let Some(value) = &args.start_at {
+            long_config.start_at = value.clone();
+        }
+        if let Some(value) = args.min_duration {
+            long_config.min_duration_secs = value;
+        }
+        if let Some(value) = args.max_duration {
+            long_config.max_duration_secs = value;
+        }
+        if let Some(value) = args.tick_secs {
+            long_config.tick_secs = value;
+        }
+        if let Some(value) = args.check_in_secs {
+            long_config.check_in_every_secs = value;
+        }
+        if let Some(value) = args.turn_budget {
+            long_config.turn_budget_usd = Some(value);
+        }
+        if let Some(value) = args.total_budget {
+            long_config.total_budget_usd = Some(value);
+        }
+        let session_id = session
+            .as_ref()
+            .map(|session| session.id().to_string())
+            .unwrap_or_else(|| format!("long-{}", tipple_loop::now_ms()));
+        let options = tipple_loop::LongSessionOptions {
+            session_id: session_id.clone(),
+            goal: args.goal.clone().unwrap_or_default(),
+            prompt: prompt.clone(),
+            config: long_config,
+            state_dir: None,
+            session: session.clone(),
+        };
+        run::stream_long_session(
+            provider,
+            tools,
+            loop_config,
+            cwd,
+            history,
+            options,
+            args.json,
+            Some(config),
+            tipple_loop::Cancellation::new(),
+            &mut stdout,
+            &mut stderr,
+        )
+        .await
+    } else {
+        stream_agent_with_history(
+            provider,
+            tools,
+            loop_config,
+            cwd,
+            history,
+            prompt,
+            args.json,
+            args.verbose,
+            session,
+            &mut stdout,
+            &mut stderr,
+        )
+        .await
+    };
     Output {
         stdout: String::new(),
         stderr: String::new(),
@@ -1226,10 +1301,11 @@ pub fn format_session_search(
     out
 }
 
-fn sessions_command(args: SessionsArgs) -> Output {
+async fn sessions_command(args: SessionsArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     if let Some(action) = args.action {
         return match action {
+            SessionsAction::Long { id } => resume_long_session_command(&id).await,
             SessionsAction::Export {
                 id,
                 format,
@@ -1304,6 +1380,66 @@ fn sessions_command(args: SessionsArgs) -> Output {
     match store.list() {
         Ok(summaries) => Output::ok(format_sessions(&summaries)),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
+    }
+}
+
+async fn resume_long_session_command(id: &str) -> Output {
+    let Some(state) = tipple_loop::load_long_session_state(id, None) else {
+        return Output::error(format!(
+            "tipple sessions long: no long session state for {id} (start one with `tipple run --long`)"
+        ));
+    };
+    let store = tipple_session::SessionStore::default_store();
+    let session_state = match store.resume(id) {
+        Ok(state) => state,
+        Err(err) => return Output::error(format!("tipple sessions long: {err}")),
+    };
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = PathBuf::from(&session_state.cwd);
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let provider_name = select_provider(&config, &registry.names(), None);
+    let provider = match registry.resolve(&provider_name) {
+        Ok(provider) => provider,
+        Err(err) => return Output::error(format!("tipple sessions long: {err}")),
+    };
+    let model = select_model(&config, &provider_name, Some(&session_state.model));
+    let tools = tool_registry_in(&config, &cwd);
+    let loop_cfg = loop_config(&provider_name, &model, state.config.max_turns_per_tick.max(1));
+    let session = match store.open(id) {
+        Ok(session) => std::sync::Arc::new(session),
+        Err(err) => return Output::error(format!("tipple sessions long: {err}")),
+    };
+    let options = tipple_loop::LongSessionOptions {
+        session_id: id.to_string(),
+        goal: state.goal.clone(),
+        prompt: state.prompt.clone(),
+        config: state.config.clone(),
+        state_dir: None,
+        session: Some(session),
+    };
+    let mut stdout = io::stdout().lock();
+    let mut stderr = io::stderr().lock();
+    let code = run::stream_long_session(
+        provider,
+        tools,
+        loop_cfg,
+        cwd,
+        session_state.messages,
+        options,
+        false,
+        Some(config),
+        tipple_loop::Cancellation::new(),
+        &mut stdout,
+        &mut stderr,
+    )
+    .await;
+    Output {
+        stdout: String::new(),
+        stderr: String::new(),
+        code,
     }
 }
 
@@ -1893,13 +2029,14 @@ pub fn execute(cli: Cli) -> Output {
         None => Output::ok(splash()),
         Some(Command::Init(args)) => init_commands::init_command(args),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
+        Some(Command::Sessions(args)) => with_runtime(sessions_command(args)),
         Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),
         Some(Command::Models(args)) => models_command(args),
         Some(Command::Auth(args)) => match args.action {
             None | Some(AuthAction::Status) => auth_status_command(),
             Some(AuthAction::Set { provider, key }) => auth_set_command(&provider, key),
         },
-        Some(Command::Sessions(args)) => sessions_command(args),
+
         Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
@@ -2014,6 +2151,47 @@ where
 mod tests {
     use super::*;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn long_session_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "tipple",
+            "run",
+            "--long",
+            "--start-at",
+            "in 5m",
+            "--min-duration",
+            "60",
+            "--max-duration",
+            "3600",
+            "--tick-secs",
+            "5",
+            "--check-in-secs",
+            "300",
+            "--turn-budget",
+            "0.5",
+            "--total-budget",
+            "5",
+            "--goal",
+            "ship",
+            "do work",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Command::Run(args)) => {
+                assert!(args.long);
+                assert_eq!(args.start_at.as_deref(), Some("in 5m"));
+                assert_eq!(args.min_duration, Some(60));
+                assert_eq!(args.max_duration, Some(3600));
+                assert_eq!(args.tick_secs, Some(5));
+                assert_eq!(args.check_in_secs, Some(300));
+                assert_eq!(args.turn_budget, Some(0.5));
+                assert_eq!(args.total_budget, Some(5.0));
+                assert_eq!(args.goal.as_deref(), Some("ship"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn version_prints_name_and_version() {

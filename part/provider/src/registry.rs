@@ -303,6 +303,7 @@ mod tests {
             subagents: Default::default(),
             hooks: Default::default(),
             review: Default::default(),
+            long_session: Default::default(),
             sessions: Default::default(),
             budget: Default::default(),
             keys: Default::default(),
