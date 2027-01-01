@@ -131,7 +131,7 @@ writes `config.toml` for you.
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs, hook entry points, and sandboxed WASM `[[tools]]` |
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
-| `tipple jobs list\|show <id>\|attach <id>\|kill <id>` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill) |
+| `tipple jobs list\|show <id>\|attach <id>\|kill <id>\|watch` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill, completion watch with notifications) |
 | `tipple safeguard status\|check\|log\|egress check` | Inspect the built-in Safeguard policy, classify a command or prompt, check outbound network egress, and read the audit log |
 | `tipple audit-log [--tail N] [--tool <name>] [--json]` | Read the tool-call audit log (decisions `allow`/`ask`/`deny`, session, arguments, denial reason) written by `[audit]` |
 | `tipple team list\|show <name>` | List configured `[teams.<name>]` rosters and members, or show one team's members, agent types, models, and turn budgets |

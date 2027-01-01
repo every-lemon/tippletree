@@ -205,3 +205,64 @@ impl Tool for LspTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "tipple-lsp-tool-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_path_and_escaping_paths() {
+        let root = temp_dir("args");
+        std::fs::write(root.join("demo.rs"), "fn main() {}\n").unwrap();
+        let ctx = ToolContext::new(&root);
+        let tool = LspTool;
+        let missing = tool
+            .execute(json!({"action": "hover"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(missing.to_string().contains("path is required"));
+        let escaping = tool
+            .execute(json!({"action": "hover", "path": "../outside.rs"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(escaping.to_string().contains("inside the workspace"));
+        let absolute = tool
+            .execute(json!({"action": "hover", "path": "/etc/passwd"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(absolute.to_string().contains("inside the workspace"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn references_and_rename_require_a_position() {
+        let root = temp_dir("position");
+        std::fs::write(root.join("demo.rs"), "fn alpha() {}\n").unwrap();
+        let ctx = ToolContext::new(&root);
+        let tool = LspTool;
+        for action in ["references", "rename"] {
+            let error = tool
+                .execute(json!({"action": action, "path": "demo.rs"}), &ctx)
+                .await
+                .unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("line and character are required"));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

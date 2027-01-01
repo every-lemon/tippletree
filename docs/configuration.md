@@ -1464,9 +1464,10 @@ sessions = true
 ```
 
 The synced copy of `config.toml` never carries credentials: `api_key`,
-`bearer_token`, `github_token`, `linear_api_key`, and MCP `env`/`headers`
-values are written as `<redacted>`. Pulling merges the remote settings into the
-local file and keeps the local secrets, and `secrets.toml` is never synced.
+`bearer_token`, `github_token`, `linear_api_key`, `sync_server.token`, and MCP
+`env`/`headers` values are written as `<redacted>`. Pulling merges the remote
+settings into the local file and keeps the local secrets, and `secrets.toml` is
+never synced.
 
 ## `tui.toml`
 

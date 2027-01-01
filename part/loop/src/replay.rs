@@ -567,3 +567,129 @@ pub async fn replay_fixture(
 pub fn default_cwd() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn usage() -> TokenUsage {
+        TokenUsage {
+            input_tokens: 12,
+            output_tokens: 3,
+            cache_creation_input_tokens: 1,
+            cache_read_input_tokens: 2,
+        }
+    }
+
+    #[test]
+    fn recorded_events_round_trip_through_stream_events() {
+        let events = vec![
+            StreamEvent::TextDelta {
+                text: "hello".to_string(),
+            },
+            StreamEvent::ReasoningDelta {
+                text: "thinking".to_string(),
+            },
+            StreamEvent::ToolCallDone {
+                id: "call-1".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path": "src/lib.rs"}),
+            },
+            StreamEvent::Usage(usage()),
+            StreamEvent::Done {
+                stop_reason: StopReason::MaxTokens,
+            },
+            StreamEvent::Error {
+                message: "boom".to_string(),
+                retryable: true,
+            },
+        ];
+        for event in events {
+            let recorded = RecordedEvent::from_stream_event(&event).expect("recorded");
+            assert_eq!(recorded.to_stream_event(), event);
+        }
+        assert!(
+            RecordedEvent::from_stream_event(&StreamEvent::ToolCallStart {
+                id: "call-1".to_string(),
+                name: "read".to_string(),
+            })
+            .is_none()
+        );
+        assert!(
+            RecordedEvent::from_stream_event(&StreamEvent::ToolCallDelta {
+                id: "call-1".to_string(),
+                arguments_delta: "{}".to_string(),
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn stop_reason_keys_round_trip_and_fall_back_to_unknown() {
+        let reasons = [
+            StopReason::EndTurn,
+            StopReason::MaxTokens,
+            StopReason::StopSequence,
+            StopReason::ToolUse,
+            StopReason::ContentFilter,
+            StopReason::PauseTurn,
+            StopReason::MaxTurns,
+            StopReason::Cancelled,
+            StopReason::Unknown,
+        ];
+        for reason in reasons {
+            let key = stop_reason_key(&reason);
+            assert_eq!(stop_reason_from_key(key), reason);
+        }
+        assert_eq!(stop_reason_key(&StopReason::Unknown), "unknown");
+        assert_eq!(stop_reason_from_key("not-a-reason"), StopReason::Unknown);
+        assert_eq!(stop_reason_from_key(""), StopReason::Unknown);
+    }
+
+    #[test]
+    fn fixtures_use_tagged_events_and_reject_other_versions() {
+        let recorded = RecordedEvent::Text {
+            text: "hi".to_string(),
+        };
+        let value = serde_json::to_value(&recorded).unwrap();
+        assert_eq!(value, json!({"type": "text", "text": "hi"}));
+        let parsed: RecordedEvent =
+            serde_json::from_value(json!({"type": "done", "stop_reason": "end_turn"})).unwrap();
+        assert_eq!(
+            parsed,
+            RecordedEvent::Done {
+                stop_reason: "end_turn".to_string()
+            }
+        );
+
+        let dir = std::env::temp_dir().join(format!("tipple-replay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("fixture.json");
+        let mut fixture = SessionFixture::new("mock", "mock-1", "hello");
+        fixture.responses.push(RecordedResponse {
+            events: vec![recorded],
+        });
+        fixture.tools.push(RecordedToolResult {
+            name: "echo".to_string(),
+            input: json!({}),
+            content: "echoed".to_string(),
+            is_error: false,
+            display: None,
+        });
+        fixture.save(&path).unwrap();
+        let loaded = SessionFixture::load(&path).unwrap();
+        assert_eq!(loaded, fixture);
+        assert_eq!(loaded.version, FIXTURE_VERSION);
+
+        let mut future = loaded.clone();
+        future.version = FIXTURE_VERSION + 1;
+        future.save(&path).unwrap();
+        let error = SessionFixture::load(&path).unwrap_err();
+        assert!(error.contains("unsupported fixture version"));
+        assert!(SessionFixture::load(&dir.join("missing.json"))
+            .unwrap_err()
+            .contains("failed to read fixture"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -526,3 +526,122 @@ impl Tool for DebugStopTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_root(label: &str) -> PathBuf {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "tipple-debug-{label}-{}-{nanos}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn manager() -> Arc<Mutex<DebugManager>> {
+        Arc::new(Mutex::new(DebugManager::new()))
+    }
+
+    #[tokio::test]
+    async fn launch_rejects_missing_and_escaped_program_paths() {
+        let root = temp_root("launch");
+        let ctx = ToolContext::new(&root);
+        let tool = DebugLaunchTool::new(manager());
+
+        let missing = tool.execute(json!({}), &ctx).await.err().unwrap();
+        assert!(matches!(missing, ToolError::InvalidArgs(_)));
+        assert!(missing.to_string().contains("program is required"));
+
+        for path in ["/etc/passwd", "../escape.rs", "-x", "  "] {
+            let error = tool
+                .execute(json!({"program": path}), &ctx)
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                matches!(error, ToolError::InvalidArgs(_)),
+                "{path} should be rejected, got {error}"
+            );
+        }
+
+        let absent = tool
+            .execute(json!({"program": "main.rs"}), &ctx)
+            .await
+            .unwrap();
+        assert!(absent.is_error);
+        assert!(
+            absent.content.contains("program not found"),
+            "{}",
+            absent.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn breakpoint_set_requires_a_path_and_a_line() {
+        let root = temp_root("breakpoint");
+        let ctx = ToolContext::new(&root);
+        let tool = DebugBreakpointTool::new(manager());
+
+        let no_path = tool
+            .execute(json!({"action": "set"}), &ctx)
+            .await
+            .err()
+            .unwrap();
+        assert!(no_path.to_string().contains("path is required"));
+
+        let no_line = tool
+            .execute(json!({"action": "set", "path": "main.rs"}), &ctx)
+            .await
+            .unwrap();
+        assert!(no_line.is_error);
+        assert!(
+            no_line.content.contains("line or lines is required"),
+            "{}",
+            no_line.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn stepping_without_a_session_reports_no_active_session() {
+        let root = temp_root("step");
+        let ctx = ToolContext::new(&root);
+        let step = DebugStepTool::new(manager());
+
+        let missing_action = step.execute(json!({}), &ctx).await.err().unwrap();
+        assert!(missing_action.to_string().contains("action is required"));
+
+        let output = step
+            .execute(json!({"action": "continue"}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("no active debug session"),
+            "{}",
+            output.content
+        );
+
+        let inspect = DebugInspectTool::new(manager());
+        let output = inspect.execute(json!({}), &ctx).await.unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("no active debug session"),
+            "{}",
+            output.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
