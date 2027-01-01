@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod output;
 pub mod packages;
 pub mod pr_review;
+pub mod preview;
 pub mod quality;
 pub mod registry;
 pub mod review;

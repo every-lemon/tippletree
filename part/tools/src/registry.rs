@@ -130,6 +130,7 @@ impl ToolRegistry {
         registry.register(Arc::new(crate::builtins::memory::MemoryTool::new(
             tipple_config::MemoryStore::from_project_root(registry.sandbox.workspace_root()),
         )));
+        registry.register(Arc::new(crate::preview::PreviewTool::new()));
         registry
     }
 
@@ -157,6 +158,9 @@ impl ToolRegistry {
         ));
         registry.register(Arc::new(crate::builtins::memory::MemoryTool::new(
             tipple_config::MemoryStore::from_project_root(&workspace_root),
+        )));
+        registry.register(Arc::new(crate::preview::PreviewTool::with_config(
+            config.tools.preview.clone(),
         )));
         registry.auto_diagnostics = config.tools.diagnostics.auto_after_edit;
         let (tools, warnings) = crate::custom::load_custom_tools(config);

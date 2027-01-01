@@ -523,6 +523,19 @@ permission = "allow"
 
 See [snapshots.md](snapshots.md).
 
+#### Live preview: `[tools.preview]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `ready_timeout_secs` | integer | `20` | how long the `preview` tool waits for the dev server to listen |
+| `host` | string | `"127.0.0.1"` | host printed in preview URLs (`0.0.0.0` is reported as `127.0.0.1`) |
+
+```toml
+[tools.preview]
+ready_timeout_secs = 30
+host = "127.0.0.1"
+```
+
 #### Lint, coverage, and audit: `[tools.lint]`, `[tools.coverage]`, `[tools.audit]`
 
 | Key | Type | Default | Meaning |

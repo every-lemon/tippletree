@@ -905,6 +905,50 @@ pub enum SnapshotAction {
 }
 
 #[derive(Args, Debug)]
+pub struct PreviewArgs {
+    #[command(subcommand)]
+    pub action: Option<PreviewAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PreviewAction {
+    #[command(about = "List live previews")]
+    List,
+    #[command(about = "Start a dev server preview and print its URL")]
+    Start {
+        #[arg(help = "Dev server command to run")]
+        command: String,
+        #[arg(
+            long,
+            help = "Port the server listens on (detected from output when omitted)"
+        )]
+        port: Option<u16>,
+        #[arg(long, help = "Optional preview name")]
+        name: Option<String>,
+        #[arg(long, help = "Working directory (defaults to cwd)")]
+        cwd: Option<PathBuf>,
+        #[arg(
+            long,
+            default_value_t = 20,
+            help = "Seconds to wait for the server to listen"
+        )]
+        timeout: u64,
+    },
+    #[command(about = "Stop a preview")]
+    Stop {
+        #[arg(help = "Preview id")]
+        id: String,
+    },
+    #[command(about = "Show recent output from a preview server")]
+    Output {
+        #[arg(help = "Preview id")]
+        id: String,
+        #[arg(long, default_value_t = 40, help = "Lines of output")]
+        lines: usize,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct HooksArgs {
     #[command(subcommand)]
     pub action: Option<HooksAction>,
@@ -1023,6 +1067,8 @@ pub enum Command {
     Undo(UndoArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
+    #[command(about = "Start and manage live preview dev servers")]
+    Preview(PreviewArgs),
     #[command(about = "Bisect git history to find the commit that introduced a failure")]
     Bisect(BisectArgs),
     #[command(about = "List, show, install, remove, or update skills")]
@@ -3748,6 +3794,95 @@ fn snapshot_command(args: SnapshotArgs) -> Output {
     }
 }
 
+async fn preview_command(args: PreviewArgs) -> Output {
+    let registry = tipple_tools::preview::PreviewRegistry::from_env();
+    let config = load_config()
+        .map(|config| config.tools.preview)
+        .unwrap_or_default();
+    match args.action.unwrap_or(PreviewAction::List) {
+        PreviewAction::List => match registry.list() {
+            Ok(records) => Output::ok(format!("{}\n", format_preview_list(&records))),
+            Err(err) => Output::error(format!("tipple preview: {err}")),
+        },
+        PreviewAction::Start {
+            command,
+            port,
+            name,
+            cwd,
+            timeout,
+        } => {
+            let cwd = cwd
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let timeout = timeout.clamp(1, 120);
+            match registry
+                .start(
+                    &command,
+                    &cwd,
+                    port,
+                    name.as_deref(),
+                    &config.host,
+                    std::time::Duration::from_secs(timeout),
+                )
+                .await
+            {
+                Ok(record) => Output::ok(format!("{}\n", format_preview_record(&record))),
+                Err(err) => Output::error(format!("tipple preview: {err}")),
+            }
+        }
+        PreviewAction::Stop { id } => match registry.stop(&id) {
+            Ok(record) => Output::ok(format!(
+                "stopped preview {}\n{}\n",
+                record.id,
+                format_preview_record(&record)
+            )),
+            Err(err) => Output::error(format!("tipple preview: {err}")),
+        },
+        PreviewAction::Output { id, lines } => match registry.output(&id, lines) {
+            Ok((record, output)) => Output::ok(format!(
+                "{}\noutput:\n{}\n",
+                format_preview_record(&record),
+                if output.is_empty() {
+                    "(empty)".to_string()
+                } else {
+                    output
+                }
+            )),
+            Err(err) => Output::error(format!("tipple preview: {err}")),
+        },
+    }
+}
+
+pub fn format_preview_record(record: &tipple_tools::preview::PreviewRecord) -> String {
+    format!(
+        "Preview: {}\nid: {}\nname: {}\nstatus: {}\nport: {}\ncommand: {}\ncwd: {}\njob: {}",
+        record.url,
+        record.id,
+        record.name,
+        record.status,
+        record.port,
+        record.command,
+        record.cwd,
+        record.job_id
+    )
+}
+
+pub fn format_preview_list(records: &[tipple_tools::preview::PreviewRecord]) -> String {
+    if records.is_empty() {
+        return "no previews".to_string();
+    }
+    records
+        .iter()
+        .map(|record| {
+            format!(
+                "{}  {}  {}  {}  port={}  {}",
+                record.id, record.status, record.name, record.url, record.port, record.command
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn undo_command(args: UndoArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     let session_id = match &args.session {
@@ -4649,6 +4784,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
+        Some(Command::Preview(args)) => with_runtime(preview_command(args)),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
@@ -5691,6 +5827,60 @@ mod tests {
                 _ => panic!("expected issue comment"),
             },
             _ => panic!("expected issue"),
+        }
+    }
+
+    #[test]
+    fn preview_subcommands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "preview",
+            "start",
+            "npm run dev",
+            "--port",
+            "5173",
+            "--name",
+            "web",
+            "--timeout",
+            "30",
+        ])
+        .expect("parse preview start")
+        .command
+        {
+            Some(Command::Preview(args)) => match args.action {
+                Some(PreviewAction::Start {
+                    command,
+                    port,
+                    name,
+                    cwd,
+                    timeout,
+                }) => {
+                    assert_eq!(command, "npm run dev");
+                    assert_eq!(port, Some(5173));
+                    assert_eq!(name.as_deref(), Some("web"));
+                    assert!(cwd.is_none());
+                    assert_eq!(timeout, 30);
+                }
+                _ => panic!("expected preview start"),
+            },
+            _ => panic!("expected preview"),
+        }
+        match Cli::try_parse_from(["tipple", "preview"])
+            .expect("parse preview")
+            .command
+        {
+            Some(Command::Preview(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected preview"),
+        }
+        match Cli::try_parse_from(["tipple", "preview", "stop", "preview-1"])
+            .expect("parse preview stop")
+            .command
+        {
+            Some(Command::Preview(args)) => match args.action {
+                Some(PreviewAction::Stop { id }) => assert_eq!(id, "preview-1"),
+                _ => panic!("expected preview stop"),
+            },
+            _ => panic!("expected preview"),
         }
     }
 

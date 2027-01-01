@@ -358,6 +358,22 @@ impl Default for DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PreviewConfig {
+    pub ready_timeout_secs: u64,
+    pub host: String,
+}
+
+impl Default for PreviewConfig {
+    fn default() -> Self {
+        Self {
+            ready_timeout_secs: 20,
+            host: "127.0.0.1".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolOutputConfig {
     pub compress: bool,
     pub max_chars: usize,
@@ -391,6 +407,7 @@ pub struct ToolsConfig {
     pub audit: AuditConfig,
     pub shell: ShellConfig,
     pub debug: DebugConfig,
+    pub preview: PreviewConfig,
     pub tool_output: ToolOutputConfig,
 }
 
@@ -409,6 +426,7 @@ impl Default for ToolsConfig {
             audit: AuditConfig::default(),
             shell: ShellConfig::default(),
             debug: DebugConfig::default(),
+            preview: PreviewConfig::default(),
             tool_output: ToolOutputConfig::default(),
         }
     }
