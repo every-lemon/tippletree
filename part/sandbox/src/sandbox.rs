@@ -431,8 +431,25 @@ impl Sandbox {
             "web_fetch" | "web_search" => {
                 return Some("network access is disabled in safe mode".to_string());
             }
-            "issue_list" | "issue_show" | "issue_create" | "issue_comment" | "issue_close"
-            | "issue_label" | "issue_assign" | "git_sync" | "git_pr" => {
+            "issue_list"
+            | "issue_show"
+            | "issue_create"
+            | "issue_comment"
+            | "issue_close"
+            | "issue_label"
+            | "issue_assign"
+            | "git_sync"
+            | "git_pr"
+            | "issue_triage"
+            | "pr_review"
+            | "browser"
+            | "docs_lookup"
+            | "http_request"
+            | "sql"
+            | "preview"
+            | "package_add"
+            | "package_remove"
+            | "toolchain_bootstrap" => {
                 return Some("network access is disabled in safe mode".to_string());
             }
             name if name.starts_with("mcp__") => {
@@ -1219,6 +1236,20 @@ mod tests {
             Decision::Deny
         );
         assert_eq!(sandbox.resolve("issue_list", &json!({})), Decision::Deny);
+        for tool in [
+            "browser",
+            "docs_lookup",
+            "package_add",
+            "package_remove",
+            "toolchain_bootstrap",
+            "pr_review",
+            "issue_triage",
+            "http_request",
+            "sql",
+            "preview",
+        ] {
+            assert_eq!(sandbox.resolve(tool, &json!({})), Decision::Deny, "{tool}");
+        }
         for command in [
             "curl https://example.com",
             "wget https://example.com/file",

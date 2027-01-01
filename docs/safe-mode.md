@@ -26,8 +26,11 @@ and subagents inherit it from their parent.
 
 ## What it blocks
 
-- **Network off.** `web_fetch`, `web_search`, `issue_*`, `git_sync`, `git_pr`,
-  and all `mcp__*` tools are denied. Shell commands that reach the network are
+- **Network off.** `web_fetch`, `web_search`, `issue_*`, `issue_triage`,
+  `pr_review`, `git_sync`, `git_pr`, `browser`, `docs_lookup`, `http_request`,
+  `sql` (it can dial a remote database URL), `preview`, the package tools
+  (`package_add`, `package_remove`), `toolchain_bootstrap`, and all `mcp__*`
+  tools are denied. Shell commands that reach the network are
   denied as well: `curl`, `wget`, `nc`/`ncat`/`netcat`, `ssh`, `scp`, `sftp`,
   `rsync`, `ftp`, `telnet`, `socat`, `aria2c`, `http`/`https`, `ping`, `dig`,
   `nslookup`, `traceroute`, `nmap`, and `git clone`/`fetch`/`pull`/`push`/
