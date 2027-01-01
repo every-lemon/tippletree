@@ -383,6 +383,7 @@ mod tests {
             long_session: Default::default(),
             sessions: Default::default(),
             sync: Default::default(),
+            sync_server: Default::default(),
             workspace: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
