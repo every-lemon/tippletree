@@ -258,6 +258,20 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
         _ => bump_version(&current, options.bump.unwrap_or(VersionBump::Patch))?,
     };
     let tag = format!("{}{}", options.tag_prefix, next);
+    let current_version = parse_version(&current)
+        .ok_or_else(|| format!("cannot parse current version `{current}`"))?;
+    let next_version = parse_version(&next)
+        .ok_or_else(|| format!("cannot parse next version `{next}`"))?;
+    if next_version <= current_version {
+        return Err(format!(
+            "next version {next} must be greater than current version {current}"
+        ));
+    }
+    if tag_exists(dir, &tag)? {
+        return Err(format!(
+            "tag {tag} already exists; pick another version with --version or delete the tag first"
+        ));
+    }
     let date = options
         .date
         .as_deref()
@@ -279,6 +293,12 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
         file: options.changelog_file.clone(),
     };
     let section = changelog::build_changelog(dir, &changelog_options)?;
+    if section.commits.is_empty() {
+        return match &previous_tag {
+            Some(tag) => Err(format!("no commits since {tag}; nothing to release")),
+            None => Err("no commits to release".to_string()),
+        };
+    }
     let notes = render_release_notes(
         &next,
         &date,
@@ -315,6 +335,11 @@ fn latest_tag(dir: &Path) -> Result<Option<String>, String> {
         }
         Err(_) => Ok(None),
     }
+}
+
+fn tag_exists(dir: &Path, tag: &str) -> Result<bool, String> {
+    let output = git_ops::run_git(dir, &["tag", "--list", tag])?;
+    Ok(output.lines().any(|line| line.trim() == tag))
 }
 
 pub fn apply_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleaseOutcome, String> {
@@ -593,6 +618,60 @@ mod tests {
         assert_eq!(log.trim(), "Release v0.0.2");
         let status = git_ops::run_git(&dir, &["status", "--porcelain"]).unwrap();
         assert!(status.trim().is_empty());
+    }
+
+    #[test]
+    fn refuses_releases_with_no_commits_or_a_used_tag() {
+        let dir = temp_dir("release-preflight");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST).unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.1"]);
+
+        let empty = ReleaseOptions {
+            bump: Some(VersionBump::Patch),
+            date: Some("2027-01-01".into()),
+            ..ReleaseOptions::default()
+        };
+        let error = plan_release(&dir, &empty).unwrap_err();
+        assert!(error.contains("no commits since v0.0.1"), "{error}");
+        let error = apply_release(&dir, &empty).unwrap_err();
+        assert!(error.contains("no commits since v0.0.1"), "{error}");
+        assert!(git_ops::run_git(&dir, &["tag", "--list", "v0.0.2"])
+            .unwrap()
+            .trim()
+            .is_empty());
+
+        commit(&dir, "a.txt", "Added for changelog generation (#150)");
+        let used = ReleaseOptions {
+            version: Some("0.0.1".into()),
+            date: Some("2027-01-01".into()),
+            ..ReleaseOptions::default()
+        };
+        let error = plan_release(&dir, &used).unwrap_err();
+        assert!(error.contains("must be greater than"), "{error}");
+
+        let downgrade = ReleaseOptions {
+            version: Some("0.0.0".into()),
+            ..ReleaseOptions::default()
+        };
+        let error = plan_release(&dir, &downgrade).unwrap_err();
+        assert!(error.contains("must be greater than"), "{error}");
+        git(&dir, &["tag", "v1.0.0"]);
+        let taken = ReleaseOptions {
+            version: Some("1.0.0".into()),
+            date: Some("2027-01-01".into()),
+            ..ReleaseOptions::default()
+        };
+        let error = plan_release(&dir, &taken).unwrap_err();
+        assert!(error.contains("tag v1.0.0 already exists"), "{error}");
+        let error = apply_release(&dir, &taken).unwrap_err();
+        assert!(error.contains("tag v1.0.0 already exists"), "{error}");
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("version = \"0.0.1\""));
+        let log = git_ops::run_git(&dir, &["log", "-1", "--pretty=%s"]).unwrap();
+        assert_eq!(log.trim(), "Added for changelog generation (#150)");
     }
 
     #[test]
