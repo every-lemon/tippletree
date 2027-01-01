@@ -1,0 +1,30 @@
+ ✻ TippleTree │ ●1 What changed in the workspace?      [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+┌ Transcript ────────────────────────────────────────────────┐┌ Side panel ────────────────────────┐
+│you ▸ What changed in the workspace?                        ││ general · anthropic/claude-sonnet …│
+│tipple ▸ Two files are touched: the cast exporter and its   ││Files│Diff│Todo│Usage│Git│Sess│…    │
+│         test.                                              ││ A part/session/src/export_cast.rs  │
+│                                                            ││ M part/session/src/lib.rs          │
+│                                                            ││ M part/cli/src/lib.rs              │
+│                                                            ││ M docs/commands.md                 │
+│                                                            ││   README.md                        │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+│                                                            ││                                    │
+└────────────────────────────────────────────────────────────┘└────────────────────────────────────┘
+┌ Prompt ──────────────────────────────────────────────────────────────────────────────────────────┐
+│▸ ask TippleTree…  / commands  @ files  Ctrl+V image                                              │
+│ Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ ○ idle  anthropic/claude-sonnet general auto s:new tippletree main ±2     15.2k/200.0k ctx  $0.0186

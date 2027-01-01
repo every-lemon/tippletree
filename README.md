@@ -148,6 +148,16 @@ writes `config.toml` for you.
 | `tipple --version` | Print `tippletree 0.0.1` |
 | `tipple map [path] [--limit N] [--symbols N] [--json]` | Rank workspace source files by dependency centrality and print each file's symbols and dependencies (also the `repo_map` tool and the TUI Map panel tab) |
 
+### Screenshots
+
+![TippleTree welcome screen](docs/screenshots/welcome.png)
+
+![TippleTree transcript with a tool call, composer, and slash command palette](docs/screenshots/transcript.png)
+
+The captures are golden renders of the TUI through the offscreen test backend in
+`part/tui/tests/snapshot_render.rs`; refresh them with
+`scripts/render-ansi-png.py docs/screenshots/welcome.ansi docs/screenshots/welcome.png`.
+
 ### TUI highlights
 
 - Streaming transcript with markdown, syntax-highlighted code blocks,
