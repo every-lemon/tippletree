@@ -986,8 +986,6 @@ pub fn short_path(path: &str) -> String {
     }
     if parts.len() > 2 {
         parts[parts.len() - 2..].join("/")
-    } else if parts.is_empty() {
-        trimmed.to_string()
     } else {
         trimmed.to_string()
     }

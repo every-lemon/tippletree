@@ -518,6 +518,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Subagent worker pool: `tipple_loop::WorkerPool` runs subagent workers with
+  bounded parallelism, per-worker and total token budget caps, a structured
+  `WorkerResult`/`PoolReport` schema, and a parent-side handle to cancel one
+  worker, cancel all, or steer a worker with follow-up rounds; documented in
+  docs/subagents.md.
 - Hotspot analysis: the `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]`
   CLI rank source files by git churn times cyclomatic complexity computed from
   tree-sitter branch nodes for Rust, TypeScript/JavaScript, Python, and Go;
@@ -664,3 +669,9 @@ First release of TippleTree, a terminal coding agent.
   resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
   Python imports, Go package imports), and rank files by PageRank centrality
   over the dependency graph; documented in docs/repo-map.md.
+- Hardening check coverage: `scripts/check-core-panics.py` now takes its crate
+  list from the workspace manifest instead of a fixed list (covering
+  `part/swarm` and any future crate) and stops the production scan only at a
+  `mod tests` item, so test-only helpers or literals mentioning `#[cfg(test)]`
+  no longer hide production lines below them; documented in
+  docs/hardening.md.

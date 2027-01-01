@@ -6,6 +6,8 @@ The core crates avoid panics on untrusted or malformed input. Run the static che
 python3 scripts/check-core-panics.py
 ```
 
+The check reads the crate list from the root `Cargo.toml` workspace members, so a new crate is scanned as soon as it joins the workspace. Within a file, only a `mod tests` item behind `#[cfg(test)]` ends the production scan; a test-only helper or a literal mentioning `#[cfg(test)]` mid-file no longer hides the code below it.
+
 ## Input limits
 
 - The app-server accepts NDJSON lines and Content-Length frames up to 64 KiB per header line and 16 MiB per frame. Oversized input returns an `InvalidData` I/O error instead of allocating an unbounded buffer.
