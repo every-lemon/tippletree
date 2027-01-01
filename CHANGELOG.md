@@ -176,6 +176,10 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Test runner integration: the `test_run` tool detects cargo test, go test,
+  vitest, jest, npm test, and pytest, forwards name filters and command
+  overrides, and returns structured results with pass/fail/ignored counts
+  and failing test names, files, lines, and messages.
 - Package manager tools: `package_projects` detects manifests, package
   managers, lockfiles, and declared dependencies across cargo, npm, pnpm,
   yarn, uv, and pip; `package_add` and `package_remove` run the project's

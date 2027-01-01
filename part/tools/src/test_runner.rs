@@ -1,0 +1,869 @@
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use regex::Regex;
+use serde::Serialize;
+use serde_json::Value;
+
+const DEFAULT_TIMEOUT_MS: u64 = 300_000;
+const MAX_OUTPUT_CHARS: usize = 40_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestKind {
+    Cargo,
+    Vitest,
+    Jest,
+    Pytest,
+    Go,
+    Generic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    pub label: String,
+}
+
+impl TestCommand {
+    fn new(program: &str, args: &[&str], label: &str) -> Self {
+        Self {
+            program: program.to_string(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            label: label.to_string(),
+        }
+    }
+
+    pub fn display(&self) -> String {
+        std::iter::once(self.program.clone())
+            .chain(self.args.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TestFailure {
+    pub name: String,
+    pub file: Option<String>,
+    pub line: Option<u32>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ParsedTests {
+    pub passed: Option<usize>,
+    pub failed: usize,
+    pub ignored: Option<usize>,
+    pub failures: Vec<TestFailure>,
+}
+
+fn package_json_has_dep(cwd: &Path, name: &str) -> bool {
+    let content = match std::fs::read_to_string(cwd.join("package.json")) {
+        Ok(content) => content,
+        Err(_) => return false,
+    };
+    let value: Value = match serde_json::from_str(&content) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+    ] {
+        if let Some(map) = value.get(section).and_then(|entry| entry.as_object()) {
+            if map.contains_key(name) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_any(cwd: &Path, names: &[&str]) -> bool {
+    names.iter().any(|name| cwd.join(name).exists())
+}
+
+fn is_python_project(cwd: &Path) -> bool {
+    has_any(
+        cwd,
+        &[
+            "pyproject.toml",
+            "pytest.ini",
+            "setup.py",
+            "setup.cfg",
+            "tox.ini",
+            "requirements.txt",
+        ],
+    ) || cwd.join("tests").is_dir()
+}
+
+pub fn detect_test_command(
+    cwd: &Path,
+    filter: Option<&str>,
+    override_command: Option<&str>,
+) -> Option<(TestCommand, TestKind)> {
+    if let Some(command) = override_command
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let argv = tipple_config::split_arguments(command);
+        if let Some((program, args)) = argv.split_first() {
+            return Some((
+                TestCommand {
+                    program: program.clone(),
+                    args: args.to_vec(),
+                    label: "custom test".to_string(),
+                },
+                TestKind::Generic,
+            ));
+        }
+    }
+    let filter = filter.map(str::trim).filter(|value| !value.is_empty());
+    if cwd.join("Cargo.toml").exists() {
+        let mut args = vec!["test".to_string(), "--no-fail-fast".to_string()];
+        if let Some(filter) = filter {
+            args.push(filter.to_string());
+        }
+        return Some((
+            TestCommand {
+                program: "cargo".to_string(),
+                args,
+                label: "cargo test".to_string(),
+            },
+            TestKind::Cargo,
+        ));
+    }
+    if cwd.join("go.mod").exists() {
+        let mut args = vec!["test".to_string(), "./...".to_string()];
+        if let Some(filter) = filter {
+            args.push("-run".to_string());
+            args.push(filter.to_string());
+        }
+        return Some((
+            TestCommand {
+                program: "go".to_string(),
+                args,
+                label: "go test".to_string(),
+            },
+            TestKind::Go,
+        ));
+    }
+    if cwd.join("package.json").exists() {
+        let vitest_markers = [
+            "vitest.config.ts",
+            "vitest.config.js",
+            "vitest.config.mjs",
+            "vitest.config.mts",
+        ];
+        if package_json_has_dep(cwd, "vitest") || has_any(cwd, &vitest_markers) {
+            let mut args = vec![
+                "vitest".to_string(),
+                "run".to_string(),
+                "--reporter=json".to_string(),
+            ];
+            if let Some(filter) = filter {
+                args.push("-t".to_string());
+                args.push(filter.to_string());
+            }
+            return Some((
+                TestCommand {
+                    program: "npx".to_string(),
+                    args,
+                    label: "vitest".to_string(),
+                },
+                TestKind::Vitest,
+            ));
+        }
+        if package_json_has_dep(cwd, "jest")
+            || has_any(
+                cwd,
+                &[
+                    "jest.config.js",
+                    "jest.config.ts",
+                    "jest.config.cjs",
+                    "jest.config.json",
+                ],
+            )
+        {
+            let mut args = vec!["jest".to_string(), "--json".to_string()];
+            if let Some(filter) = filter {
+                args.push("-t".to_string());
+                args.push(filter.to_string());
+            }
+            return Some((
+                TestCommand {
+                    program: "npx".to_string(),
+                    args,
+                    label: "jest".to_string(),
+                },
+                TestKind::Jest,
+            ));
+        }
+        let mut args = vec!["test".to_string()];
+        if let Some(filter) = filter {
+            args.push("--".to_string());
+            args.push(filter.to_string());
+        }
+        return Some((
+            TestCommand {
+                program: "npm".to_string(),
+                args,
+                label: "npm test".to_string(),
+            },
+            TestKind::Generic,
+        ));
+    }
+    if is_python_project(cwd) {
+        let mut args = vec!["-q".to_string()];
+        if let Some(filter) = filter {
+            args.push("-k".to_string());
+            args.push(filter.to_string());
+        }
+        return Some((
+            TestCommand {
+                program: "pytest".to_string(),
+                args,
+                label: "pytest".to_string(),
+            },
+            TestKind::Pytest,
+        ));
+    }
+    None
+}
+
+fn libtest_status(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("test ")?;
+    let (name, status) = rest.split_once(" ... ")?;
+    Some((name.trim(), status.trim()))
+}
+
+fn extract_location(text: &str, suffix: &str) -> (Option<String>, Option<u32>) {
+    let pattern = format!(r"([A-Za-z0-9_./\-]+{suffix}):(\d+)");
+    let regex = match Regex::new(&pattern) {
+        Ok(regex) => regex,
+        Err(_) => return (None, None),
+    };
+    match regex.captures(text) {
+        Some(captures) => {
+            let file = captures.get(1).map(|value| value.as_str().to_string());
+            let line = captures
+                .get(2)
+                .and_then(|value| value.as_str().parse::<u32>().ok());
+            (file, line)
+        }
+        None => (None, None),
+    }
+}
+
+fn clip(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let clipped: String = text.chars().take(max_chars).collect();
+    format!("{clipped}...")
+}
+
+fn build_failure(name: String, lines: &[String]) -> TestFailure {
+    let joined = lines.join("\n");
+    let (file, line) = extract_location(&joined, r"\.\w+");
+    let (file, line) = match file {
+        Some(file) => (Some(file), line),
+        None => extract_location(&joined, ""),
+    };
+    TestFailure {
+        name,
+        file,
+        line,
+        message: clip(joined.trim(), 600),
+    }
+}
+
+pub fn parse_cargo_tests(output: &str) -> ParsedTests {
+    let summary =
+        match Regex::new(r"test result: [A-Za-z]+\. (\d+) passed; (\d+) failed; (\d+) ignored;") {
+            Ok(regex) => regex,
+            Err(_) => return ParsedTests::default(),
+        };
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut ignored = 0usize;
+    let mut saw_summary = false;
+    let mut failures: Vec<TestFailure> = Vec::new();
+    let mut current: Option<(String, Vec<String>)> = None;
+    let finish = |current: &mut Option<(String, Vec<String>)>, failures: &mut Vec<TestFailure>| {
+        if let Some((name, lines)) = current.take() {
+            failures.push(build_failure(name, &lines));
+        }
+    };
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(captures) = summary.captures(trimmed) {
+            saw_summary = true;
+            passed += captures
+                .get(1)
+                .and_then(|value| value.as_str().parse::<usize>().ok())
+                .unwrap_or(0);
+            failed += captures
+                .get(2)
+                .and_then(|value| value.as_str().parse::<usize>().ok())
+                .unwrap_or(0);
+            ignored += captures
+                .get(3)
+                .and_then(|value| value.as_str().parse::<usize>().ok())
+                .unwrap_or(0);
+            continue;
+        }
+        if let Some(name) = trimmed
+            .strip_prefix("---- ")
+            .and_then(|value| value.strip_suffix(" stdout ----"))
+        {
+            finish(&mut current, &mut failures);
+            current = Some((name.trim().to_string(), Vec::new()));
+            continue;
+        }
+        if trimmed == "failures:" {
+            finish(&mut current, &mut failures);
+            continue;
+        }
+        if current.is_none() {
+            if let Some((name, status)) = libtest_status(trimmed) {
+                if status.starts_with("FAILED") && failures.iter().all(|item| item.name != name) {
+                    failures.push(TestFailure {
+                        name: name.to_string(),
+                        file: None,
+                        line: None,
+                        message: String::new(),
+                    });
+                }
+            }
+        }
+        if let Some((_, lines)) = current.as_mut() {
+            if !trimmed.is_empty() {
+                lines.push(trimmed.to_string());
+            }
+        }
+    }
+    finish(&mut current, &mut failures);
+    if !saw_summary {
+        return ParsedTests::default();
+    }
+    for failure in failures.iter_mut() {
+        if failure.message.is_empty() {
+            failure.message = "test failed".to_string();
+        }
+    }
+    ParsedTests {
+        passed: Some(passed),
+        failed,
+        ignored: Some(ignored),
+        failures,
+    }
+}
+
+pub fn parse_js_json(output: &str) -> ParsedTests {
+    let start = match output.find('{') {
+        Some(index) => index,
+        None => return ParsedTests::default(),
+    };
+    let end = match output.rfind('}') {
+        Some(index) if index > start => index,
+        _ => return ParsedTests::default(),
+    };
+    let value: Value = match serde_json::from_str(&output[start..=end]) {
+        Ok(value) => value,
+        Err(_) => return ParsedTests::default(),
+    };
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut ignored = 0usize;
+    let mut failures = Vec::new();
+    if let Some(suites) = value.get("testResults").and_then(Value::as_array) {
+        for suite in suites {
+            let file = suite
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|value| value.to_string());
+            let tests = match suite.get("assertionResults").and_then(Value::as_array) {
+                Some(tests) => tests,
+                None => continue,
+            };
+            for test in tests {
+                let name = test
+                    .get("fullName")
+                    .and_then(Value::as_str)
+                    .or_else(|| test.get("title").and_then(Value::as_str))
+                    .unwrap_or("unnamed test")
+                    .to_string();
+                match test.get("status").and_then(Value::as_str).unwrap_or("") {
+                    "passed" => passed += 1,
+                    "failed" => {
+                        failed += 1;
+                        let messages = test
+                            .get("failureMessages")
+                            .and_then(Value::as_array)
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            })
+                            .unwrap_or_default();
+                        let (line_file, line) = extract_location(&messages, r"\.\w+");
+                        failures.push(TestFailure {
+                            name,
+                            file: line_file.or_else(|| file.clone()),
+                            line,
+                            message: clip(messages.trim(), 600),
+                        });
+                    }
+                    "pending" | "skipped" | "todo" | "disabled" => ignored += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if failed == 0 && passed == 0 {
+        if let Some(count) = value.get("numPassedTests").and_then(Value::as_u64) {
+            passed = count as usize;
+        }
+        if let Some(count) = value.get("numFailedTests").and_then(Value::as_u64) {
+            failed = count as usize;
+        }
+        if let Some(count) = value.get("numPendingTests").and_then(Value::as_u64) {
+            ignored = count as usize;
+        }
+    }
+    if failed == 0 && passed == 0 && failures.is_empty() && value.get("testResults").is_none() {
+        return ParsedTests::default();
+    }
+    ParsedTests {
+        passed: Some(passed),
+        failed,
+        ignored: Some(ignored),
+        failures,
+    }
+}
+
+pub fn parse_pytest(output: &str) -> ParsedTests {
+    let failure_re = match Regex::new(r"^(FAILED|ERROR)\s+(\S+)(?:\s+-\s+(.*))?$") {
+        Ok(regex) => regex,
+        Err(_) => return ParsedTests::default(),
+    };
+    let count_re = match Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?)") {
+        Ok(regex) => regex,
+        Err(_) => return ParsedTests::default(),
+    };
+    let mut failures = Vec::new();
+    let mut passed: Option<usize> = None;
+    let mut failed = 0usize;
+    let mut ignored = 0usize;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(captures) = failure_re.captures(trimmed) {
+            let node = captures.get(2).map(|value| value.as_str()).unwrap_or("");
+            let (file, rest) = match node.split_once("::") {
+                Some((file, rest)) => (Some(file.to_string()), rest.to_string()),
+                None => (None, node.to_string()),
+            };
+            failures.push(TestFailure {
+                name: if rest.is_empty() {
+                    node.to_string()
+                } else {
+                    rest
+                },
+                file,
+                line: None,
+                message: captures
+                    .get(3)
+                    .map(|value| clip(value.as_str().trim(), 600))
+                    .unwrap_or_else(|| "test failed".to_string()),
+            });
+            continue;
+        }
+        if trimmed.contains('=') && contains_summary(trimmed) {
+            let mut counts_here = false;
+            for captures in count_re.captures_iter(trimmed) {
+                let count = captures
+                    .get(1)
+                    .and_then(|value| value.as_str().parse::<usize>().ok())
+                    .unwrap_or(0);
+                match captures.get(2).map(|value| value.as_str()).unwrap_or("") {
+                    "passed" => {
+                        passed = Some(count);
+                        counts_here = true;
+                    }
+                    "failed" | "error" | "errors" => {
+                        failed = count;
+                        counts_here = true;
+                    }
+                    "skipped" => {
+                        ignored = count;
+                        counts_here = true;
+                    }
+                    _ => {}
+                }
+            }
+            if counts_here && passed.is_none() {
+                passed = Some(0);
+            }
+        }
+    }
+    if passed.is_none() && failures.is_empty() && failed == 0 {
+        return ParsedTests::default();
+    }
+    ParsedTests {
+        passed: Some(passed.unwrap_or(0)),
+        failed: failed.max(failures.len().min(failed)),
+        ignored: Some(ignored),
+        failures,
+    }
+}
+
+fn contains_summary(line: &str) -> bool {
+    (line.contains("passed") || line.contains("failed") || line.contains("error"))
+        && (line.starts_with('=') || line.contains(" in "))
+}
+
+pub fn parse_go_tests(output: &str) -> ParsedTests {
+    let location_re = match Regex::new(r"^\s*([A-Za-z0-9_./\-]+\.go):(\d+):\s*(.*)$") {
+        Ok(regex) => regex,
+        Err(_) => return ParsedTests::default(),
+    };
+    let mut passed = 0usize;
+    let mut failures: Vec<TestFailure> = Vec::new();
+    let mut current: Option<usize> = None;
+    let mut saw_any = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("--- FAIL: ") {
+            saw_any = true;
+            let name = rest.split_whitespace().next().unwrap_or("test").to_string();
+            failures.push(TestFailure {
+                name,
+                file: None,
+                line: None,
+                message: String::new(),
+            });
+            current = Some(failures.len() - 1);
+            continue;
+        }
+        if trimmed.starts_with("--- PASS: ") || trimmed.starts_with("--- SKIP: ") {
+            saw_any = true;
+            if trimmed.starts_with("--- PASS: ") {
+                passed += 1;
+            }
+            current = None;
+            continue;
+        }
+        if trimmed.starts_with("FAIL") || trimmed.starts_with("ok ") || trimmed.starts_with("?") {
+            saw_any = true;
+            current = None;
+            continue;
+        }
+        if let Some(index) = current {
+            if let Some(captures) = location_re.captures(line) {
+                if let Some(failure) = failures.get_mut(index) {
+                    if failure.file.is_none() {
+                        failure.file = captures.get(1).map(|value| value.as_str().to_string());
+                        failure.line = captures
+                            .get(2)
+                            .and_then(|value| value.as_str().parse::<u32>().ok());
+                    }
+                    let message = captures.get(3).map(|value| value.as_str()).unwrap_or("");
+                    if !message.trim().is_empty() {
+                        if !failure.message.is_empty() {
+                            failure.message.push('\n');
+                        }
+                        failure.message.push_str(message.trim());
+                    }
+                }
+            }
+        }
+    }
+    if !saw_any {
+        return ParsedTests::default();
+    }
+    for failure in failures.iter_mut() {
+        if failure.message.is_empty() {
+            failure.message = "test failed".to_string();
+        }
+    }
+    ParsedTests {
+        passed: if passed > 0 { Some(passed) } else { None },
+        failed: failures.len(),
+        ignored: None,
+        failures,
+    }
+}
+
+fn parse_any(output: &str) -> ParsedTests {
+    let cargo = parse_cargo_tests(output);
+    if cargo.failed > 0 || cargo.passed.unwrap_or(0) > 0 {
+        return cargo;
+    }
+    let js = parse_js_json(output);
+    if js.failed > 0 || js.passed.unwrap_or(0) > 0 {
+        return js;
+    }
+    let go = parse_go_tests(output);
+    if go.failed > 0 || go.passed.unwrap_or(0) > 0 {
+        return go;
+    }
+    parse_pytest(output)
+}
+
+async fn run_process(
+    command: &TestCommand,
+    cwd: &Path,
+    timeout_ms: u64,
+) -> Result<(bool, String), String> {
+    let mut process = tokio::process::Command::new(&command.program);
+    process
+        .args(&command.args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = process
+        .spawn()
+        .map_err(|err| format!("{} is not available: {err}", command.program))?;
+    let timeout = if timeout_ms == 0 {
+        DEFAULT_TIMEOUT_MS
+    } else {
+        timeout_ms
+    };
+    let output = match tokio::time::timeout(
+        Duration::from_millis(timeout),
+        child.wait_with_output(),
+    )
+    .await
+    {
+        Ok(Ok(output)) => output,
+        Ok(Err(err)) => return Err(format!("{} failed: {err}", command.program)),
+        Err(_) => return Err(format!("{} timed out after {timeout} ms", command.label)),
+    };
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&stderr);
+    }
+    Ok((output.status.success(), text))
+}
+
+pub async fn run_tests(
+    cwd: &Path,
+    filter: Option<&str>,
+    override_command: Option<&str>,
+    timeout_ms: u64,
+) -> Result<Value, String> {
+    let (command, kind) = detect_test_command(cwd, filter, override_command).ok_or_else(|| {
+        "no test runner detected (looked for Cargo.toml, go.mod, package.json, and Python test files)".to_string()
+    })?;
+    let (ok, output) = run_process(&command, cwd, timeout_ms).await?;
+    let parsed = match kind {
+        TestKind::Cargo => {
+            let parsed = parse_cargo_tests(&output);
+            if parsed.failed == 0 && parsed.passed.unwrap_or(0) == 0 {
+                parse_any(&output)
+            } else {
+                parsed
+            }
+        }
+        TestKind::Vitest | TestKind::Jest => {
+            let parsed = parse_js_json(&output);
+            if parsed.failed == 0 && parsed.passed.unwrap_or(0) == 0 {
+                parse_any(&output)
+            } else {
+                parsed
+            }
+        }
+        TestKind::Pytest => parse_pytest(&output),
+        TestKind::Go => parse_go_tests(&output),
+        TestKind::Generic => parse_any(&output),
+    };
+    let tail: String = output
+        .chars()
+        .rev()
+        .take(MAX_OUTPUT_CHARS)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    Ok(serde_json::json!({
+        "runner": command.label,
+        "command": command.display(),
+        "ok": ok && parsed.failed == 0,
+        "passed": parsed.passed,
+        "failed": parsed.failed,
+        "ignored": parsed.ignored,
+        "failures": parsed.failures.iter().take(50).collect::<Vec<_>>(),
+        "output_tail": tail,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-test-runner-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn detects_cargo_go_node_and_python_runners() {
+        let root = temp_dir("detect");
+        std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        let (command, kind) = detect_test_command(&root, Some("package"), None).unwrap();
+        assert_eq!(kind, TestKind::Cargo);
+        assert_eq!(command.display(), "cargo test --no-fail-fast package");
+
+        let go = temp_dir("detect-go");
+        std::fs::write(go.join("go.mod"), "module example.com/demo\n").unwrap();
+        let (command, kind) = detect_test_command(&go, Some("TestFoo"), None).unwrap();
+        assert_eq!(kind, TestKind::Go);
+        assert_eq!(command.display(), "go test ./... -run TestFoo");
+
+        let node = temp_dir("detect-node");
+        std::fs::write(
+            node.join("package.json"),
+            "{\"devDependencies\":{\"vitest\":\"^2\"}}",
+        )
+        .unwrap();
+        let (command, kind) = detect_test_command(&node, None, None).unwrap();
+        assert_eq!(kind, TestKind::Vitest);
+        assert_eq!(command.display(), "npx vitest run --reporter=json");
+
+        let py = temp_dir("detect-py");
+        std::fs::write(py.join("pyproject.toml"), "[project]\nname = \"demo\"\n").unwrap();
+        let (command, kind) = detect_test_command(&py, Some("fast"), None).unwrap();
+        assert_eq!(kind, TestKind::Pytest);
+        assert_eq!(command.display(), "pytest -q -k fast");
+
+        let override_dir = temp_dir("detect-override");
+        let (command, kind) = detect_test_command(&override_dir, None, Some("make check")).unwrap();
+        assert_eq!(kind, TestKind::Generic);
+        assert_eq!(command.display(), "make check");
+
+        let empty = temp_dir("detect-empty");
+        assert!(detect_test_command(&empty, None, None).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&go);
+        let _ = std::fs::remove_dir_all(&node);
+        let _ = std::fs::remove_dir_all(&py);
+        let _ = std::fs::remove_dir_all(&override_dir);
+        let _ = std::fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn parses_cargo_test_output_with_failures() {
+        let output = "\nrunning 3 tests\ntest a::ok_one ... ok\ntest a::bad_one ... FAILED\ntest a::skipped ... ignored\n\nfailures:\n\n---- a::bad_one stdout ----\nthread 'a::bad_one' panicked at part/tools/src/packages.rs:42:9:\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    a::bad_one\n\ntest result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
+        let parsed = parse_cargo_tests(output);
+        assert_eq!(parsed.passed, Some(1));
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.ignored, Some(1));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "a::bad_one");
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("part/tools/src/packages.rs")
+        );
+        assert_eq!(parsed.failures[0].line, Some(42));
+        assert!(parsed.failures[0].message.contains("assertion"));
+    }
+
+    #[test]
+    fn parses_vitest_json_output() {
+        let output = "some noise\n{\"numTotalTests\":2,\"numPassedTests\":1,\"numFailedTests\":1,\"testResults\":[{\"name\":\"/work/web/src/app.test.ts\",\"assertionResults\":[{\"fullName\":\"app adds\",\"status\":\"passed\"},{\"fullName\":\"app fails\",\"status\":\"failed\",\"failureMessages\":[\"AssertionError: expected 1 to be 2\\n    at /work/web/src/app.test.ts:12:5\"]}]}]}\n";
+        let parsed = parse_js_json(output);
+        assert_eq!(parsed.passed, Some(1));
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures[0].name, "app fails");
+        assert_eq!(parsed.failures[0].line, Some(12));
+        assert!(parsed.failures[0]
+            .file
+            .as_deref()
+            .unwrap_or("")
+            .ends_with("app.test.ts"));
+    }
+
+    #[test]
+    fn parses_pytest_output() {
+        let output = "....F\n=================================== FAILURES ===================================\nFAILED tests/test_math.py::test_add - AssertionError: assert 1 == 2\n========================= 1 failed, 4 passed, 1 skipped in 0.12s =========================\n";
+        let parsed = parse_pytest(output);
+        assert_eq!(parsed.passed, Some(4));
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.ignored, Some(1));
+        assert_eq!(parsed.failures[0].name, "test_add");
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("tests/test_math.py")
+        );
+        assert!(parsed.failures[0].message.contains("assert 1 == 2"));
+    }
+
+    #[test]
+    fn parses_go_test_output() {
+        let output = "--- FAIL: TestAdd (0.00s)\n    math_test.go:12: got 1 want 2\n--- PASS: TestSub (0.00s)\nFAIL\nexit status 1\nFAIL\texample.com/demo\t0.01s\n";
+        let parsed = parse_go_tests(output);
+        assert_eq!(parsed.passed, Some(1));
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures[0].name, "TestAdd");
+        assert_eq!(parsed.failures[0].file.as_deref(), Some("math_test.go"));
+        assert_eq!(parsed.failures[0].line, Some(12));
+        assert!(parsed.failures[0].message.contains("got 1 want 2"));
+    }
+
+    #[tokio::test]
+    async fn runs_a_custom_command_and_reports_failures() {
+        let root = temp_dir("run");
+        let script = root.join("run-tests.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'test alpha ... ok'\necho 'test beta ... FAILED'\necho 'test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'\nexit 101\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let report = run_tests(&root, None, Some("sh run-tests.sh"), 10_000)
+            .await
+            .unwrap();
+        assert_eq!(report["ok"], Value::Bool(false));
+        assert_eq!(report["failed"], Value::from(1));
+        assert_eq!(report["passed"], Value::from(1));
+        assert_eq!(
+            report["failures"][0]["name"],
+            Value::String("beta".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn reports_missing_runner_clearly() {
+        let root = temp_dir("none");
+        let error = run_tests(&root, None, None, 10_000).await.unwrap_err();
+        assert!(error.contains("no test runner detected"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
