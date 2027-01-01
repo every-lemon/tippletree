@@ -197,7 +197,7 @@ pub fn extract_pinned_facts(messages: &[Message]) -> PinnedFacts {
             }
         }
     }
-    let file_memory = files
+    let file_memory: Vec<FileMemory> = files
         .into_iter()
         .map(|(path, actions)| FileMemory { path, actions })
         .collect();
