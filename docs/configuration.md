@@ -142,13 +142,16 @@ theme persists the name in `[general] theme`.
 
 One table per provider. Known providers: `anthropic`, `openai`,
 `openrouter`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `gemini`,
-`azure`, `ollama`, `bedrock`, `copilot`.
+`azure`, `ollama`, `bedrock`, `copilot`, `vertex`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `api_key` | string | unset | credential; an environment variable `<PROVIDER>_API_KEY` takes precedence |
 | `base_url` | string | provider preset | override the API endpoint (proxies, gateways, local servers) |
 | `max_concurrent` | integer | `[general] max_concurrent` (`2`) | maximum concurrent in-flight requests for this provider across the process |
+| `project` | string | `GOOGLE_CLOUD_PROJECT` | Vertex AI project id |
+| `location` | string | `us-central1` | Vertex AI location (`global` uses the global endpoint) |
+| `credentials` | string | Google ADC path | path to a Google service-account or authorized_user JSON credentials file |
 
 ```toml
 [providers.anthropic]

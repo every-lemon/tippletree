@@ -14,6 +14,7 @@ pub mod retry;
 pub mod sigv4;
 pub mod sse;
 pub mod types;
+pub mod vertex;
 
 pub use anthropic::{AnthropicDecoder, AnthropicProvider};
 pub use bedrock::{BedrockDecoder, BedrockProvider};
@@ -26,6 +27,7 @@ pub use image::{
     MAX_SESSION_INLINE_BYTES,
 };
 pub use sigv4::{sign_headers, AwsCredentials};
+pub use vertex::{service_account_jwt, VertexProvider};
 pub use catalog::{
     curated_models, curated_models_for, enrich_model, model_with_fallback, static_catalog,
 };

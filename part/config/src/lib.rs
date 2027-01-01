@@ -91,6 +91,9 @@ pub struct ProviderConfig {
     pub api: String,
     pub deployment: Option<String>,
     pub api_version: Option<String>,
+    pub project: Option<String>,
+    pub location: Option<String>,
+    pub credentials: Option<String>,
     pub max_concurrent: Option<usize>,
 }
 
@@ -103,6 +106,9 @@ impl Default for ProviderConfig {
             api: "chat".to_string(),
             deployment: None,
             api_version: None,
+            project: None,
+            location: None,
+            credentials: None,
             max_concurrent: None,
         }
     }
@@ -683,6 +689,23 @@ mod tests {
     }
 
     #[test]
+    fn vertex_provider_config_parses() {
+        let dir = TempDir::new("vertex-config");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[providers.vertex]\nproject = \"my-project\"\nlocation = \"europe-west4\"\ncredentials = \"/tmp/adc.json\"\nmax_concurrent = 4\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let vertex = loaded.providers.get("vertex").unwrap();
+        assert_eq!(vertex.project.as_deref(), Some("my-project"));
+        assert_eq!(vertex.location.as_deref(), Some("europe-west4"));
+        assert_eq!(vertex.credentials.as_deref(), Some("/tmp/adc.json"));
+        assert_eq!(vertex.max_concurrent, Some(4));
+    }
+
+    #[test]
     fn mcp_servers_parse() {
         let dir = TempDir::new("mcp");
         let path = dir.path.join("config.toml");
@@ -776,6 +799,9 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
@@ -870,6 +896,9 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
@@ -898,6 +927,9 @@ mod tests {
         config.providers.insert(
             "openai".to_string(),
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
@@ -924,6 +956,9 @@ mod tests {
         config.providers.insert(
             "gemini".to_string(),
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,

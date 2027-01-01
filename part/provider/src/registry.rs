@@ -12,6 +12,7 @@ use crate::openai::{OpenAiApiMode, OpenAiProvider};
 use crate::provider::Provider;
 use crate::retry::{RetryPolicy, RetryingProvider};
 use crate::types::{ModelInfo, ProviderError};
+use crate::vertex::VertexProvider;
 
 pub const KNOWN_PROVIDERS: &[&str] = &[
     "anthropic",
@@ -27,6 +28,7 @@ pub const KNOWN_PROVIDERS: &[&str] = &[
     "ollama",
     "bedrock",
     "copilot",
+    "vertex",
 ];
 
 pub fn known_providers() -> &'static [&'static str] {
@@ -134,6 +136,12 @@ impl ProviderRegistry {
                 }
                 continue;
             }
+            if name == "vertex" {
+                if let Ok(provider) = VertexProvider::from_config_with_env(config, lookup) {
+                    adapters.insert(name, Arc::new(provider));
+                }
+                continue;
+            }
             if name == "copilot" {
                 let token = api_key.or_else(|| {
                     lookup("GITHUB_COPILOT_TOKEN").filter(|value| !value.trim().is_empty())
@@ -205,6 +213,7 @@ impl ProviderRegistry {
         }
         Some(match name {
             "bedrock" => "missing AWS credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_REGION) or configure [providers.bedrock]".to_string(),
+            "vertex" => "missing Vertex AI project or credentials: set [providers.vertex] project, location, credentials, or GOOGLE_APPLICATION_CREDENTIALS / GOOGLE_ACCESS_TOKEN".to_string(),
             "azure" => "missing API key or endpoint: set AZURE_API_KEY and configure [providers.azure] base_url, deployment, and api_version".to_string(),
             "copilot" => "missing token: set GITHUB_COPILOT_TOKEN or configure [providers.copilot]".to_string(),
             "gemini-openai" => format!(
@@ -219,11 +228,17 @@ impl ProviderRegistry {
     }
 
     pub fn resolve(&self, name: &str) -> Result<Arc<dyn Provider>, ProviderError> {
-        self.get(name).ok_or_else(|| {
-            ProviderError::Config(format!(
-                "provider {name} is not configured; set an API key or base_url"
-            ))
-        })
+        if let Some(provider) = self.get(name) {
+            return Ok(provider);
+        }
+        if name.eq_ignore_ascii_case("vertex") {
+            if let Some(reason) = self.availability("vertex") {
+                return Err(ProviderError::Config(reason));
+            }
+        }
+        Err(ProviderError::Config(format!(
+            "provider {name} is not configured; set an API key or base_url"
+        )))
     }
 
     pub fn has_known_provider(&self, name: &str) -> bool {
@@ -305,6 +320,9 @@ mod tests {
             (
                 "anthropic",
                 ProviderConfig {
+                    project: None,
+                    location: None,
+                    credentials: None,
                     max_concurrent: None,
                     api: "chat".to_string(),
                     deployment: None,
@@ -317,6 +335,9 @@ mod tests {
             (
                 "openrouter",
                 ProviderConfig {
+                    project: None,
+                    location: None,
+                    credentials: None,
                     max_concurrent: None,
                     api: "chat".to_string(),
                     deployment: None,
@@ -329,6 +350,9 @@ mod tests {
             (
                 "ollama",
                 ProviderConfig {
+                    project: None,
+                    location: None,
+                    credentials: None,
                     max_concurrent: None,
                     api: "chat".to_string(),
                     deployment: None,
@@ -369,6 +393,9 @@ mod tests {
         let config = config_with(vec![(
             "azure",
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: Some("prod".to_string()),
@@ -392,6 +419,9 @@ mod tests {
         let config = config_with(vec![(
             "local-llm",
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
@@ -410,6 +440,9 @@ mod tests {
         let config = config_with(vec![(
             "custom",
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
@@ -446,7 +479,29 @@ mod tests {
             .availability("azure")
             .unwrap()
             .contains("AZURE_API_KEY"));
+        assert!(registry
+            .availability("vertex")
+            .unwrap()
+            .contains("Vertex AI"));
         assert!(registry.availability("ollama").is_none());
+    }
+
+    #[test]
+    fn vertex_registers_with_project_and_access_token() {
+        let config = config_with(vec![(
+            "vertex",
+            ProviderConfig {
+                project: Some("my-project".to_string()),
+                ..Default::default()
+            },
+        )]);
+        let env = |key: &str| match key {
+            "GOOGLE_ACCESS_TOKEN" => Some("token".to_string()),
+            _ => None,
+        };
+        let registry = ProviderRegistry::from_config_with_env(&config, &env);
+        assert!(registry.get("vertex").is_some());
+        assert!(registry.availability("vertex").is_none());
     }
 
     #[test]
@@ -473,6 +528,9 @@ mod tests {
         let config = config_with(vec![(
             "bedrock",
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
@@ -491,6 +549,9 @@ mod tests {
         let config = config_with(vec![(
             "anthropic",
             ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,

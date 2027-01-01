@@ -124,6 +124,13 @@ pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
             model("copilot", "claude-3.5-sonnet", 200_000, 8_192, 3.0, 15.0),
             model("copilot", "o3-mini", 200_000, 100_000, 1.1, 4.4),
         ],
+        "vertex" => vec![
+            model("vertex", "gemini-2.5-pro", 1_048_576, 65_536, 1.25, 10.0),
+            model("vertex", "gemini-2.5-flash", 1_048_576, 65_536, 0.3, 2.5),
+            model("vertex", "gemini-2.0-flash", 1_048_576, 8_192, 0.15, 0.6),
+            model("vertex", "gemini-1.5-pro", 2_097_152, 8_192, 1.25, 5.0),
+            model("vertex", "gemini-1.5-flash", 1_048_576, 8_192, 0.075, 0.3),
+        ],
         _ => Vec::new(),
     }
 }
