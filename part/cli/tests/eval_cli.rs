@@ -217,7 +217,13 @@ fn eval_lists_builtin_and_project_suites() {
     )
     .unwrap();
     let output = workspace.command(&["eval", "suites"]);
-    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
     let listing = stdout(&output);
     assert!(listing.contains("core"), "{listing}");
     assert!(listing.contains("prompts"), "{listing}");
@@ -365,7 +371,13 @@ fn eval_golden_suite_passes_offline() {
     let started = std::time::Instant::now();
     let output = workspace.command(&["eval", "run", "golden", "--demo", "--json"]);
     let elapsed = started.elapsed();
-    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
     let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     let cases = report["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 7);
