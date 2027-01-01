@@ -303,11 +303,12 @@ mod tests {
             subagents: Default::default(),
             hooks: Default::default(),
             review: Default::default(),
+            second_opinion: Default::default(),
             long_session: Default::default(),
             sessions: Default::default(),
             budget: Default::default(),
-            keys: Default::default(),
             roles: Default::default(),
+            keys: Default::default(),
         };
         for (name, entry) in providers {
             config.providers.insert(name.to_string(), entry);

@@ -102,10 +102,12 @@ where
 
     let gate = Arc::new(ApprovalGate::new(out_tx.clone()));
     let review_gate = Arc::new(ReviewGate::new(out_tx.clone()));
+    let second_opinion_gate = Arc::new(SecondOpinionGate::new(out_tx.clone()));
     let mut server = Server {
         options,
         gate,
         review_gate,
+        second_opinion_gate,
         out_tx,
         sessions: BTreeMap::new(),
         active: None,
@@ -371,10 +373,66 @@ impl ChangeReviewer for ReviewGate {
     }
 }
 
+struct SecondOpinionGate {
+    next_id: AtomicU64,
+    out_tx: mpsc::UnboundedSender<Value>,
+    pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
+}
+
+impl SecondOpinionGate {
+    fn new(out_tx: mpsc::UnboundedSender<Value>) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            out_tx,
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn request(&self, report: &tipple_loop::SecondOpinionReport) -> (String, oneshot::Receiver<Option<String>>) {
+        let request_id = format!(
+            "second-opinion-{}",
+            self.next_id.fetch_add(1, Ordering::SeqCst)
+        );
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(request_id.clone(), tx);
+        let _ = self.out_tx.send(json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "second_opinion/request",
+            "params": {
+                "requestId": request_id,
+                "report": report
+            }
+        }));
+        (request_id, rx)
+    }
+
+    fn resolve(&self, response: &Value) {
+        let Some(id) = response.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(tx) = self.pending.lock().unwrap().remove(id) else {
+            return;
+        };
+        let reason = response
+            .get("result")
+            .and_then(|result| {
+                result
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .or_else(|| result.as_str())
+                    .map(str::to_string)
+            })
+            .filter(|value| !value.trim().is_empty());
+        let _ = tx.send(reason);
+    }
+}
+
 struct Server {
     options: ServeOptions,
     gate: Arc<ApprovalGate>,
     review_gate: Arc<ReviewGate>,
+    second_opinion_gate: Arc<SecondOpinionGate>,
     out_tx: mpsc::UnboundedSender<Value>,
     sessions: BTreeMap<String, ActiveSession>,
     active: Option<ActiveTurn>,
@@ -455,6 +513,7 @@ impl Server {
         if message.get("result").is_some() || message.get("error").is_some() {
             self.gate.resolve(&message);
             self.review_gate.resolve(&message);
+            self.second_opinion_gate.resolve(&message);
         }
     }
 
@@ -705,6 +764,8 @@ impl Server {
             .with_compaction_config(&self.options.config.compaction)
             .with_subagent_config(&self.options.config.subagents)
             .with_budget(&self.options.config.budget)
+            .with_second_opinion_config(&self.options.config.second_opinion)
+            .with_fallback_models(self.options.config.general.fallback_models.clone())
             .with_model_roles(&self.options.config.roles);
         if let Some(instructions) = instructions {
             let base = tipple_loop::default_system_prompt(&tool_names);
@@ -1081,6 +1142,25 @@ impl Server {
                     "windowTokens": window_tokens
                 }));
             }
+            AgentEvent::SecondOpinionStarted { provider, model } => {
+                self.send_notification("second_opinion/started", json!({
+                    "sessionId": session_id,
+                    "provider": provider,
+                    "model": model
+                }));
+            }
+            AgentEvent::SecondOpinionReport { report } => {
+                self.send_notification("second_opinion/report", json!({
+                    "sessionId": session_id,
+                    "report": report
+                }));
+            }
+            AgentEvent::SecondOpinionWarning { message } => {
+                self.send_notification("second_opinion/warning", json!({
+                    "sessionId": session_id,
+                    "message": message
+                }));
+            }
             _ => {}
         }
     }
@@ -1095,20 +1175,60 @@ impl Server {
                 let stop_reason = serde_json::to_value(&outcome.stop_reason)
                     .unwrap_or_else(|_| json!("unknown"));
                 let usage = serde_json::to_value(&outcome.usage).unwrap_or_else(|_| json!({}));
-                self.send_notification("turn/complete", json!({
+                let completion = json!({
                     "sessionId": session_id,
                     "stopReason": stop_reason,
                     "turns": outcome.turns,
                     "usage": usage,
                     "costUsd": outcome.cost_usd
-                }));
-                self.send_response(turn.request_id, Ok(json!({
-                    "sessionId": session_id,
-                    "stopReason": stop_reason,
-                    "turns": outcome.turns,
-                    "usage": usage,
-                    "costUsd": outcome.cost_usd
-                })));
+                });
+                if let Some(report) = outcome.second_opinion.filter(|report| report.blocking) {
+                    let (_request_id, rx) = self.second_opinion_gate.request(&report);
+                    let out_tx = self.out_tx.clone();
+                    let request_id = turn.request_id;
+                    let session_id = session_id.clone();
+                    tokio::spawn(async move {
+                        let decision = rx.await.ok().flatten();
+                        let logged = match &decision {
+                            Some(reason) => Some(tipple_loop::log_override(&report, reason)),
+                            None => None,
+                        };
+                        let resolution = match &decision {
+                            Some(reason) => match &logged {
+                                Some(Ok(path)) => json!({
+                                    "decision": "override",
+                                    "reason": reason,
+                                    "logPath": path.display().to_string()
+                                }),
+                                Some(Err(error)) => json!({
+                                    "decision": "override",
+                                    "reason": reason,
+                                    "error": error
+                                }),
+                                None => json!({"decision": "override", "reason": reason}),
+                            },
+                            None => json!({"decision": "resolved"}),
+                        };
+                        let _ = out_tx.send(json!({
+                            "jsonrpc": "2.0",
+                            "method": "second_opinion/resolved",
+                            "params": {"sessionId": session_id, "resolution": resolution}
+                        }));
+                        let _ = out_tx.send(json!({
+                            "jsonrpc": "2.0",
+                            "method": "turn/complete",
+                            "params": completion.clone()
+                        }));
+                        let _ = out_tx.send(json!({
+                            "jsonrpc": "2.0",
+                            "id": request_id,
+                            "result": completion
+                        }));
+                    });
+                } else {
+                    self.send_notification("turn/complete", completion.clone());
+                    self.send_response(turn.request_id, Ok(completion));
+                }
             }
             Err(err) => {
                 self.send_notification("turn/error", json!({
