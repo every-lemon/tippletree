@@ -104,7 +104,7 @@ fn transcript_expands_tab_indentation_to_spaces() {
     state.had_user_message = true;
     state
         .messages
-        .push(Message::new(Role::User, "before\nafter\tcol"));
+        .push(Message::new(Role::User, "```\nbefore\nafter\tcol\n```"));
     let rendered = snapshot::render_text(&mut state, snapshot::WIDTH, snapshot::HEIGHT);
     assert!(!rendered.contains('\t'), "tab left in render:\n{rendered}");
     assert!(
