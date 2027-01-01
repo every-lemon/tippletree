@@ -1271,10 +1271,29 @@ pub enum LocalAction {
     Use,
 }
 
+#[derive(Args, Debug)]
+pub struct MigrateArgs {
+    #[arg(
+        long,
+        help = "Import into the global config directory instead of this project"
+    )]
+    pub global: bool,
+    #[arg(long, help = "Write the changes (dry run by default)")]
+    pub apply: bool,
+    #[arg(long, help = "Overwrite existing TIPPLE.md and config values")]
+    pub force: bool,
+    #[arg(long, help = "Emit the report as JSON")]
+    pub json: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Initialize project or global TippleTree files")]
     Init(InitArgs),
+    #[command(
+        about = "Import CLAUDE.md, Cursor, AGENTS.md, Codex, and Copilot files into TIPPLE.md and config"
+    )]
+    Migrate(MigrateArgs),
     #[command(about = "Run a prompt in one shot")]
     Run(RunArgs),
     #[command(about = "Start a line-based interactive chat without the full TUI")]
@@ -2510,6 +2529,40 @@ fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> O
         },
         Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
         Err(err) => Output::error(format!("tipple pr review: {err}")),
+    }
+}
+
+fn migrate_command(args: MigrateArgs, cwd: Option<PathBuf>) -> Output {
+    let paths = tipple_config::paths();
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let root = if args.global {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| base.clone())
+    } else {
+        base
+    };
+    let (tipple_md, config_file) = if args.global {
+        (paths.config_dir.join("TIPPLE.md"), paths.config_file)
+    } else {
+        (root.join("TIPPLE.md"), paths.config_file)
+    };
+    let options = tipple_config::import::ImportOptions {
+        root,
+        tipple_md,
+        config_file,
+        apply: args.apply,
+        force: args.force,
+        global: args.global,
+    };
+    match tipple_config::import::import_from(&options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple migrate: {err}")),
+        },
+        Ok(report) => Output::ok(tipple_config::import::format_import_report(&report)),
+        Err(err) => Output::error(format!("tipple migrate: {err}")),
     }
 }
 
@@ -5812,6 +5865,7 @@ pub fn execute(cli: Cli) -> Output {
     match cli.command {
         None => Output::ok(splash()),
         Some(Command::Init(args)) => init_commands::init_command(args),
+        Some(Command::Migrate(args)) => migrate_command(args, cli.cwd.clone()),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
         Some(Command::Sessions(args)) => with_runtime(sessions_command(args)),
         Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),

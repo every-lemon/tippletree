@@ -12,6 +12,7 @@ pub mod context;
 pub mod env_recipe;
 pub mod frontmatter;
 pub mod hooks;
+pub mod import;
 pub mod install;
 pub mod plugins;
 pub mod profiles;
