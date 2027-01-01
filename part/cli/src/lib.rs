@@ -1322,7 +1322,11 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             Err(err) => return Output::error(format!("tipple: {err}")),
         }
     }
-    if prompt.trim().is_empty() && args.images.is_empty() {
+    let interrupted = resumed_state
+        .as_ref()
+        .and_then(|state| tipple_session::detect_interrupted(&state.messages));
+    let recovering = prompt.trim().is_empty() && args.images.is_empty() && interrupted.is_some();
+    if prompt.trim().is_empty() && args.images.is_empty() && !recovering {
         return Output::error("tipple: run requires a prompt".to_string());
     }
     let restored_agent = args
@@ -1364,10 +1368,11 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         (provider_name, provider, model)
     };
     let max_turns = args.max_turns.unwrap_or(tipple_loop::DEFAULT_MAX_TURNS);
-    let history = resumed_state
+    let mut history = resumed_state
         .as_ref()
         .map(|state| state.messages.clone())
         .unwrap_or_default();
+    tipple_session::repair_interrupted(&mut history);
     let tools = apply_agent_tools(tool_registry_in(&config, &cwd), &selection);
     let loop_config = apply_agent_instructions(
         loop_config(&provider_name, &model, max_turns)
@@ -1460,6 +1465,33 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             options,
             args.json,
             Some(config),
+            tipple_loop::Cancellation::new(),
+            &mut stdout,
+            &mut stderr,
+        )
+        .await
+    } else if recovering {
+        if let Some(id) = args.resume.as_deref() {
+            let detail = interrupted
+                .as_ref()
+                .map(|item| item.description())
+                .unwrap_or_default();
+            let _ = writeln!(
+                stderr,
+                "resuming interrupted turn in session {id}: {detail}"
+            );
+        }
+        run::stream_agent_resume_cancel(
+            provider,
+            tools,
+            loop_config,
+            cwd.clone(),
+            history,
+            args.json,
+            args.verbose,
+            session,
+            Some(config),
+            args.override_second_opinion.clone(),
             tipple_loop::Cancellation::new(),
             &mut stdout,
             &mut stderr,

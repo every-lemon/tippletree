@@ -130,6 +130,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Crash recovery: interrupted turns are detected from session history
+  (trailing user prompt, unresolved tool calls, or tool results with no model
+  reply); `tipple run --resume <id>` with no prompt resumes that turn from the
+  exact persisted message, orphaned tool calls get an `interrupted` error
+  tool result before continuing, and the TUI, chat, and app-server repair
+  dangling tool calls before the next turn; documented in docs/commands.md.
 - Generic language server client: the `lsp` tool and an auto-detected LSP
   pipeline for TypeScript/JavaScript (`typescript-language-server`), Python
   (`pyright-langserver`, `pyright`, `pylsp`), Go (`gopls`), and Rust
