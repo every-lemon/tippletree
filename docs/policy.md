@@ -91,11 +91,18 @@ decision = "deny"
 | `name` | optional rule label used in messages and the dry run |
 | `reason` | optional explanation printed with the decision |
 
-Rules are evaluated for every read, write, and exec tool call. A matching
-`deny` rule always wins over a matching `allow` rule; when no rule matches, the
-normal permission defaults apply. Paths are normalized against the workspace
-root (so `./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both
-match `src/**`). Invalid rules are reported by `tipple config validate`.
+Rules are evaluated for every read, write, and exec tool call. Precedence is
+`deny` over `ask` over `allow`; when no rule matches, the normal permission
+defaults apply. Paths are normalized against the workspace root (so
+`./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both match
+`src/**`). Invalid rules are reported by `tipple config validate`.
+
+For `exec`, an `allow` rule only covers a plain command: when the command
+contains shell operators (`&&`, `||`, `;`, `|`, `>`/`<`, backticks, or `$(…)`)
+the allow rule is skipped unless the pattern itself names an operator. So
+`cargo test*` allows `cargo test --all` but not `cargo test && rm -rf /`, and an
+explicit pattern such as `cargo test && *` covers the chained form. `deny`
+rules still match the whole command string.
 
 Dry-run an action against the configured rules:
 
