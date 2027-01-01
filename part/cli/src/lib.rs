@@ -1307,6 +1307,18 @@ pub enum PluginsAction {
         #[arg(long, help = "Print the matching entries as JSON")]
         json: bool,
     },
+    #[command(about = "Update installed plugins from the marketplace index")]
+    Update {
+        #[arg(help = "Installed plugin to update (all installed plugins when omitted)")]
+        name: Option<String>,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Print the results as JSON")]
+        json: bool,
+    },
     #[command(about = "Install a plugin from the marketplace index")]
     Install {
         #[arg(help = "Marketplace entry name")]
@@ -6952,7 +6964,15 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let evaluation = rules.evaluate(parsed, &target, &workspace);
+            let mut evaluation = rules.evaluate(parsed, &target, &workspace);
+            if parsed == tipple_sandbox::PolicyAction::Exec
+                && evaluation.decision.is_none()
+                && config.policy.shell_allowlist_mode
+            {
+                let allowlist =
+                    tipple_sandbox::ShellAllowlist::new(true, &config.policy.shell_allowlist);
+                evaluation = allowlist.evaluate(&target);
+            }
             if json {
                 let body = serde_json::json!({
                     "action": evaluation.action.label(),
