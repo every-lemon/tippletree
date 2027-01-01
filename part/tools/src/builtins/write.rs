@@ -24,7 +24,8 @@ impl Tool for WriteTool {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Path to the file"},
-                "content": {"type": "string", "description": "Full file content"}
+                "content": {"type": "string", "description": "Full file content"},
+                "force": {"type": "boolean", "description": "Bypass stale-read protection"}
             },
             "required": ["path", "content"]
         })
@@ -39,11 +40,21 @@ impl Tool for WriteTool {
             .get("content")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing content".to_string()))?;
+        let force = input
+            .get("force")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let full_path = ctx.check_path(path, PathMode::Write)?;
+        if !force {
+            if let Err(message) = ctx.ensure_fresh(&full_path) {
+                return Ok(ToolOutput::error(ToolKind::Write, path.to_string(), message));
+            }
+        }
         if let Some(parent) = full_path.parent() {
             fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
         }
         fs::write(&full_path, content).map_err(|err| ToolError::Io(err.to_string()))?;
+        ctx.record_content(&full_path, content);
         let display = ToolDisplay::new(ToolKind::Write, path_to_display(&full_path))
             .with_preview(first_lines(content, 20));
         Ok(ToolOutput::new(

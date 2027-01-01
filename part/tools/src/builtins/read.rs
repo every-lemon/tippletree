@@ -75,6 +75,7 @@ impl Tool for ReadTool {
             numbered.push_str(&format!("{:>5}\t{line}\n", start_index + offset + 1));
         }
         let numbered = truncate_output(&numbered, MAX_CONTENT_CHARS);
+        ctx.record_content(&full_path, &content);
         let preview = first_lines(&numbered, 12);
         Ok(ToolOutput::new(
             numbered,
