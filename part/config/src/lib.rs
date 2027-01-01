@@ -17,6 +17,7 @@ pub mod frontmatter;
 pub mod hooks;
 pub mod import;
 pub mod install;
+pub mod multi_repo;
 pub mod plugins;
 pub mod policy_layers;
 pub mod profiles;
@@ -48,6 +49,11 @@ pub use install::{
     find_manifest, install_plugin_repo, install_plugin_tree, install_skill_repo, list_plugins,
     remove_plugin, remove_skill, set_plugin_enabled, update_skill, InstalledPluginOutcome,
     InstalledSkillOutcome, PluginSummary,
+};
+pub use multi_repo::{
+    current_git_branch, find_repo_manifest, load_manifest, manifest_path, parse_manifest,
+    resolve_repo_dir, validate_manifest, RepoEntry, RepoManifest, RepoSettings, MAX_MANIFEST_REPOS,
+    REPO_MANIFEST_FILE,
 };
 pub use plugins::{
     effective_hooks, plugin_hooks, plugin_tool_specs, safe_relative_path, validate_extension_name,

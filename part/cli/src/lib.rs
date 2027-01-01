@@ -2617,6 +2617,17 @@ pub struct MultiArgs {
     pub no_pr: bool,
     #[arg(long, help = "Emit the summary as JSON")]
     pub json: bool,
+    #[arg(
+        long,
+        help = "List the repositories in the workspace manifest without running a prompt"
+    )]
+    pub list: bool,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Repository manifest (defaults to .tippletree/repos.toml in the workspace)"
+    )]
+    pub manifest: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]
@@ -3744,6 +3755,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
                 store
                     .resume(session.id())
                     .unwrap_or_else(|_| tipple_session::SessionState {
+                        schema_version: tipple_session::SESSION_SCHEMA_VERSION,
                         id: session.id().to_string(),
                         created_at: 0,
                         updated_at: 0,
@@ -4729,6 +4741,18 @@ fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
     options.date = args.date.clone().or(options.date);
     options.repo_url = args.repo_url.clone().or(options.repo_url);
     options.include_merges = args.include_merges;
+    let unreleased = options
+        .version
+        .as_deref()
+        .map(str::trim)
+        .map(|value| value.is_empty() || value.eq_ignore_ascii_case("unreleased"))
+        .unwrap_or(true);
+    if args.date.is_some() && unreleased {
+        return Output::error(
+            "tipple changelog: --date needs --version (the Unreleased heading has no date)"
+                .to_string(),
+        );
+    }
     let write_path = match &args.output {
         Some(path) => Some(path.clone()),
         None if args.write => Some(directory.join(&options.file)),

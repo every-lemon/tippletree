@@ -75,7 +75,7 @@ writes `config.toml` for you.
 | `tipple git <args>` | Run git commands in the workspace with the `git` args passed through |
 | `tipple sync [run\|status\|pull\|push\|remote <url>]` | Sync settings and sessions across machines through a git remote (`--json` for the summary) |
 | `tipple workspace init\|status\|share\|sessions\|memory\|permissions\|members\|apply` | Team workspace folder for shared sessions, memory, tool permissions, and members (`[workspace] path`) |
-| `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json]` | Run one prompt across several repositories and open pull requests linked to one another |
+| `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json] [--list] [--manifest <file>]` | Run one prompt across several repositories and open pull requests linked to one another, or list the repositories from a `.tippletree/repos.toml` workspace manifest |
 | `tipple tools [list [--json]\|validate [file]\|new <name>]` | List, validate, or scaffold TOML-defined custom tools from tool files and `[tools.custom]` |
 | `tipple models [provider \| roles \| routes]` | List the provider catalog and configured default, show the model role table and fallbacks, or explain resolved routing policy tiers with reasons |
 | `tipple bench run\|report\|pick` | Score several `provider/model` routes on an eval suite from your repo, rank them by pass rate, cost, and speed, and write the winner into `[roles]` for a role |
@@ -502,7 +502,7 @@ command reference, and the generated reference pages in sync.
 - [docs/reference/cli.md](docs/reference/cli.md) — generated CLI reference (`tipple docs generate`)
 - [docs/reference/tools.md](docs/reference/tools.md) — generated built-in tool reference
 - [docs/reference/slash-commands.md](docs/reference/slash-commands.md) — generated TUI slash-command reference
-- `tipple docs site` — build a browsable static HTML site from these docs (`--out site`)
+- `tipple docs site` — build a versioned, searchable static HTML site from these docs (`--out site`)
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 

@@ -144,6 +144,17 @@ fn chain_for(stack: &StackMap, branch: &str) -> Vec<String> {
     chain
 }
 
+fn shell_arg(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '/' | ':'))
+    {
+        return value.to_string();
+    }
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 pub fn stack_create(repo: &Path, branch: &str, base: Option<&str>) -> Result<Value, String> {
     let branch = validate_branch_name(repo, branch)?;
     if branch_exists(repo, &branch) {
@@ -258,7 +269,12 @@ pub fn stack_submit(
                 "base": base,
                 "title": title,
                 "push": format!("git push -u origin {item}"),
-                "pr": format!("gh pr create --head {item} --base {base} --title {title}"),
+                "pr": format!(
+                    "gh pr create --head {} --base {} --title {}",
+                    shell_arg(item),
+                    shell_arg(&base),
+                    shell_arg(&title)
+                ),
             }));
             continue;
         }
@@ -533,6 +549,28 @@ mod tests {
         assert!(duplicate.unwrap_err().contains("already exists"));
         let invalid = stack_create(&dir, "bad name", Some("main"));
         assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn stack_submit_dry_run_shell_quotes_titles() {
+        let dir = repo("submit-quote");
+        stack_create(&dir, "feature", Some("main")).unwrap();
+        commit_file(&dir, "a.txt", "a\n", "feature a");
+        let report = stack_submit(
+            &dir,
+            Some("feature"),
+            &StackSubmitOptions {
+                draft: false,
+                dry_run: true,
+                title: Some("Fix it's bug".to_string()),
+            },
+        )
+        .unwrap();
+        let pr = report["pull_requests"][0]["pr"].as_str().unwrap();
+        assert!(
+            pr.contains("--title 'Fix it'\\''s bug'"),
+            "title was not shell-quoted: {pr}"
+        );
     }
 
     #[test]

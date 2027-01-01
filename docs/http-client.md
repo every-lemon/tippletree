@@ -81,6 +81,9 @@ body = "{\"id\": 42}"
   ignored when matching.
 - A request with no matching route gets `404` with a body naming the method and
   path; `status` defaults to `200`.
+- Routes are validated when the table loads: an empty path, a path that does not
+  start with `/`, a path carrying a query string, or an invalid glob pattern is
+  an error instead of a route that never matches.
 
 The same server is available to tests as `tipple_tools::http_mock::MockServer`:
 `start(routes)` binds an ephemeral port, `url(path)` builds request URLs,

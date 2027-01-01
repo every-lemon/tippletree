@@ -9,6 +9,9 @@ First release of TippleTree, a terminal coding agent.
   through a temp-file rename, so concurrent writers no longer drop entries and
   a reader never sees a half-written file.
 
+- Memory writes keep hand-written content: lines in `memory.md` that are not
+  `- ` bullets (headings, notes) are preserved on the next add or remove
+  instead of being dropped by the rewrite.
 - Patch policy rules no longer skip an `ask` decision when a patch touches one allowed path and one path with an `ask` rule; the tool now requires confirmation as expected.
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved
@@ -86,6 +89,10 @@ First release of TippleTree, a terminal coding agent.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Mock route validation: `tipple http mock` and `MockRouteTable::parse` now
+  reject an empty route path, a path without a leading `/`, a path containing a
+  query string, or an invalid glob pattern instead of accepting a route that can
+  never match a request.
 
 - Crash reports carry a redacted backtrace: the panic hook captures a backtrace into the `crash-<timestamp>.log` report, and the report is scrubbed before writing — known provider keys and `Bearer` tokens, `ghp_`/`sk-`/`AKIA`/`xoxb-`-shaped tokens, `NAME=value` environment assignments (value replaced with `[REDACTED]`), and absolute paths outside the current workspace (replaced with `[path]`), including the message printed on stderr.
 - Background job restart recovery: a job record keeps the wrapper's process start time (`/proc/<pid>/stat` on Linux), so after a restart a recycled pid is no longer mistaken for the job — `tipple jobs list` and `get` reconcile it to `lost` instead of reporting it `running` forever; records without the field keep the old pid-only check.
@@ -114,6 +121,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Session file schema version: the session header line now records a `version` (current 2), and files written before the field existed load as version 1, exposed as `SessionState.schema_version`; documented in docs/configuration.md.
 - `grep` with an explicit file `path` now reports the file relative to the working directory and applies the `glob` filter to it, so `path: "src/main.rs", glob: "*.rs"` matches as expected instead of comparing the filter against an absolute path.
 - Anthropic export keeps thinking signatures: `tipple sessions export --format anthropic` now writes the `signature` of each thinking block, so re-importing the export restores the block the Anthropic API expects instead of a signature-less copy.
 - `grep` and `glob` honor the workspace `.gitignore`: ignored files and directories are skipped, with `!` negation rules re-including earlier matches, so search tools no longer return build output and generated directories outside the fixed skip list.
@@ -678,6 +686,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Multi-repo workspace manifest: `.tippletree/repos.toml` lists the repositories of one workspace (`[[repo]]` with a unique `name`, a `path` relative to the workspace root, an optional `branch`, and an optional `role`) plus `[workspace]` defaults (`name`, `base`, `branch`); `tipple multi --list [--manifest <file>] [--json]` resolves each entry, reports the configured branch, the checkout's actual branch from `.git/HEAD`, and marks missing directories, and the loader rejects empty, duplicate, or invalid manifests with the manifest path in the error.
 - Windows build: the eval process-group test and its `/proc` liveness helper in `part/cli/src/eval_commands.rs` are gated with `#[cfg(unix)]`, so the test that spawns `bash` no longer runs (and fails) on Windows now that the command builders compile there.
 - Docs truth sweep for the tooling guides: `docs/packages.md`, `docs/testing.md`, `docs/fix-build.md`, `docs/runtimes.md`, and `docs/bootstrap.md` were checked line by line against `part/tools/src/{packages,test_runner,fix_loop,runtimes,bootstrap}.rs` and matched (constants, option names, detection markers, error strings, default permissions); `docs/smoke.md` was missing the `tipple completions <shell>` step that `scripts/smoke.sh` runs for bash, zsh, fish, powershell, and elvish, and now lists it.
 - Tool argument validation: every tool call is checked against the tool's JSON schema before permissions are resolved or the tool runs, rejecting missing required arguments, wrong types, values outside an enum, unknown arguments, strings over 1 MiB, and over-deep nesting with an `invalid arguments for <tool>` error; covered by a table-driven test over every built-in tool in `part/tools/tests/input_validation.rs`.

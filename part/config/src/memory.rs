@@ -255,6 +255,14 @@ impl MemoryStore {
             fs::create_dir_all(parent).map_err(|err| MemoryError::Io(err.to_string()))?;
         }
         let mut contents = String::new();
+        let preserved = preserved_lines(path);
+        for line in &preserved {
+            contents.push_str(line);
+            contents.push('\n');
+        }
+        if !preserved.is_empty() && !entries.is_empty() {
+            contents.push('\n');
+        }
         for entry in entries {
             contents.push_str("- ");
             contents.push_str(&entry.text);
@@ -262,6 +270,27 @@ impl MemoryStore {
         }
         write_atomic(path, &contents)
     }
+}
+
+fn preserved_lines(path: &Path) -> Vec<String> {
+    let contents = match fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).to_string(),
+        Err(_) => return Vec::new(),
+    };
+    let mut lines = Vec::new();
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("- ")
+            || trimmed.starts_with("* ")
+            || trimmed == "-"
+            || trimmed == "*"
+        {
+            continue;
+        }
+        lines.push(line.trim_end().to_string());
+    }
+    lines
 }
 
 fn write_atomic(path: &Path, contents: &str) -> Result<(), MemoryError> {
@@ -503,6 +532,39 @@ mod tests {
         assert!(matches!(results[3], Err(MemoryError::Invalid(_))));
         let entries = store.list_scope(MemoryScope::Global).unwrap();
         assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn hand_written_lines_survive_writes() {
+        let (store, dir) = temp_store("preserve");
+        let path = store.path_for(MemoryScope::Project).to_path_buf();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "# Team memory\n\nPlain note kept for humans.\n\n- this repo uses uv\n",
+        )
+        .unwrap();
+        store
+            .add(MemoryScope::Project, "prefers small diffs")
+            .unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(contents.contains("# Team memory"));
+        assert!(contents.contains("Plain note kept for humans."));
+        assert!(contents.contains("- this repo uses uv"));
+        assert!(contents.contains("- prefers small diffs"));
+        assert_eq!(
+            contents,
+            "# Team memory\nPlain note kept for humans.\n\n- this repo uses uv\n- prefers small diffs\n"
+        );
+        store
+            .remove(Some(MemoryScope::Project), "this repo uses uv")
+            .unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        assert!(after.contains("# Team memory"));
+        assert!(!after.contains("this repo uses uv"));
+        let entries = store.list_scope(MemoryScope::Project).unwrap();
+        assert_eq!(entries.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
