@@ -243,6 +243,36 @@ files and registry record untouched and exits non-zero. Versions are compared
 numerically segment by segment (`1.10.0` is newer than `1.9.9`; a pre-release
 suffix sorts before the plain version).
 
+### Authoring and publishing
+
+`tipple plugins validate [dir]` checks a plugin directory (default: the
+current directory) before you publish it. It loads `.tipple-plugin.toml`
+through the same validator the installer uses, confirms the `skills` directory
+exists, and checks that every hook `command` and tool `wasm` path resolves
+inside the plugin and names a real file. `--json` prints the name, version,
+hook count, tool count, and skills path.
+
+```sh
+tipple plugins validate ./rust-review
+tipple plugins validate ./rust-review --json
+```
+
+`tipple plugins pack [dir]` validates the directory, writes every file except
+`.git/` and `target/` into `<name>-<version>.tar.gz` (or the path given to
+`--out`), and prints the archive size, its sha256, and a ready index entry:
+
+```sh
+tipple plugins pack ./rust-review
+tipple plugins pack ./rust-review --out dist/rust-review-1.0.0.tar.gz --json
+```
+
+The entry carries `name`, `kind: "plugin"`, `version`, `description`, `source`,
+`sha256`, and `tags`; fill in `author`, replace `source` with the upload URL,
+and add tags before pasting it into the marketplace index. Bump the manifest
+`version` for every release: the installer rejects an archive whose manifest
+name or version differs from the index entry, and `tipple plugins update`
+only reinstalls plugins whose index version is newer.
+
 ## Layout
 
 | Path | What it holds |

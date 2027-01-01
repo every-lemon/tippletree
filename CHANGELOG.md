@@ -31,6 +31,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Plugin authoring commands: `tipple plugins validate [dir] [--json]` checks a plugin's manifest, skills directory, hook scripts, and WASM tool paths, and `tipple plugins pack [dir] [--out <path>] [--json]` writes a validated `<name>-<version>.tar.gz` and prints its sha256 plus a marketplace index entry; documented in docs/plugins.md and docs/commands.md.
 - Windows release asset staging: `tipple update` recognizes the `tipple-windows-x86_64.zip` asset, extracts `tipple.exe` from the zip instead of staging the archive bytes as the binary, and still reads the `tipple` entry from `.tar.gz`/`.tgz` archives.
 - Policy rules cover the `ast_edit` tool (write rules for edits, read rules for previews unless `write` is false), and `notebook` reads map to read rules while execute and write-back map to write rules.
 - Tool-call audit log redaction: recorded arguments are scrubbed before they are written, replacing sensitive fields (tokens, secrets, passwords, credentials, authorization headers), `NAME=value` lines with those names, `Bearer` tokens, `ghp_`/`sk-`/`AKIA`-style prefixes, and secret query parameters with `[redacted]`; `tipple audit-log` prints the redacted text.

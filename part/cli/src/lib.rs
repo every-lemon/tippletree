@@ -24,6 +24,7 @@ pub mod logging;
 pub mod man;
 pub mod marketplace_commands;
 pub mod marketplace_install;
+pub mod marketplace_pack;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
@@ -1331,6 +1332,22 @@ pub enum PluginsAction {
         #[arg(long, help = "Replace an existing plugin with the same name")]
         force: bool,
         #[arg(long, help = "Print the installed plugin as JSON")]
+        json: bool,
+    },
+    #[command(about = "Validate a plugin directory's manifest and referenced files")]
+    Validate {
+        #[arg(help = "Plugin directory (default: current directory)")]
+        dir: Option<String>,
+        #[arg(long, help = "Print the validation result as JSON")]
+        json: bool,
+    },
+    #[command(about = "Pack a plugin directory into a .tar.gz archive with its sha256")]
+    Pack {
+        #[arg(help = "Plugin directory (default: current directory)")]
+        dir: Option<String>,
+        #[arg(long, help = "Output archive path (default: <name>-<version>.tar.gz)")]
+        out: Option<String>,
+        #[arg(long, help = "Print the archive and index entry as JSON")]
         json: bool,
     },
 }

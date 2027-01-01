@@ -1929,6 +1929,8 @@ recorded in `installed.json`.
 | `tipple plugins search [query] [--index <src>] [--json]` | Search the marketplace index over names, descriptions, authors, and tags |
 | `tipple plugins install <name> [--index <src>] [--force] [--json]` | Install a marketplace entry after verifying its archive sha256 and manifest |
 | `tipple plugins update [name] [--index <src>] [--json]` | Reinstall installed plugins whose index entry has a newer version |
+| `tipple plugins validate [dir] [--json]` | Check a plugin directory's manifest, skills path, hook scripts, and WASM tool files |
+| `tipple plugins pack [dir] [--out <path>] [--json]` | Validate a plugin directory, write `<name>-<version>.tar.gz`, and print its sha256 and index entry |
 
 Enabled plugin skills load between global skills and project skills, and
 plugin hook entries run through the same hook engine as `config.toml`

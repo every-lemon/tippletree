@@ -1,5 +1,5 @@
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{Output, PluginsAction, PluginsArgs, SkillsAction};
 
@@ -184,6 +184,18 @@ pub async fn plugins_command(args: PluginsArgs) -> Output {
         } => {
             crate::marketplace_install::marketplace_install(&name, index.as_deref(), force, json)
                 .await
+        }
+        PluginsAction::Validate { dir, json } => {
+            let dir = dir.unwrap_or_else(|| ".".to_string());
+            crate::marketplace_pack::validate_plugin(Path::new(&dir), json)
+        }
+        PluginsAction::Pack { dir, out, json } => {
+            let dir = dir.unwrap_or_else(|| ".".to_string());
+            crate::marketplace_pack::pack_plugin(
+                Path::new(&dir),
+                out.as_deref().map(Path::new),
+                json,
+            )
         }
     }
 }
