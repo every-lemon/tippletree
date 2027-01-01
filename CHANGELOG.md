@@ -10,6 +10,7 @@ First release of TippleTree, a terminal coding agent.
   [--json]` explains the failure and proposes a corrected command; `tipple
   record-last` and `tipple shell-hook bash|zsh|fish` capture failures from a
   real terminal.
+- Benchmark runner: `tipple bench run [suite] --models provider/model,...` scores candidate routes on an eval suite from your own repo (built-in or `.tippletree/evals`), ranking by pass rate, then cost, then average case duration; runs are saved under `<state dir>/bench/`, `tipple bench report [id] [--json]` prints them, and `tipple bench pick [--role] [--apply]` picks the best route per role and writes `roles.<role>.provider` / `.model` into `config.toml`; documented in docs/bench.md.
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 - Update channels: `[general] update_channel = "stable" | "beta" | "nightly"` (edited with `tipple config set general.update_channel`) and `tipple update --channel <name>` select which GitHub releases the updater and TUI update notice consider; `stable` accepts published releases only, `beta` adds `-beta`/`-rc` pre-releases, and `nightly` accepts nightly pre-releases too.
@@ -99,6 +100,11 @@ First release of TippleTree, a terminal coding agent.
   `git_commit`; app-server `commit/scan` and `commit/create` with
   `commit/scanned` and `commit/finished` notifications; `[commit]` config
   (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
+- Session replay export: `tipple sessions export <id> --format cast` (alias
+  `asciinema`) writes an asciinema v2 `.cast` recording of the stored session
+  from its recorded event timestamps, with colored user prompts, assistant
+  text, thinking, tool calls, truncated tool output, and usage lines for
+  playback in `asciinema play` or any v2 player.
 - Approval forwarding to a phone: `tipple serve --web` registers each
   `permission/request` as a forwarded approval, pushes its mobile `/approve`
   link through an ntfy topic or generic JSON webhook (`[approval_push]`
@@ -185,6 +191,7 @@ First release of TippleTree, a terminal coding agent.
 - Long Session mode (`[long_session]`, `tipple run --long`, `tipple sessions long <id>`): bounded autonomous runs with start time, minimum/maximum duration, tick cadence, check-ins, per-turn/total budget caps, goal/no-progress/error-loop stops, persistent JSONL logs and markdown reports, resumable state, and a TUI status-bar countdown.
 - `tipple init [path] [--global] [--force]` scaffolds project `.tippletree/` directories, `memory.md`, and `TIPPLE.md` (or global config files) without overwriting existing files unless forced; the context loader prefers `TIPPLE.md` and still reads legacy `TIPPLETREE.md` and `AGENTS.md` files when absent.
 - Review mode (`[review]`): hunk-by-hunk approve / reject / edit of pending `write`/`edit` changes before they land, with a TUI overlay and an interactive `tipple chat` gate, plus `auto_approve` to skip the prompt.
+- Session forking: `tipple sessions fork <id> [--at-turn <n>] [--name <label>]` copies a session at a user turn into an independent branch (keeping cwd, model, agent mode, and a parent `fork` event), `tipple sessions forks <id>` lists forks, and `tipple sessions compare <a> <b>` shows last answers, changed files, usage, and cost; chat and TUI add `/fork [label]`, chat adds `/forks` and `/compare`, and app-server adds `session/fork`, `session/forks`, `session/compare` with a `session/forked` notification.
 - Attach to running sessions: `tipple sessions list --live` shows active sessions (pid, host, model, status, attached clients) from a live registry written by servers; `tipple attach <id>` connects over the `tipple serve --web` bridge to stream the transcript and turn events, accept prompts into the same session (last-writer-wins with a transcript note), and `/detach` leaving the session running; app-server adds `session/live`, `session/attach`, `session/detach` and `session/attached`/`session/detached`/`session/writer` notifications.
 - Second-opinion review gate (`[second_opinion]`): configurable reviewer route (via model roles/fallback chain), trigger modes (`always`, `diff_threshold`, `commit_or_pr`), structured severity/file/line findings appended to transcripts and emitted as app-server events, TUI/web dialogs for resolving or overriding blocking findings with a logged reason, `tipple run --override-second-opinion`, and manual `tipple review --diff`; unavailable or timed-out reviewer routes degrade to warnings.
 - Lifecycle hooks (`[[hooks.entries]]`) for session start, prompt submit, pre/post tool use, permission decisions, and agent stop, with JSON stdin payloads, tool matchers, exit-code pass/block/warn semantics, stdout context injection, timeouts and output caps, and `tipple hooks test <event> [--tool <name>]`.
@@ -192,6 +199,7 @@ First release of TippleTree, a terminal coding agent.
 - Global `--agent`, `--demo`, and `--theme` flags.
 - Subagents: `task`/`parallel_tasks` child runs with parent-linked sessions, final-report-only return, configurable max turns/timeout, nesting depth cutoff, sandbox/permission narrowing, child usage/cost folded into parent totals, streamed TUI cards, `tipple run` stderr status lines, app-server events, `/subagents` in chat, and `tipple run --subagent <agent>`.
 - Policy presets and tool-call audit log: `[policy] preset = "strict" | "balanced" | "yolo"` sets a baseline of tool permissions, Safeguard mode, subagents, and auto-PR (applied at load after profiles, explicit settings win); `[audit]` writes every tool call with its allow/ask/deny decision, session, truncated arguments, and denial reason to JSONL, read back with `tipple audit-log [--tail N] [--tool NAME] [--json]`.
+- Watch mode: `tipple watch <command>` re-runs a failing test or build, hands the tail of the failure to the agent (or a `--fix` shell command) and repeats until green, with `--max-attempts`, `--timeout-secs`, `--no-agent`, early stop on unchanged output, and a per-attempt transcript.
 - Swarm mode: a file-backed shared task board (`T-N` tasks with status, owner, branch, notes) and a FIFO merge queue (`Q-N` items); `swarm_board` and `swarm_queue` agent tools, `tipple swarm board|add|claim|done|release|next|queue|push|merge|cancel`, and `tipple swarm merge` landing queued branches with `git merge --no-ff` while aborting and recording conflicts as failures.
 - Agent teams: named teammate rosters under `[teams.<name>]` with `[[teams.<name>.members]]` (`name`, `agent` type, `description`, `model`, `max_turns`); the loop registers `team_task` (dispatch to one teammate, which keeps its conversation between calls unless `reset=true`) and `team_parallel` (concurrent members capped by `subagents.max_parallel`), builds the roster into the orchestrator's system prompt, and adds `tipple run --team <name>` plus `tipple team list|show`.
 - User-defined agents (`agents/*.md` with name/description/model/provider/tools/mode/permissions frontmatter) and custom slash commands (`commands/*.md` with description/agent/model and `$ARGUMENTS`/`$1` placeholders), with `tipple agent list|show`, project-over-global precedence, warning-only handling of bad/duplicate files, and resolution in TUI, chat, and `tipple run /name args`.
@@ -336,12 +344,24 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Notebook tool: the `notebook` tool reads Jupyter `.ipynb` cells and stored
+  outputs and executes code cells in order with the local `python3`, capturing
+  stdout, stderr, the trailing expression value, and tracebacks; outputs and
+  execution counts are written back to the notebook, execution stops at the
+  first failing cell, and cell subsets plus `write_back = false` are supported;
+  documented in docs/notebook.md.
 - Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
   `bisect` agent tool bisect first-parent history in throwaway git worktrees
   without touching the user's branch, auto-find a good revision when omitted,
   bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
   the culprit commit, patch excerpt, command steps, and `git revert` hint;
   documented in docs/bisect.md.
+- Handoff notes: when a run stops at `max_turns` or a provider error switches
+  the loop to a fallback model, the loop appends a short system note (reason,
+  original goal, last tool result or assistant step, open todos) to the
+  session and the running history, so the next turn or model continues from
+  the right state instead of restarting; new `part/loop/src/handoff.rs` and
+  documented in docs/architecture.md.
 - Undo-aware sessions: `tipple rewind --list` lists a session's turns and
   `tipple rewind --turn <n>` rewinds it to the end of turn `n` in one step,
   dropping later messages, reverting every file checkpoint captured after that

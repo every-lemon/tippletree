@@ -1,0 +1,104 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn temp_root(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "tipple-watch-cli-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("state")).unwrap();
+    fs::create_dir_all(root.join("config").join("tippletree")).unwrap();
+    fs::create_dir_all(root.join("work")).unwrap();
+    root
+}
+
+fn run_tipple(root: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args(args)
+        .current_dir(root.join("work"))
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn watch_reruns_until_a_fix_command_makes_it_pass() {
+    let root = temp_root("green");
+    let output = run_tipple(
+        &root,
+        &[
+            "watch",
+            "--max-attempts",
+            "3",
+            "--timeout-secs",
+            "30",
+            "--fix",
+            "touch fixed.txt",
+            "test -f fixed.txt",
+        ],
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "watch: {text}");
+    assert!(text.contains("watch: attempt 1/3"), "watch: {text}");
+    assert!(text.contains("watch: fix: fix command"), "watch: {text}");
+    assert!(
+        text.contains("watch: green after 2 attempt(s)"),
+        "watch: {text}"
+    );
+    assert!(root.join("work").join("fixed.txt").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn watch_gives_up_when_output_does_not_change_or_attempts_run_out() {
+    let root = temp_root("red");
+    let stuck = run_tipple(
+        &root,
+        &[
+            "watch",
+            "--max-attempts",
+            "5",
+            "--timeout-secs",
+            "30",
+            "--fix",
+            "true",
+            "echo still broken && exit 3",
+        ],
+    );
+    assert!(!stuck.status.success());
+    let text = String::from_utf8_lossy(&stuck.stdout).to_string();
+    assert!(text.contains("failed (exit 3)"), "stuck: {text}");
+    assert!(
+        text.contains("failure output unchanged after the last fix; stopping"),
+        "stuck: {text}"
+    );
+
+    let capped = run_tipple(
+        &root,
+        &[
+            "watch",
+            "--max-attempts",
+            "1",
+            "--timeout-secs",
+            "30",
+            "--no-agent",
+            "exit 1",
+        ],
+    );
+    assert!(!capped.status.success());
+    assert!(
+        String::from_utf8_lossy(&capped.stdout).contains("watch: still failing after 1 attempt(s)")
+    );
+    let _ = fs::remove_dir_all(&root);
+}
