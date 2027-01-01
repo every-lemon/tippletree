@@ -9,6 +9,7 @@ pub mod capability;
 pub mod changelog;
 pub mod checkpoint;
 pub mod ci_watch;
+pub mod code_index;
 pub mod commit;
 pub mod commit_style;
 pub mod conventions;
@@ -56,6 +57,7 @@ pub mod test_selection;
 pub mod triage;
 pub mod types;
 pub mod undo_tree;
+pub mod upgrades;
 pub mod util;
 pub mod wasm_plugin;
 

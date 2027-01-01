@@ -22,6 +22,7 @@ Timing-sensitive integration tests repeat in a separate CI workflow so intermitt
 - The provider event-stream decoder rejects frame declarations larger than 16 MiB, clears malformed buffers, and caps partial buffer accumulation.
 - The SSE parser caps a partial unterminated line buffer at 16 MiB and accumulated event data at 8 MiB, dropping oversized malformed events and recovering on the next frame.
 - The MCP stdio client reads server output through a bounded line reader capped at 16 MiB per line; an oversized line closes the connection instead of growing an unbounded buffer.
+- The browser DevTools websocket client caps a single frame and the reassembled message across continuation frames at 64 MiB, and each DevTools call runs against the tool timeout (`timeout_ms`, default 15 s, max 120 s) so an unresponsive page cannot hang a tool call.
 - Tool output, file reads, image reads, update downloads, and provider response decoding keep their existing explicit input and output caps.
 
 ## Reviewed panic-capable sites
