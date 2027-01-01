@@ -1736,6 +1736,32 @@ tipple rewind --turn 2 --no-files
 the last `n` user turns from the transcript before the new prompt, without
 touching workspace files.
 
+## `tipple undo-tree`
+
+Every agent turn captures the workspace, so you can list turns, diff them, and
+restore a single file or the whole tree to an earlier turn.
+
+| Subcommand | Meaning |
+| --- | --- |
+| `list [--json]` | list captured turns (turn, time, file count, label) |
+| `diff --turn <n> [--path <file>] [--json]` | list the files a turn changed, or show a line diff for one file |
+| `restore --turn <n> [--path <file>] [--force] [--cwd <dir>] [--json]` | restore one file or the whole tree to that turn |
+| `capture [<label>] [--cwd <dir>]` | capture the workspace as a new turn by hand |
+
+Restores stop with a conflict report and a non-zero exit code when a file
+changed on disk after the last recorded turn; `--force` overwrites. A
+successful restore records a fresh turn, so repeating the same restore is a
+no-op.
+
+```sh
+tipple undo-tree list
+tipple undo-tree diff --turn 3 --path src/lib.rs
+tipple undo-tree restore --turn 2
+tipple undo-tree restore --turn 2 --path src/lib.rs --force
+```
+
+See [undo-tree.md](undo-tree.md) for capture rules and conflict handling.
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes

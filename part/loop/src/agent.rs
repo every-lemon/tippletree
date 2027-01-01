@@ -479,6 +479,12 @@ impl AgentLoop {
         self.session.as_ref().map(|session| session.id())
     }
 
+    fn capture_undo_tree(&self, label: &str) {
+        let session = self.session_id().unwrap_or("default");
+        let tree = tipple_tools::UndoTree::default_state();
+        let _ = tree.capture(session, &self.cwd, label);
+    }
+
     fn ensure_session_title(&self) {
         let Some(session) = &self.session else {
             return;
@@ -1028,6 +1034,9 @@ impl AgentLoop {
         }
 
         'turns: loop {
+            if turns > 0 {
+                self.capture_undo_tree(&format!("turn {turns}"));
+            }
             let current_todos = self.tools.todo_list().items();
             if current_todos != last_todos {
                 last_todos = current_todos.clone();
@@ -2282,6 +2291,7 @@ impl AgentLoop {
             }
         }
 
+        self.capture_undo_tree("final");
         self.ensure_session_title();
 
         if !hooks.is_empty() {
