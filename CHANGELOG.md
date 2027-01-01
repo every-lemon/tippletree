@@ -8,6 +8,14 @@ First release of TippleTree, a terminal coding agent.
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 
+- Safe mode for untrusted repositories: `--safe`, `[safe_mode] enabled = true`
+  (`tipple config set safe_mode.enabled true`), `TIPPLE_SAFE_MODE=1`, or a
+  `.tippletree/safe-mode` marker file denies network tools and shell network
+  commands (`curl`, `wget`, `git push`, `mcp__*`, …), blocks package installs
+  (`npm`/`pip`/`cargo`/`apt`/`brew`/`docker`/…), and confines writes to the
+  workspace by ignoring `allow_path` exceptions for writes and checking shell
+  redirects and file-writing commands; subagents inherit the mode; documented
+  in docs/safe-mode.md.
 - Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
   with fenced shell steps and descriptions) load from the workspace or nearest
   ancestor, are listed compactly in the agent system prompt, and are exposed

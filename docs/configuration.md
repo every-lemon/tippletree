@@ -28,6 +28,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
+| `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
@@ -89,6 +90,7 @@ validates the value before saving:
 | `pr_review.max_comments` | integer at least 0 (`0` means no limit) |
 | `pr_review.ignore_users` | comma-separated author wildcard patterns (`none` clears) |
 | `ci_watch.enabled`, `ci_watch.auto_push_fixes` | `true` or `false` |
+| `safe_mode.enabled` | `true` or `false` |
 | `ci_watch.poll_interval_secs`, `ci_watch.max_attempts` | integer at least 0 |
 | `ci_watch.react_to` | comma-separated check conclusions (`none` clears) |
 | `ci_watch.fix_command` | shell command (`none`/`unset` clears) |
@@ -610,6 +612,17 @@ prompt note instead of a hard failure.
 
 See [long-session.md](long-session.md) for logs, reports, and resuming.
 
+### `[safe_mode]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace |
+
+Safe mode can also be enabled per run with `--safe`, with `TIPPLE_SAFE_MODE=1`,
+or with a `.tippletree/safe-mode` marker file in the repository. The CLI flag,
+environment variable, and marker only turn it on; they cannot turn it off when
+the config already enables it. See [safe-mode.md](safe-mode.md).
+
 ### `[review]`
 
 | Key | Type | Default | Meaning |
@@ -892,6 +905,7 @@ Read the diff and report concrete issues.
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … (`<PROVIDER>_API_KEY`) | provider credentials, overriding config.toml |
 | `TIPPLETREE_DEMO=1` | offline demo provider (same as `--demo`) |
+| `TIPPLE_SAFE_MODE=1` | enable safe mode (same as `--safe`; `true`, `yes`, and `on` also work) |
 | `TIPPLETREE_PROFILE=<name>` | use a config profile for this run (`none` disables profiles) |
 | `TIPPLETREE_KEYCHAIN=off` | force the secure file secret store instead of the OS keychain |
 | `TIPPLETREE_KEYCHAIN_PROGRAM` | keychain helper binary to invoke instead of `secret-tool`/`security` |

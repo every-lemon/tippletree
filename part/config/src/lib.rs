@@ -39,8 +39,9 @@ pub use plugins::{
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
-    profile_path, profiles_dir, save_profile, valid_profile_name, write_project_profile,
-    LoadedConfig, PROFILES_DIR, PROJECT_DIR,
+    profile_path, profiles_dir, safe_mode_requested, save_profile, valid_profile_name,
+    write_project_profile, LoadedConfig, PROFILES_DIR, PROJECT_DIR, SAFE_MODE_ENV,
+    SAFE_MODE_MARKER,
 };
 pub use reload::{ConfigWatcher, ReloadOutcome};
 pub use secrets::{
@@ -664,6 +665,18 @@ impl Default for SafeguardConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SafeModeConfig {
+    pub enabled: bool,
+}
+
+impl Default for SafeModeConfig {
+    fn default() -> Self {
+        Self { enabled: false }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EgressConfig {
     pub mode: String,
     pub allow_hosts: Vec<String>,
@@ -958,6 +971,7 @@ pub struct Config {
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
     pub safeguard: SafeguardConfig,
+    pub safe_mode: SafeModeConfig,
     pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
@@ -987,6 +1001,7 @@ impl Default for Config {
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
             safeguard: SafeguardConfig::default(),
+            safe_mode: SafeModeConfig::default(),
             second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),

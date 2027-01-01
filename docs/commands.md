@@ -11,6 +11,7 @@ flags work before or after the subcommand.
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
+| `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
 | `--profile <name>` | apply a named config profile for this run (`none` disables profiles) |
@@ -1006,6 +1007,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 ```sh
 tipple config validate
 tipple config show
+tipple config set safe_mode.enabled true
 tipple config set general.theme forest
 tipple config set budget.daily_usd 10
 tipple config migrate
@@ -1165,6 +1167,7 @@ tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.
 ## Related docs
 
 - [Safeguard](safeguard.md)
+- [Safe mode](safe-mode.md)
 - [Background jobs](jobs.md)
 - [Configuration reference](configuration.md)
 - [Plugins and skill installs](plugins.md)

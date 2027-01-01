@@ -864,6 +864,11 @@ pub fn apply_config_set(
             config.ci_watch.enabled = parsed;
             Ok(format!("ci_watch.enabled = {parsed}"))
         }
+        "safe_mode.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.safe_mode.enabled = parsed;
+            Ok(format!("safe_mode.enabled = {parsed}"))
+        }
         "ci_watch.auto_push_fixes" => {
             let parsed = parse_bool(key, value)?;
             config.ci_watch.auto_push_fixes = parsed;
@@ -1493,6 +1498,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.tools.default, Permission::Allow);
+        apply_config_set(
+            &mut config,
+            "safe_mode.enabled",
+            "true",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(config.safe_mode.enabled);
         apply_config_set(
             &mut config,
             "keys.quit",
