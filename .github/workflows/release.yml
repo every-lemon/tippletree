@@ -150,7 +150,7 @@ jobs:
           }
           Compress-Archive -Path dist/tipple.exe, dist/LICENSE, dist/README.md, dist/CHANGELOG.md, dist/docs, dist/man, dist/completions -DestinationPath "${{ matrix.archive }}" -Force
           $hash = (Get-FileHash "${{ matrix.archive }}" -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Path "${{ matrix.archive }}.sha256" -Value "$hash  ${{ matrix.archive }}" -Encoding ascii
+          [System.IO.File]::WriteAllText("${{ matrix.archive }}.sha256", "$hash  ${{ matrix.archive }}`n", [System.Text.Encoding]::ASCII)
           Get-Content "${{ matrix.archive }}.sha256"
 
       - name: Upload archive
@@ -179,7 +179,10 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          cat *.sha256 > SHA256SUMS
+          for file in *.sha256; do
+            sed 's/\r$//' "$file"
+          done > SHA256SUMS
+          sha256sum -c SHA256SUMS
           cat SHA256SUMS
 
       - name: Collect changelog notes
