@@ -814,6 +814,22 @@ See [review.md](review.md#second-opinion-review-gate) for controls.
 See [subagents.md](subagents.md) for child sessions, permissions, events, and
 CLI usage.
 
+### `[policy]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `preset` | string | `balanced` | `strict`, `balanced`, or `yolo` posture applied when config loads |
+
+See [policy.md](policy.md) for what each preset changes.
+
+### `[audit]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | append every tool call and its decision to the audit log |
+| `path` | string | state dir `audit/tool-calls.jsonl` | where the JSONL audit log is written |
+
+See [policy.md](policy.md#tool-call-audit-log) and `tipple audit log`.
 ### `[teams.<name>]`
 
 | Key | Type | Default | Meaning |

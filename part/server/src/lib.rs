@@ -1301,6 +1301,7 @@ impl Server {
             .with_model_roles(&self.options.config.roles)
             .with_safeguard(&self.options.config.safeguard, confirmer)
             .with_second_opinion_config(&self.options.config.second_opinion)
+            .with_audit(&self.options.config.audit)
             .with_teams(&self.options.config.teams)
             .with_fallback_models(self.options.config.general.fallback_models.clone());
         if let Some(instructions) = instructions {

@@ -1,5 +1,6 @@
 pub mod agent_commands;
 pub mod attach_commands;
+pub mod audit_commands;
 pub mod bench_commands;
 pub mod chat;
 pub mod config_commands;
@@ -1528,6 +1529,8 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(name = "audit-log", about = "Read the tool-call audit log")]
+    AuditLog(AuditLogArgs),
     #[command(about = "Re-run a failing command and auto-fix until it passes")]
     Watch(WatchArgs),
     #[command(about = "Shared task board and merge queue for parallel agents")]
@@ -1729,6 +1732,16 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct AuditLogArgs {
+    #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
+    pub tail: usize,
+    #[arg(long, help = "Emit raw entries as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Only show entries for one tool")]
+    pub tool: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -3331,6 +3344,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         loop_config(&provider_name, &model, max_turns)
             .with_model_roles(&config.roles)
             .with_second_opinion_config(&config.second_opinion)
+            .with_audit(&config.audit)
             .with_teams(&config.teams)
             .with_fallback_models(config.general.fallback_models.clone()),
         &tools,
@@ -6477,6 +6491,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),

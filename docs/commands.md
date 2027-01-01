@@ -1548,6 +1548,17 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
+## `tipple audit-log`
+
+Read the tool-call audit log (see [policy.md](policy.md)).
+
+```sh
+tipple audit-log
+tipple audit-log --tail 100
+tipple audit-log --tool shell
+tipple audit-log --json
+```
+
 ## `tipple watch`
 
 Re-run a failing command and auto-fix until it passes (see
