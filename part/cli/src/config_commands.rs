@@ -98,6 +98,13 @@ pub fn validate_config(
         ));
     }
 
+    if config.release.version_file.trim().is_empty() {
+        issues.push(ConfigIssue::error(
+            "release.version_file",
+            "release version file must not be empty",
+        ));
+    }
+
     if !matches!(
         config.safeguard.mode.trim().to_ascii_lowercase().as_str(),
         "strict" | "standard" | "off"
@@ -2480,6 +2487,20 @@ mod tests {
         let config = Config::default();
         let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+    }
+
+    #[test]
+    fn rejects_an_empty_release_version_file() {
+        let mut config = Config::default();
+        config.release.version_file = "  ".to_string();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.key == "release.version_file"
+                    && issue.message.contains("must not be empty")),
+            "{issues:?}"
+        );
     }
 
     #[test]
