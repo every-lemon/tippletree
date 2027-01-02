@@ -166,15 +166,16 @@ shell_allowlist = [
 
 - Plain entries are token prefixes: `cargo test` allows `cargo test --workspace`
   but not `cargo testify`. Entries with glob characters (`*`, `?`, `[`) match
-  the whole normalized command string.
+  the whole command string rebuilt from its tokens joined by single spaces.
 - An entry is a token prefix, not a path scope: `cat logs` allows `cat logs
   extra` but not `cat logs/secrets/key`, and any argument with a `..` path
   component always asks, so `cat logs/../../etc/passwd` never matches a
   `cat logs` entry.
 - Leading environment assignments are ignored for matching, so
   `RUST_LOG=debug cargo test` matches `cargo test`.
-- Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
-  segments and every segment must match an entry.
+- Pipelines and operators (`|`, `||`, `&&`, `&`, `;`, newline) are split into
+  segments and every segment must match an entry, so `cargo test & rm -rf x`
+  asks.
 - Subshells, command substitution (`$(...)` and backticks), variable expansion
   (`$PWD`, `${HOME}`) outside single quotes, unbalanced quotes, file
   redirections (`> file`, `>> file`, `< file`), and empty commands always ask. File-descriptor duplications such as `2>&1` stay part of the segment

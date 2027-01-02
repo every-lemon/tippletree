@@ -740,12 +740,18 @@ impl SessionTab {
                     _ => message.parts.push(Part::Reasoning(text)),
                 }
             }
-            AppEvent::StreamReset => {
+            AppEvent::StreamReset { text, thinking } => {
                 if let Some(message) = self.messages.last_mut() {
                     if message.role == Role::Assistant && message.streaming {
                         message
                             .parts
                             .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                        if !thinking.is_empty() {
+                            message.parts.push(Part::Reasoning(thinking));
+                        }
+                        if !text.is_empty() {
+                            message.parts.push(Part::Text(text));
+                        }
                     }
                 }
             }
@@ -1041,7 +1047,10 @@ pub enum AppEvent {
     MessageStarted(Role),
     Delta(String),
     ReasoningDelta(String),
-    StreamReset,
+    StreamReset {
+        text: String,
+        thinking: String,
+    },
     ToolCallStarted {
         name: String,
         summary: String,
@@ -3313,7 +3322,6 @@ impl TuiState {
                     _ => message.parts.push(Part::Text(text)),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::ReasoningDelta(text) => {
                 let message = self.current_message();
@@ -3322,14 +3330,19 @@ impl TuiState {
                     _ => message.parts.push(Part::Reasoning(text)),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
-            AppEvent::StreamReset => {
+            AppEvent::StreamReset { text, thinking } => {
                 if let Some(message) = self.messages.last_mut() {
                     if message.role == Role::Assistant && message.streaming {
                         message
                             .parts
                             .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                        if !thinking.is_empty() {
+                            message.parts.push(Part::Reasoning(thinking));
+                        }
+                        if !text.is_empty() {
+                            message.parts.push(Part::Text(text));
+                        }
                     }
                 }
             }
@@ -3357,7 +3370,6 @@ impl TuiState {
                     checkpoint_id: None,
                 }));
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::ToolCallProgress(text) => {
                 let message = self.current_message();
@@ -3402,7 +3414,6 @@ impl TuiState {
                     })),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::Compacted { saved_tokens } => {
                 self.messages.push(Message::new(
@@ -3692,6 +3703,14 @@ impl TuiState {
             }
             AppEvent::SkillsLoaded(skills) => {
                 self.skills = skills;
+                if self.skills.is_empty() {
+                    self.skill_picker = None;
+                } else {
+                    let max = self.filtered_skills().len().saturating_sub(1);
+                    if let Some(picker) = self.skill_picker.as_mut() {
+                        picker.selected = picker.selected.min(max);
+                    }
+                }
             }
             AppEvent::SessionSearchResults(results) => {
                 self.session_search_results = results;
@@ -6278,6 +6297,19 @@ impl TuiState {
                     self.palette_selected = 0;
                     return vec![Effect::SubmitTemplate(input)];
                 }
+                if let Some(name) = input.strip_prefix('/') {
+                    let name = name.trim().to_string();
+                    self.input.clear();
+                    self.cursor = 0;
+                    self.palette_selected = 0;
+                    if !name.is_empty() {
+                        self.messages.push(Message::new(
+                            Role::System,
+                            format!("unknown command /{name} (try /help)"),
+                        ));
+                        self.scroll_from_bottom = 0;
+                    }
+                }
             }
             KeyCode::Backspace => self.backspace(),
             KeyCode::Char(ch)
@@ -7471,7 +7503,10 @@ mod tests {
         state.apply_app(AppEvent::MessageStarted(Role::Assistant));
         state.apply_app(AppEvent::ReasoningDelta("thinking".to_string()));
         state.apply_app(AppEvent::Delta("partial answer".to_string()));
-        state.apply_app(AppEvent::StreamReset);
+        state.apply_app(AppEvent::StreamReset {
+            text: String::new(),
+            thinking: String::new(),
+        });
         let message = state.messages.last().expect("assistant message kept");
         assert!(
             message.parts.is_empty(),
@@ -7481,6 +7516,24 @@ mod tests {
         state.apply_app(AppEvent::Delta("complete".to_string()));
         let message = state.messages.last().expect("assistant message kept");
         assert_eq!(message.parts, vec![Part::Text("complete".to_string())]);
+    }
+
+    #[test]
+    fn stream_reset_keeps_the_text_committed_before_the_failed_attempt() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::Delta("first half ".to_string()));
+        state.apply_app(AppEvent::Delta("second".to_string()));
+        state.apply_app(AppEvent::StreamReset {
+            text: "first half ".to_string(),
+            thinking: String::new(),
+        });
+        state.apply_app(AppEvent::Delta("third".to_string()));
+        let message = state.messages.last().expect("assistant message kept");
+        assert_eq!(
+            message.parts,
+            vec![Part::Text("first half third".to_string())]
+        );
     }
 
     #[test]
@@ -7539,6 +7592,34 @@ mod tests {
         state.apply(key(KeyCode::Char('j')));
         assert_eq!(state.scroll_from_bottom, 1);
         state.apply(key(KeyCode::Char('G')));
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn streaming_events_keep_the_scrolled_transcript_position() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first".to_string())));
+        assert_eq!(state.scroll_from_bottom, 0);
+        state.scroll_from_bottom = 12;
+        state.apply(Event::App(AppEvent::Delta(" more".to_string())));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::ReasoningDelta("think".to_string())));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read".to_string(),
+            summary: "{\"path\":\"src/lib.rs\"}".to_string(),
+        }));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::SubagentEvent {
+            subagent_id: "sub-1".to_string(),
+            text: "working".to_string(),
+        }));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.focus = Focus::Transcript;
+        state.apply(key(KeyCode::Char('G')));
+        assert_eq!(state.scroll_from_bottom, 0);
+        state.apply(Event::App(AppEvent::Delta(" tail".to_string())));
         assert_eq!(state.scroll_from_bottom, 0);
     }
 
@@ -7674,6 +7755,29 @@ mod tests {
         assert_eq!(state.palette_matches()[0].0, "/help");
         state.apply(key(KeyCode::Tab));
         assert_eq!(state.input, "/help");
+    }
+
+    #[test]
+    fn unknown_slash_command_shows_help_hint() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/status");
+        assert!(state.palette_active());
+        assert!(state.palette_matches().is_empty());
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.input.is_empty());
+        let last = state.messages.last().expect("system message");
+        assert_eq!(last.role, Role::System);
+        let text = last
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("unknown command /status"), "{text}");
+        assert!(text.contains("/help"), "{text}");
     }
 
     #[test]
@@ -8386,10 +8490,10 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::SaveTheme {
-                theme: "sunset".to_string()
+                theme: "dark".to_string()
             }]
         );
-        assert_eq!(state.theme.name, "sunset");
+        assert_eq!(state.theme.name, "dark");
         state.apply(key(KeyCode::Down));
         state.apply(key(KeyCode::Enter));
         assert!(!state.mouse_enabled);
@@ -9739,6 +9843,25 @@ mod tests {
                 model: "one".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn skill_picker_closes_when_skills_disappear() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![
+            ("reviewer".to_string(), "Review a diff".to_string()),
+            ("deploy".to_string(), "Ship a release".to_string()),
+        ])));
+        typed(&mut state, "/skill");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.skill_picker.is_some());
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![(
+            "reviewer".to_string(),
+            "Review a diff".to_string(),
+        )])));
+        assert_eq!(state.skill_picker.as_ref().unwrap().selected, 0);
+        state.apply(Event::App(AppEvent::SkillsLoaded(Vec::new())));
+        assert!(state.skill_picker.is_none());
     }
 
     #[test]

@@ -256,6 +256,46 @@ pub fn restore_backup(
     Ok(())
 }
 
+pub const RECOVERY_GUARD_ENV: &str = "TIPPLETREE_SKIP_UPDATE_RECOVERY";
+
+pub fn recover_interrupted_update(
+    fs: &dyn FileSystem,
+    exe: &Path,
+    healthy: &dyn Fn(&Path) -> bool,
+) -> Option<bool> {
+    let backup = backup_path(exe);
+    if !fs.exists(&backup) {
+        return None;
+    }
+    if healthy(exe) {
+        let _ = fs.remove_file(&backup);
+        return Some(false);
+    }
+    if restore_backup(fs, exe, &backup).is_ok() {
+        return Some(true);
+    }
+    None
+}
+
+pub fn recover_on_startup(exe: &Path) -> Option<bool> {
+    if std::env::var_os(RECOVERY_GUARD_ENV).is_some() {
+        return None;
+    }
+    recover_interrupted_update(&RealFs, exe, &binary_reports_version)
+}
+
+fn binary_reports_version(exe: &Path) -> bool {
+    Command::new(exe)
+        .arg("--version")
+        .env(RECOVERY_GUARD_ENV, "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
 pub fn restore_installed_backup(fs: &dyn FileSystem, request: &ApplyRequest) -> bool {
     if !fs.exists(&request.backup) {
         return false;
@@ -665,6 +705,37 @@ mod tests {
         let result = finalize_verify(&fs, true, &target, &backup, &staging).unwrap();
         assert_eq!(result, "update verified");
         assert!(!fs.contains(&old_sibling(&target)));
+    }
+
+    #[test]
+    fn startup_recovery_restores_or_cleans_up_the_backup() {
+        let exe = PathBuf::from("/bin/tipple");
+        let backup = backup_path(&exe);
+
+        let fs = MemoryFs::default();
+        fs.put(exe.clone(), b"new-binary");
+        fs.put(backup.clone(), b"old-binary");
+        assert_eq!(
+            recover_interrupted_update(&fs, &exe, &|_| false),
+            Some(true)
+        );
+        assert_eq!(fs.get(&exe).unwrap(), b"old-binary");
+        assert!(!fs.contains(&backup));
+
+        let fs = MemoryFs::default();
+        fs.put(exe.clone(), b"new-binary");
+        fs.put(backup.clone(), b"old-binary");
+        assert_eq!(
+            recover_interrupted_update(&fs, &exe, &|_| true),
+            Some(false)
+        );
+        assert_eq!(fs.get(&exe).unwrap(), b"new-binary");
+        assert!(!fs.contains(&backup));
+
+        let fs = MemoryFs::default();
+        fs.put(exe.clone(), b"new-binary");
+        assert_eq!(recover_interrupted_update(&fs, &exe, &|_| false), None);
+        assert_eq!(fs.get(&exe).unwrap(), b"new-binary");
     }
 
     #[test]
