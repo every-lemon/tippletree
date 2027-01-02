@@ -2258,6 +2258,15 @@ mod tests {
         assert_eq!(task["status"], "completed", "{task}");
         assert!(task["sessionId"].is_string(), "{task}");
         assert_eq!(task["result"]["stopReason"], "end_turn", "{task}");
+        let (status, _, _) = http_request(
+            handle.addr,
+            "DELETE",
+            &format!("/tasks/{task_id}"),
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 409);
 
         let (status, body, _) =
             http_request(handle.addr, "GET", "/tasks", Some("test-token"), None).await;
@@ -2405,15 +2414,6 @@ mod tests {
         assert_eq!(canceled["status"], "canceled");
         assert!(canceled["error"].is_string());
 
-        let (status, _, _) = http_request(
-            handle.addr,
-            "DELETE",
-            &format!("/tasks/{running_id}"),
-            Some("test-token"),
-            None,
-        )
-        .await;
-        assert_eq!(status, 409);
         let (status, _, _) = http_request(
             handle.addr,
             "DELETE",
