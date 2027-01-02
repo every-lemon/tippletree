@@ -38,7 +38,9 @@ refuses the tool before any socket is opened.
 
 Reusable requests live in TOML files under `.tippletree/http-requests/` in the
 project and `~/.config/tippletree/http-requests/` for the user; a project file
-wins when both define the same name. Each file is a table of named requests:
+wins when both define the same name. The project directory is found by walking
+up from the working directory, so a request defined at the repository root is
+available from any subdirectory. Each file is a table of named requests:
 
 ```toml
 [get_user]
