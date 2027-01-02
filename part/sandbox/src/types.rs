@@ -183,6 +183,9 @@ fn canonical_host(host: &str) -> String {
 }
 
 fn ends_in_number(host: &str) -> bool {
+    if host.contains(':') {
+        return false;
+    }
     let mut parts: Vec<&str> = host.split('.').collect();
     if parts.last() == Some(&"") {
         if parts.len() > 1 {
@@ -229,14 +232,15 @@ fn parse_whatwg_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
     if numbers.iter().any(|number| *number > 255) {
         return None;
     }
-    if last >= 256u32.pow(4 - numbers.len() as u32) {
+    let limit = 1u64 << (8 * (4 - numbers.len()));
+    if u64::from(last) >= limit {
         return None;
     }
-    let mut value = last;
+    let mut value = u64::from(last);
     for (index, number) in numbers.iter().enumerate() {
-        value += number * 256u32.pow(3 - index as u32);
+        value += u64::from(*number) * (1u64 << (8 * (3 - index)));
     }
-    Some(std::net::Ipv4Addr::from(value))
+    Some(std::net::Ipv4Addr::from(value as u32))
 }
 
 fn is_private_host(host: &str) -> bool {
