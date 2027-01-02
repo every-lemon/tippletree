@@ -106,8 +106,13 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
    artifacts, combines every `.sha256` into
    `SHA256SUMS` with LF line endings, checks it with `sha256sum -c`, creates the GitHub release if it does not exist yet with the
    `## <version>` section of `CHANGELOG.md` as its body (falling back to
-   GitHub's generated notes when there is no such section), and uploads all
-   archives, checksum files, and `SHA256SUMS` to the tag.
+   GitHub's generated notes when there is no such section), generates the
+   Homebrew formula (`scripts/homebrew-formula.sh`) and Scoop manifest
+   (`scripts/scoop-manifest.sh`) from the checksums it just validated, and
+   uploads all archives, checksum files, `SHA256SUMS`, `tipple.rb` and
+   `tipple.json` to the tag. The formula points at the Linux and macOS
+   archives, the manifest at the Windows archives; both carry the published
+   checksums, so a tap or bucket entry is a copy of the uploaded file.
 
 Watch it with `gh run watch` (or the Actions tab) and confirm the publish
 job finished. A manual run from the Actions tab (`workflow_dispatch`) builds
@@ -132,7 +137,7 @@ gh release view v0.0.1 --json assets --jq '.assets[].name'
 # tipple-linux-x86_64-musl.tar.gz, tipple-macos-universal.tar.gz,
 # tipple-windows-x86_64.zip, tipple-windows-aarch64.zip,
 # tipple_0.0.1-beta.1_amd64.deb, tipple-0.0.1-beta.1.x86_64.rpm,
-# tipple-windows-x86_64-setup.exe, SHA256SUMS
+# tipple-windows-x86_64-setup.exe, tipple.rb, tipple.json, SHA256SUMS
 
 curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz
 curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz.sha256
