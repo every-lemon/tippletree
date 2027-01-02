@@ -7,6 +7,15 @@ use tipple_config::{
 
 use crate::Output;
 
+fn refuse_plain_http_index(source: &str) -> Result<(), String> {
+    if tipple_config::is_plain_http_source(source) {
+        return Err(format!(
+            "marketplace index {source} is served over plain http; use an https:// URL (http is only allowed for localhost)"
+        ));
+    }
+    Ok(())
+}
+
 pub async fn load_index_from(source: &str) -> Result<MarketplaceIndex, String> {
     let source = source.trim();
     if source.is_empty() {
@@ -16,6 +25,7 @@ pub async fn load_index_from(source: &str) -> Result<MarketplaceIndex, String> {
         );
     }
     if tipple_config::is_remote_source(source) {
+        refuse_plain_http_index(source)?;
         let text = tipple_tools::fetch_text(source, 15).await?;
         return parse_index(&text, source);
     }
@@ -93,6 +103,7 @@ pub async fn load_index_lenient(source: &str) -> Result<LenientIndex, String> {
         );
     }
     if tipple_config::is_remote_source(source) {
+        refuse_plain_http_index(source)?;
         let text = tipple_tools::fetch_text(source, 15).await?;
         return parse_index_lenient(&text, source);
     }

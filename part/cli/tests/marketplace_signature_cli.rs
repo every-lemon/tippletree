@@ -277,3 +277,42 @@ fn update_skips_malformed_index_entries_and_reports_the_installed_plugin() {
     assert!(stderr.contains("invalid sha256"), "{stderr}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn refuses_plain_http_marketplace_sources() {
+    let root = temp_root("plain-http");
+    let plugin_dir = write_plugin_dir(&root, "1.0.0");
+    let index_path = root.join("work").join("index.json");
+    let mut index = index_for(&plugin_dir, "1.0.0", None);
+    index.plugins[0].source = "http://example.test/demo-1.0.0.tar.gz".to_string();
+    fs::write(&index_path, serde_json::to_string_pretty(&index).unwrap()).unwrap();
+    let refused = run_tipple(
+        &root,
+        &[
+            "plugins",
+            "install",
+            "demo",
+            "--index",
+            index_path.to_str().unwrap(),
+        ],
+    );
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(stderr.contains("plain http"), "{stderr}");
+    assert!(!root.join("config/tippletree/plugins/demo").exists());
+
+    let remote = run_tipple(
+        &root,
+        &[
+            "plugins",
+            "search",
+            "demo",
+            "--index",
+            "http://example.test/index.json",
+        ],
+    );
+    assert!(!remote.status.success());
+    let stderr = String::from_utf8_lossy(&remote.stderr).into_owned();
+    assert!(stderr.contains("plain http"), "{stderr}");
+    let _ = fs::remove_dir_all(&root);
+}
