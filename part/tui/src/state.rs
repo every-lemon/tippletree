@@ -7786,7 +7786,7 @@ mod tests {
     #[test]
     fn unknown_slash_command_shows_help_hint() {
         let mut state = TuiState::new();
-        typed(&mut state, "/status");
+        typed(&mut state, "/nope");
         assert!(state.palette_active());
         assert!(state.palette_matches().is_empty());
         let effects = state.apply(key(KeyCode::Enter));
@@ -7802,7 +7802,7 @@ mod tests {
                 _ => None,
             })
             .collect::<String>();
-        assert!(text.contains("unknown command /status"), "{text}");
+        assert!(text.contains("unknown command /nope"), "{text}");
         assert!(text.contains("/help"), "{text}");
     }
 
