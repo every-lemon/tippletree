@@ -1527,6 +1527,42 @@ pub fn apply_config_set(
             config.issues.labels = labels.clone();
             Ok(format!("issues.labels = {}", labels.join(", ")))
         }
+        "issues.triage.assignees" => {
+            let assignees: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|assignee| !assignee.is_empty() && *assignee != "none")
+                .map(str::to_string)
+                .collect();
+            config.issues.triage.assignees = assignees.clone();
+            Ok(format!(
+                "issues.triage.assignees = {}",
+                assignees.join(", ")
+            ))
+        }
+        "issues.triage.duplicate_threshold" => {
+            let parsed: f64 = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected a number between 0 and 1, got `{value}`"))?;
+            if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+                return Err(format!(
+                    "{key}: expected a number between 0 and 1, got `{value}`"
+                ));
+            }
+            config.issues.triage.duplicate_threshold = parsed;
+            Ok(format!("issues.triage.duplicate_threshold = {parsed}"))
+        }
+        "issues.triage.comment" => {
+            let parsed = parse_bool(key, value)?;
+            config.issues.triage.comment = parsed;
+            Ok(format!("issues.triage.comment = {parsed}"))
+        }
+        "issues.triage.limit" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.issues.triage.limit = parsed;
+            Ok(format!("issues.triage.limit = {parsed}"))
+        }
         "commit.scan_secrets" => {
             let parsed: bool = value
                 .trim()
@@ -1692,15 +1728,47 @@ fn update_profile_scalar(
     themes: &[&str],
     providers: &[&str],
 ) -> Result<String, String> {
+    update_sparse_config(path, key, value, themes, providers, true, "profile")
+}
+
+pub fn update_user_config(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+) -> Result<String, String> {
+    update_sparse_config(path, key, value, themes, providers, false, "config")
+}
+
+fn update_sparse_config(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+    clear_profile: bool,
+    label: &str,
+) -> Result<String, String> {
     let before = tipple_config::load_from(path).map_err(|err| err.to_string())?;
-    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-    let mut overlay: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.to_string()),
+    };
+    let mut overlay: toml::Value = if contents.trim().is_empty() {
+        toml::Value::Table(toml::Table::new())
+    } else {
+        toml::from_str(&contents).map_err(|err| err.to_string())?
+    };
     if !overlay.is_table() {
-        return Err("profile must be a TOML table of config overrides".to_string());
+        return Err(format!("{label} must be a TOML table"));
     }
     let mut after = before.clone();
     let changed = apply_config_set(&mut after, key, value, themes, providers)?;
-    after.general.profile = None;
+    if clear_profile {
+        after.general.profile = None;
+    }
     let before_value = toml::Value::try_from(&before).map_err(|err| err.to_string())?;
     let after_value = toml::Value::try_from(&after).map_err(|err| err.to_string())?;
     let mut changes = Vec::new();
@@ -2810,6 +2878,75 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.general.default_model, None);
+    }
+
+    #[test]
+    fn set_parses_issue_triage_scalar_keys() {
+        let mut config = Config::default();
+        apply_config_set(
+            &mut config,
+            "issues.triage.assignees",
+            "alice, bob",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(
+            config.issues.triage.assignees,
+            vec!["alice".to_string(), "bob".to_string()]
+        );
+        apply_config_set(
+            &mut config,
+            "issues.triage.assignees",
+            "none",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(config.issues.triage.assignees.is_empty());
+        apply_config_set(
+            &mut config,
+            "issues.triage.duplicate_threshold",
+            "0.75",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!((config.issues.triage.duplicate_threshold - 0.75).abs() < f64::EPSILON);
+        assert!(apply_config_set(
+            &mut config,
+            "issues.triage.duplicate_threshold",
+            "1.5",
+            THEMES,
+            known_providers(),
+        )
+        .is_err());
+        apply_config_set(
+            &mut config,
+            "issues.triage.comment",
+            "off",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(!config.issues.triage.comment);
+        apply_config_set(
+            &mut config,
+            "issues.triage.limit",
+            "25",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(config.issues.triage.limit, 25);
+        assert!(apply_config_set(
+            &mut config,
+            "issues.triage.limit",
+            "-1",
+            THEMES,
+            known_providers(),
+        )
+        .is_err());
     }
 
     #[test]
