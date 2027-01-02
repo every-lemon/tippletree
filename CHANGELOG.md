@@ -2,11 +2,13 @@
 
 ## 0.0.1
 
+- A `patch` or `apply_patch` that renames onto an existing file and then fails on a later section now restores the overwritten target on rollback instead of deleting it.
 - The TUI `/git` command line now parses quoted arguments, so commit messages and file names with spaces no longer keep literal quotes or split apart.
 - Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
 - Drawing a double-width character over the leading half of another double-width character left the overwritten glyph's continuation cell behind, so a redrawn line carried a zero-width hole; the terminal buffer now blanks that orphaned continuation when it writes the new glyph's own continuation.
+- The `patch` tool now checks a delete section's hunks against the file content, so a delete diff whose removed lines do not match the file is refused as `hunk context not found` instead of deleting it.
 - `tipple safeguard log --json` now emits no plain-text message when the audit log is empty, keeping stdout as JSON lines for scripts.
 - The dashboard header now reports the full count of in-window sessions instead of the capped number of session rows shown in the table.
 - `tipple config list` and `config list --json` now only redact string secrets: settings whose key merely contains `secret` keep their real values, so boolean flags such as `commit.allow_secrets` and lists such as `safeguard.egress.secret_patterns` print as `true`/`false` or a list instead of `<redacted>`.
@@ -1005,5 +1007,7 @@ legacy records.
   2.5x faster on the `test_path_classification` workload.
 - tipple multi runs each repository once: repeated --repo flags or two manifest names pointing at the same directory no longer run the prompt and open pull requests twice for that repository.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tipple process.
+- `apply_patch` now validates a deletion section's hunks against the file before removing it, so a patch whose removed lines do not match the file reports `hunk context not found` and leaves the file untouched, matching `PatchTool`.
 - tipple multi --list now reports the current branch of a repository checked out as a git worktree: the branch reader follows the .git pointer file to its worktree HEAD instead of only reading a .git directory.
 - ast_edit rename rejects replacements that are not identifiers (for example a name with a space or a leading digit) instead of writing broken source, and both from and to must be identifier-shaped.
+- tipple multi opens its pull request on a new branch when a repository has no manifest branch: the PR step now allows creating the branch instead of refusing with "refusing to commit or push on default branch".

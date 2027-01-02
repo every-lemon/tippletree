@@ -149,14 +149,7 @@ pub fn multi_command(args: MultiArgs) -> Output {
             if outcome.run_exit != 0 {
                 continue;
             }
-            let options = tipple_tools::AutoPrOptions {
-                branch_prefix: "tipple/".to_string(),
-                branch: target.branch.clone(),
-                base: target.base.clone().or_else(|| config_base.clone()),
-                title: Some(pr_title(&prompt)),
-                body: Some(pr_body(&prompt, &[])),
-                ..tipple_tools::AutoPrOptions::default()
-            };
+            let options = pr_options(target, &prompt, config_base.as_deref());
             match tipple_tools::create_auto_pr(&target.path, &options) {
                 Ok(report) => outcome.pr_url = report.url,
                 Err(err) => outcome.error = Some(err),
@@ -412,6 +405,25 @@ fn pr_body(prompt: &str, links: &[(String, String)]) -> String {
         body.push_str(&format!("- {}: {url}\n", repo));
     }
     body
+}
+
+fn pr_options(
+    target: &Target,
+    prompt: &str,
+    config_base: Option<&str>,
+) -> tipple_tools::AutoPrOptions {
+    tipple_tools::AutoPrOptions {
+        branch_prefix: "tipple/".to_string(),
+        branch: target.branch.clone(),
+        base: target
+            .base
+            .clone()
+            .or_else(|| config_base.map(str::to_string)),
+        title: Some(pr_title(prompt)),
+        body: Some(pr_body(prompt, &[])),
+        create_branch: true,
+        ..tipple_tools::AutoPrOptions::default()
+    }
 }
 
 fn json_output(outcomes: &[RepoOutcome], report: Option<&Path>) -> Result<String, String> {
@@ -887,5 +899,28 @@ mod tests {
         assert_eq!(named.len(), 1);
         assert_eq!(named[0].path, api);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pr_options_allow_creating_a_branch() {
+        let target = Target {
+            path: PathBuf::from("/repos/a"),
+            branch: Some("feature/retry".to_string()),
+            base: Some("main".to_string()),
+        };
+        let options = pr_options(&target, "rename the flag", Some("develop"));
+        assert!(options.create_branch);
+        assert_eq!(options.branch.as_deref(), Some("feature/retry"));
+        assert_eq!(options.base.as_deref(), Some("main"));
+        assert_eq!(options.title.as_deref(), Some("rename the flag"));
+        let plain = Target {
+            path: PathBuf::from("/repos/b"),
+            branch: None,
+            base: None,
+        };
+        let options = pr_options(&plain, "rename the flag", Some("develop"));
+        assert!(options.create_branch);
+        assert!(options.branch.is_none());
+        assert_eq!(options.base.as_deref(), Some("develop"));
     }
 }
