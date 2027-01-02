@@ -628,6 +628,234 @@ async fn read_request(stream: &mut TcpStream) -> Option<HttpRequest> {
     parse_request(&String::from_utf8_lossy(&buffer))
 }
 
+const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const WS_TICK: std::time::Duration = std::time::Duration::from_millis(1000);
+const MAX_WS_PAYLOAD: u64 = 64 * 1024;
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut state: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+    let mut message = data.to_vec();
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in message.chunks(64) {
+        let mut words = [0u32; 80];
+        for (index, word) in words.iter_mut().take(16).enumerate() {
+            *word = u32::from_be_bytes([
+                chunk[index * 4],
+                chunk[index * 4 + 1],
+                chunk[index * 4 + 2],
+                chunk[index * 4 + 3],
+            ]);
+        }
+        for index in 16..80 {
+            words[index] =
+                (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16])
+                    .rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = state;
+        for (index, word) in words.iter().enumerate() {
+            let (mixed, constant) = match index {
+                0..=19 => ((b & c) | ((!b) & d), 0x5a827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ed9eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdc),
+                _ => (b ^ c ^ d, 0xca62c1d6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(mixed)
+                .wrapping_add(e)
+                .wrapping_add(constant)
+                .wrapping_add(*word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+    }
+    let mut digest = [0u8; 20];
+    for (index, word) in state.iter().enumerate() {
+        digest[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    digest
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let triple = ((chunk[0] as u32) << 16)
+            | ((*chunk.get(1).unwrap_or(&0) as u32) << 8)
+            | (*chunk.get(2).unwrap_or(&0) as u32);
+        out.push(TABLE[((triple >> 18) & 63) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn websocket_accept(key: &str) -> String {
+    let mut data = key.trim().as_bytes().to_vec();
+    data.extend_from_slice(WS_GUID.as_bytes());
+    base64_encode(&sha1(&data))
+}
+
+fn ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x80 | (opcode & 0x0f)];
+    let length = payload.len();
+    if length < 126 {
+        frame.push(length as u8);
+    } else if length <= u16::MAX as usize {
+        frame.push(126);
+        frame.extend_from_slice(&(length as u16).to_be_bytes());
+    } else {
+        frame.push(127);
+        frame.extend_from_slice(&(length as u64).to_be_bytes());
+    }
+    frame.extend_from_slice(payload);
+    frame
+}
+
+async fn read_ws_frame(stream: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+    let mut head = [0u8; 2];
+    if stream.read_exact(&mut head).await.is_err() {
+        return None;
+    }
+    let opcode = head[0] & 0x0f;
+    let masked = head[1] & 0x80 != 0;
+    let mut length = (head[1] & 0x7f) as u64;
+    if length == 126 {
+        let mut extended = [0u8; 2];
+        stream.read_exact(&mut extended).await.ok()?;
+        length = u16::from_be_bytes(extended) as u64;
+    } else if length == 127 {
+        let mut extended = [0u8; 8];
+        stream.read_exact(&mut extended).await.ok()?;
+        length = u64::from_be_bytes(extended);
+    }
+    if length > MAX_WS_PAYLOAD {
+        return None;
+    }
+    let mut mask = [0u8; 4];
+    if masked {
+        stream.read_exact(&mut mask).await.ok()?;
+    }
+    let mut payload = vec![0u8; length as usize];
+    stream.read_exact(&mut payload).await.ok()?;
+    if masked {
+        for (index, byte) in payload.iter_mut().enumerate() {
+            *byte ^= mask[index % 4];
+        }
+    }
+    Some((opcode, payload))
+}
+
+async fn write_ws_upgrade_error(stream: &mut TcpStream, response: HttpResponse) {
+    let _ = stream.write_all(response.to_http().as_bytes()).await;
+}
+
+async fn handle_ws_tasks(
+    mut stream: TcpStream,
+    state: Arc<DashboardServerState>,
+    request: &HttpRequest,
+    port: u16,
+    days: u64,
+) -> io::Result<()> {
+    let host = request.header("host").unwrap_or("");
+    if !host_allowed(host, port) {
+        write_ws_upgrade_error(
+            &mut stream,
+            HttpResponse::json(403, json!({"error": "host not allowed"})),
+        )
+        .await;
+        return Ok(());
+    }
+    if let Some(origin) = request.header("origin") {
+        if !origin_allowed(origin, port) {
+            write_ws_upgrade_error(
+                &mut stream,
+                HttpResponse::json(403, json!({"error": "origin not allowed"})),
+            )
+            .await;
+            return Ok(());
+        }
+    }
+    let query = request.query();
+    if !authorized(&state, request, &query) {
+        write_ws_upgrade_error(
+            &mut stream,
+            HttpResponse::json(
+                401,
+                json!({
+                    "error": "missing or invalid token",
+                    "hint": "open the URL printed by `tipple dashboard serve`",
+                }),
+            ),
+        )
+        .await;
+        return Ok(());
+    }
+    if let Err(err) = request_role(&state) {
+        write_ws_upgrade_error(&mut stream, HttpResponse::json(403, json!({"error": err}))).await;
+        return Ok(());
+    }
+    let Some(key) = request
+        .header("sec-websocket-key")
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    else {
+        write_ws_upgrade_error(
+            &mut stream,
+            HttpResponse::json(400, json!({"error": "missing Sec-WebSocket-Key"})),
+        )
+        .await;
+        return Ok(());
+    };
+    let handshake = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+        websocket_accept(key)
+    );
+    stream.write_all(handshake.as_bytes()).await?;
+    let mut last_payload = String::new();
+    let mut ticker = tokio::time::interval(WS_TICK);
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                let payload = tasks_value(&state, days).to_string();
+                if payload != last_payload {
+                    stream.write_all(&ws_frame(0x1, payload.as_bytes())).await?;
+                    last_payload = payload;
+                }
+            }
+            frame = read_ws_frame(&mut stream) => match frame {
+                Some((0x8, _)) | None => break,
+                Some((0x9, payload)) => stream.write_all(&ws_frame(0xa, &payload)).await?,
+                Some(_) => {}
+            },
+        }
+    }
+    let _ = stream.shutdown().await;
+    Ok(())
+}
+
 async fn handle_connection(
     mut stream: TcpStream,
     state: Arc<DashboardServerState>,
@@ -641,6 +869,15 @@ async fn handle_connection(
             return Ok(());
         }
     };
+    if request.path() == "/ws/tasks"
+        && request
+            .header("upgrade")
+            .map(|value| value.eq_ignore_ascii_case("websocket"))
+            .unwrap_or(false)
+    {
+        let days = query_days(&request.query(), state.days);
+        return handle_ws_tasks(stream, state, &request, port, days).await;
+    }
     let response = handle_request(&state, &request, port).await;
     stream.write_all(response.to_http().as_bytes()).await?;
     let _ = stream.shutdown().await;
@@ -1208,6 +1445,74 @@ mod tests {
         let mut unauthorized = Vec::new();
         stream.read_to_end(&mut unauthorized).await.expect("read");
         assert!(String::from_utf8_lossy(&unauthorized).starts_with("HTTP/1.1 401"));
+        task.abort();
+    }
+
+    #[test]
+    fn websocket_accept_matches_the_rfc_example() {
+        assert_eq!(
+            websocket_accept("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+    }
+
+    #[tokio::test]
+    async fn ws_tasks_requires_a_token_and_streams_the_task_snapshot() {
+        let state = state();
+        let port = 18789u16;
+        let (addr, task) = bind_dashboard(port, state).await.expect("bind");
+        let handshake = format!(
+            "GET /ws/tasks HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        let mut refused = TcpStream::connect(addr).await.expect("connect");
+        refused
+            .write_all(handshake.as_bytes())
+            .await
+            .expect("write");
+        let mut response = Vec::new();
+        refused.read_to_end(&mut response).await.expect("read");
+        assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 401"));
+
+        let handshake = format!(
+            "GET /ws/tasks HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nCookie: tipple_dashboard=secret-token\r\n\r\n"
+        );
+        let mut stream = TcpStream::connect(addr).await.expect("connect");
+        stream.write_all(handshake.as_bytes()).await.expect("write");
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0u8; 1];
+            stream.read_exact(&mut byte).await.expect("handshake");
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head);
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        assert!(
+            head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+            "{head}"
+        );
+        let mut frame_head = [0u8; 2];
+        stream
+            .read_exact(&mut frame_head)
+            .await
+            .expect("frame head");
+        assert_eq!(frame_head[0], 0x81);
+        let mut length = (frame_head[1] & 0x7f) as usize;
+        if length == 126 {
+            let mut extended = [0u8; 2];
+            stream
+                .read_exact(&mut extended)
+                .await
+                .expect("frame length");
+            length = u16::from_be_bytes(extended) as usize;
+        }
+        let mut payload = vec![0u8; length];
+        stream
+            .read_exact(&mut payload)
+            .await
+            .expect("frame payload");
+        let snapshot: Value = serde_json::from_slice(&payload).expect("tasks snapshot");
+        assert!(snapshot["tasks"].is_array(), "{snapshot}");
+        assert!(snapshot["live_sessions"].is_array(), "{snapshot}");
         task.abort();
     }
 }
