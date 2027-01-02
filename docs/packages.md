@@ -1,6 +1,6 @@
 # Package manager tools
 
-TippleTree ships first-class dependency tools so the agent adds and removes
+Tipple ships first-class dependency tools so the agent adds and removes
 packages through the project's own package manager instead of shelling out to
 `cargo add` or `npm install` by hand.
 

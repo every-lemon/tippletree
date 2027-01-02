@@ -1,7 +1,7 @@
 # Environment recipes
 
 Environment recipes describe how to set up, build, test, and run a repository
-in a single checked-in file, `.tippletree/env.md`. TippleTree loads the nearest
+in a single checked-in file, `.tippletree/env.md`. Tipple loads the nearest
 recipe file from the workspace or an ancestor directory, lists the recipes in
 the agent system prompt, and exposes them through `tipple env`.
 

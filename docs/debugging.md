@@ -1,6 +1,6 @@
 # Debugging with a debug adapter (DAP)
 
-TippleTree includes a Debug Adapter Protocol client that speaks JSON over
+Tipple includes a Debug Adapter Protocol client that speaks JSON over
 stdio, the same protocol editors use. The agent can launch a debug session,
 manage breakpoints, step through execution, read stack frames and local
 variables, evaluate expressions, and keep watches.

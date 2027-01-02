@@ -606,6 +606,12 @@ impl SessionStore {
         let contents =
             fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
         let state = parse_state(id, &contents)?;
+        if state.schema_version > SESSION_SCHEMA_VERSION {
+            return Err(SessionError::Parse(format!(
+                "session {id} is schema version {} but this build supports up to {SESSION_SCHEMA_VERSION}; leaving it untouched",
+                state.schema_version
+            )));
+        }
         let compacted = compact_contents(&contents)?;
         let mut before = state.clone();
         let mut after = parse_state(id, &compacted)?;
@@ -1186,6 +1192,16 @@ fn migrate_contents(contents: &str) -> String {
         if !migrated_header && !trimmed.is_empty() {
             if let Ok(mut value) = serde_json::from_str::<Value>(trimmed) {
                 if value.get("type").and_then(Value::as_str) == Some("meta") {
+                    let current = value
+                        .get("version")
+                        .and_then(Value::as_u64)
+                        .unwrap_or_default();
+                    if current >= SESSION_SCHEMA_VERSION as u64 {
+                        out.push_str(line);
+                        out.push('\n');
+                        migrated_header = true;
+                        continue;
+                    }
                     if let Some(map) = value.as_object_mut() {
                         map.insert("version".to_string(), Value::from(SESSION_SCHEMA_VERSION));
                         if let Ok(rewritten) = serde_json::to_string(&value) {
@@ -3155,5 +3171,26 @@ mod fork_tests {
         assert_eq!(state.bookmarks.len(), 1);
         assert_eq!(state.bookmarks[0].label, "kept");
         assert_eq!(state.bookmarks[0].message_index, 0);
+    }
+
+    #[test]
+    fn compact_refuses_a_session_from_a_newer_schema_version() {
+        let dir = TestDir::new("compact-future");
+        let store = SessionStore::new(&dir.path);
+        let id = "5a6b7c8d9e0f10213";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let fixture = format!(
+            "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/new\",\"model\":\"future-model\",\"version\":{}}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n",
+            SESSION_SCHEMA_VERSION + 1,
+            serde_json::to_string(&Message::user("from a newer build")).unwrap()
+        );
+        fs::write(&path, &fixture).unwrap();
+        let error = store.compact(id, true).unwrap_err();
+        assert!(error.to_string().contains("schema version 3"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
+        let state = store.load(id).unwrap();
+        assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION + 1);
+        assert_eq!(state.messages.len(), 1);
     }
 }

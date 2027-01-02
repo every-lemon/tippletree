@@ -1,6 +1,7 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -221,7 +222,10 @@ pub fn summarize_args(args: &Value) -> String {
     format!("{head}…")
 }
 
+static CHAIN_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn record(path: &Path, entry: &AuditEntry) {
+    let _guard = CHAIN_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -379,11 +383,7 @@ mod tests {
 
     #[test]
     fn record_appends_jsonl_and_reads_back() {
-        let path = std::env::temp_dir().join(format!(
-            "tipple-audit-{}-{}/tool-calls.jsonl",
-            std::process::id(),
-            now_ms()
-        ));
+        let path = test_dir("append").join("tool-calls.jsonl");
         record(
             &path,
             &AuditEntry {
@@ -422,11 +422,7 @@ mod tests {
 
     #[test]
     fn read_entries_keeps_valid_lines_around_binary_garbage() {
-        let path = std::env::temp_dir().join(format!(
-            "tipple-audit-garbage-{}-{}/tool-calls.jsonl",
-            std::process::id(),
-            now_ms()
-        ));
+        let path = test_dir("garbage").join("tool-calls.jsonl");
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
@@ -452,13 +448,18 @@ mod tests {
         }
     }
 
-    fn chain_path(name: &str) -> std::path::PathBuf {
+    fn test_dir(label: &str) -> std::path::PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::env::temp_dir().join(format!(
-            "tipple-audit-{}-{}/{}/tool-calls.jsonl",
+            "tipple-audit-{label}-{}-{}-{seq}",
             std::process::id(),
-            now_ms(),
-            name
+            now_ms()
         ))
+    }
+
+    fn chain_path(name: &str) -> std::path::PathBuf {
+        test_dir(&format!("chain-{name}")).join("tool-calls.jsonl")
     }
 
     fn entry(tool: &str, decision: &str) -> AuditEntry {
@@ -485,6 +486,30 @@ mod tests {
         assert!(report.entries[0].prev_hash.is_empty());
         assert_eq!(report.entries[1].prev_hash, report.entries[0].hash);
         assert!(!report.entries[0].hash.is_empty());
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn concurrent_records_keep_the_chain_intact() {
+        let path = chain_path("concurrent");
+        let workers: Vec<_> = (0..8)
+            .map(|index| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    for round in 0..8 {
+                        record(&path, &entry("shell", &format!("allow-{index}-{round}")));
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        let report = verify(&path);
+        assert!(report.intact(), "{:?}", report.problems);
+        assert_eq!(report.entries.len(), 64);
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir_all(parent);
         }

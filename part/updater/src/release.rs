@@ -6,12 +6,12 @@ use serde::Deserialize;
 use crate::version::Version;
 use crate::{UpdateChannel, UpdateError};
 
-pub const REPO: &str = "every-lemon/tippletree";
+pub const REPO: &str = "tipplelabs/tippleagent";
 pub const USER_AGENT: &str = "tipple-updater";
 pub const LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/every-lemon/tippletree/releases/latest";
+    "https://api.github.com/repos/tipplelabs/tippleagent/releases/latest";
 pub const RELEASES_URL: &str =
-    "https://api.github.com/repos/every-lemon/tippletree/releases?per_page=30";
+    "https://api.github.com/repos/tipplelabs/tippleagent/releases?per_page=30";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ReleaseAsset {
@@ -868,7 +868,7 @@ mod tests {
     #[test]
     fn redirects_are_limited_to_github_hosts() {
         let github = reqwest::Url::parse(
-            "https://github.com/every-lemon/tippletree/releases/download/v1/tipple-linux-x86_64.tar.gz",
+            "https://github.com/tipplelabs/tippleagent/releases/download/v1/tipple-linux-x86_64.tar.gz",
         )
         .unwrap();
         let assets =
@@ -885,10 +885,10 @@ mod tests {
     #[test]
     fn github_token_is_only_sent_to_github_hosts() {
         assert!(accepts_token(
-            "https://api.github.com/repos/every-lemon/tippletree/releases/latest"
+            "https://api.github.com/repos/tipplelabs/tippleagent/releases/latest"
         ));
         assert!(accepts_token(
-            "https://github.com/every-lemon/tippletree/releases/download/v1/a"
+            "https://github.com/tipplelabs/tippleagent/releases/download/v1/a"
         ));
         assert!(!accepts_token(
             "https://release-assets.githubusercontent.com/asset"

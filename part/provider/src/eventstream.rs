@@ -43,6 +43,17 @@ impl EventStreamDecoder {
             let frame: Vec<u8> = self.buffer.drain(..total_length).collect();
             let payload_start = 12 + headers_length;
             let payload_end = total_length - 4;
+            let expected_crc = u32::from_be_bytes([
+                frame[payload_end],
+                frame[payload_end + 1],
+                frame[payload_end + 2],
+                frame[payload_end + 3],
+            ]);
+            let mut hasher = crc32fast::Hasher::new();
+            hasher.update(&frame[..payload_end]);
+            if hasher.finalize() != expected_crc {
+                continue;
+            }
             if let Some(payload) = frame.get(payload_start..payload_end) {
                 payloads.push(payload.to_vec());
             }
@@ -126,6 +137,18 @@ mod tests {
         assert!(decoder.push(&frame).is_empty());
         let valid = build_frame(&string_header(":event-type", "chunk"), b"ok");
         let payloads = decoder.push(&valid);
+        assert_eq!(payloads, vec![b"ok".to_vec()]);
+    }
+
+    #[test]
+    fn rejects_frames_with_bad_checksum_and_recovers() {
+        let mut decoder = EventStreamDecoder::new();
+        let mut bad = build_frame(&string_header(":event-type", "chunk"), b"{\"bad\":1}");
+        let last = bad.len() - 1;
+        bad[last] ^= 0xff;
+        assert!(decoder.push(&bad).is_empty());
+        let good = build_frame(&string_header(":event-type", "chunk"), b"ok");
+        let payloads = decoder.push(&good);
         assert_eq!(payloads, vec![b"ok".to_vec()]);
     }
 

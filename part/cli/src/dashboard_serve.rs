@@ -809,7 +809,7 @@ mod tests {
             .iter()
             .any(|(name, value)| name == "Set-Cookie"
                 && value.contains("tipple_dashboard=secret-token")));
-        assert!(response.body.contains("TippleTree dashboard"));
+        assert!(response.body.contains("Tipple dashboard"));
         let response = handle_request(
             &state,
             &request("/?token=secret-token", &[("host", "127.0.0.1:8788")]),
@@ -842,7 +842,7 @@ mod tests {
 
     #[test]
     fn dashboard_page_is_self_contained_and_renders_sections() {
-        assert!(PAGE.contains("TippleTree dashboard"));
+        assert!(PAGE.contains("Tipple dashboard"));
         assert!(PAGE.contains("/api/dashboard"));
         assert!(PAGE.contains("/api/stats"));
         assert!(PAGE.contains("/api/tasks"));
@@ -1088,7 +1088,7 @@ mod tests {
         stream.read_to_end(&mut response).await.expect("read");
         let text = String::from_utf8_lossy(&response);
         assert!(text.starts_with("HTTP/1.1 200 OK"), "{text}");
-        assert!(text.contains("TippleTree dashboard"));
+        assert!(text.contains("Tipple dashboard"));
         assert!(text.contains("Set-Cookie: tipple_dashboard=secret-token"));
         let mut stream = TcpStream::connect(addr).await.expect("connect");
         let request = format!("GET /api/stats HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");

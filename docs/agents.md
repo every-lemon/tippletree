@@ -1,6 +1,6 @@
 # Agents and custom commands
 
-TippleTree loads user-defined agents and slash commands from markdown files in
+Tipple loads user-defined agents and slash commands from markdown files in
 the config directory and in the current workspace. Project files override
 global files with the same name; duplicate names in one directory, malformed
 frontmatter, and unreadable files are reported as warnings and skipped instead
@@ -44,7 +44,7 @@ role hint shown by `tipple agent show`.
 
 ### Built-in agents
 
-TippleTree embeds these presets in the binary; `tipple agent list` marks their
+Tipple embeds these presets in the binary; `tipple agent list` marks their
 source as `builtin` (user agents show their file path):
 
 | Agent | Mode | Tools / posture | Purpose |

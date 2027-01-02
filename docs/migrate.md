@@ -38,7 +38,7 @@ appending.
 
 ## Codex config mapping
 
-| Codex key | TippleTree |
+| Codex key | Tipple |
 | --- | --- |
 | `model` | `general.default_model` |
 | `model_provider` | `general.default_provider` |

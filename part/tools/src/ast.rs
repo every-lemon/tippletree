@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn walker_skips_symlinks_out_of_the_workspace() {
-        let base = temp_dir("ast-symlink");
+        let base = temp_dir("ast-walk-symlink");
         let workspace = base.join("workspace");
         let outside = base.join("outside");
         fs::create_dir_all(&workspace).unwrap();

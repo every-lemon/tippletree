@@ -1,5 +1,5 @@
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 
 pub fn write_file_no_follow(path: &Path, content: &[u8]) -> std::io::Result<()> {
@@ -13,6 +13,20 @@ pub fn write_file_no_follow(path: &Path, content: &[u8]) -> std::io::Result<()> 
     let mut file = options.open(path)?;
     file.write_all(content)?;
     file.flush()
+}
+
+pub fn read_file_no_follow(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(path)?;
+    let mut buffer = Vec::new();
+    file.read_to_end(&mut buffer)?;
+    Ok(buffer)
 }
 
 #[cfg(test)]
@@ -40,6 +54,14 @@ mod tests {
         assert_eq!(fs::read_to_string(&fresh).unwrap(), "hello");
         write_file_no_follow(&fresh, b"again").unwrap();
         assert_eq!(fs::read_to_string(&fresh).unwrap(), "again");
+        assert_eq!(read_file_no_follow(&fresh).unwrap(), b"again");
+        #[cfg(unix)]
+        {
+            let link = dir.join("link-back.txt");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            let err = read_file_no_follow(&link).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

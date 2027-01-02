@@ -1,6 +1,6 @@
-# TippleTree Web UI
+# Tipple Web UI
 
-`tipple serve --web` starts the same TippleTree app-server used by the TUI and
+`tipple serve --web` starts the same Tipple app-server used by the TUI and
 editor integrations, and serves an embedded browser client from the same
 single binary. There is no npm build step, no external CDN, and no separate
 runtime server.
@@ -14,7 +14,7 @@ tipple --demo serve --web --port 0
 The command prints a URL such as:
 
 ```text
-TippleTree Web UI: http://127.0.0.1:8787/ui?token=4f2c…
+Tipple Web UI: http://127.0.0.1:8787/ui?token=4f2c…
 ```
 
 Open it in a browser and the client stores the token for that browser, strips
@@ -64,7 +64,7 @@ transport for editors and IDEs.
 Keyboard shortcuts: `Enter` sends, `Shift+Enter` newlines, `Ctrl+B` toggles
 the sessions sidebar, `Ctrl+Shift+D` opens Changes, `Ctrl+Shift+J` opens Jobs,
 and `Esc` closes overlays. The layout works from 420 px wide upward and uses
-the TippleTree palette: Ink (`#0D1F1A`), Snow (`#EAF4EE`), Canopy Green
+the Tipple palette: Ink (`#0D1F1A`), Snow (`#EAF4EE`), Canopy Green
 (`#1F7A4C`), and Deep Canopy (`#14523B`).
 
 ## HTTP bridge and authentication
@@ -78,15 +78,15 @@ messages on the same stdio/duplex framing and exposes:
 | `GET /ui` | public shell | Serve the embedded client; login page when no token is stored |
 | `GET /` | public | Redirect to `/ui` |
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
-| `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
+| `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server; a body that is not a JSON object returns `400` |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
-| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}` |
+| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}`; a missing `id` returns `400` |
 | `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
 | `GET /api/approval?id=<id>` | required | Read one forwarded approval (`approvalId`, `tool`, `input`, `status`, `decision`, `url`) |
-| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}` |
+| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}`; unknown decisions return `400`, already-answered approvals `409` |
 | `GET /api/approvals` | required | List pending forwarded approvals |
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
-| `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
+| `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `{"id", "decision": "resolved"}` or `{"id", "decision": "override", "reason"}`; a missing `id`, any other decision, or an empty override reason returns `400` |
 | `POST /api/prompt` | required | Convenience prompt submission through `session/prompt` |
 | `GET /api/status` | required | Server version, default model/provider, active jobs, and task counts |
 | `POST /tasks` | required | Queue a headless task with `{"prompt", "cwd"}`; returns `202` with a `queued` task record |
@@ -118,7 +118,9 @@ callers without a browser. Tasks run FIFO with one concurrent worker: each
 creates a fresh session and sends its `prompt` through the app-server, updating
 the record from `queued` to `running` to `completed`, `failed`, or `canceled`.
 Prompts over 64 KiB are rejected with `413`, and up to 32 tasks may wait in the
-queue before `POST /tasks` returns `429`. An optional `cwd` must resolve to an
+queue before `POST /tasks` returns `429` with `{"code":"task_queue_full","maxQueued":32,...}`.
+A slot frees as soon as a waiting task starts, completes, fails, or is
+canceled. An optional `cwd` must resolve to an
 existing directory inside the server's working directory; paths outside the
 workspace are rejected with `400`. The same confinement applies to any `cwd`
 parameter sent through `POST /api/rpc` (for example `session/new`,
@@ -210,7 +212,7 @@ channel private.
 ## Exposure rules and security
 
 The default bind is `127.0.0.1`, and the token is required for every API and
-SSE call. The web server has the same capabilities as the local TippleTree
+SSE call. The web server has the same capabilities as the local Tipple
 session, including running shell tools with approval.
 
 - **Localhost only (default):** use a browser on the same machine. Corporate

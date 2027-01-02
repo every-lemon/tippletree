@@ -1,6 +1,6 @@
-# What's new in TippleTree 0.0.1-beta.1
+# What's new in Tipple 0.0.1-beta.1
 
-TippleTree is a terminal coding agent built around a local repo-aware workflow:
+Tipple is a terminal coding agent built around a local repo-aware workflow:
 it runs an agent loop with tools, keeps your settings and sessions in sync, and
 stays usable offline with a demo provider.
 

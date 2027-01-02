@@ -39,15 +39,6 @@ fn text_of(content: &[Content]) -> String {
     parts.join("\n")
 }
 
-fn image_data_url(image: &tipple_provider::image::ImageContent) -> Option<String> {
-    match &image.source {
-        tipple_provider::image::ImageSource::Base64 { data } => {
-            Some(format!("data:{};base64,{data}", image.media_type))
-        }
-        tipple_provider::image::ImageSource::Path { .. } => None,
-    }
-}
-
 fn openai_messages(state: &SessionState) -> Vec<Value> {
     let mut out = Vec::new();
     for message in &state.messages {
@@ -68,12 +59,22 @@ fn openai_messages(state: &SessionState) -> Vec<Value> {
                                 parts.push(json!({"type": "text", "text": text}));
                             }
                         }
-                        Content::Image(image) => {
-                            if let Some(url) = image_data_url(image) {
+                        Content::Image(image) => match &image.source {
+                            tipple_provider::image::ImageSource::Base64 { data } => {
                                 non_text = true;
-                                parts.push(json!({"type": "image_url", "image_url": {"url": url}}));
+                                parts.push(json!({
+                                    "type": "image_url",
+                                    "image_url": {
+                                        "url": format!("data:{};base64,{data}", image.media_type)
+                                    }
+                                }));
                             }
-                        }
+                            tipple_provider::image::ImageSource::Path { path } => {
+                                parts.push(
+                                    json!({"type": "text", "text": format!("[image: {path}]")}),
+                                );
+                            }
+                        },
                         _ => {}
                     }
                 }
@@ -345,15 +346,39 @@ fn parse_openai_content(item: &Value) -> Vec<Content> {
                         text: text.to_string(),
                     });
                 } else if part.get("type").and_then(Value::as_str) == Some("image_url") {
-                    blocks.push(Content::Text {
-                        text: "[image]".to_string(),
-                    });
+                    match openai_image(part) {
+                        Some(image) => blocks.push(Content::Image(image)),
+                        None => blocks.push(Content::Text {
+                            text: "[image]".to_string(),
+                        }),
+                    }
                 }
             }
             blocks
         }
         _ => Vec::new(),
     }
+}
+
+fn openai_image(part: &Value) -> Option<tipple_provider::image::ImageContent> {
+    let url = match part.get("image_url") {
+        Some(Value::String(url)) => url.as_str(),
+        Some(Value::Object(map)) => map.get("url").and_then(Value::as_str).unwrap_or(""),
+        _ => "",
+    };
+    let rest = url.strip_prefix("data:")?;
+    let (media_type, data) = rest.split_once(";base64,")?;
+    if media_type.is_empty() || data.is_empty() {
+        return None;
+    }
+    Some(tipple_provider::image::ImageContent {
+        media_type: media_type.to_string(),
+        source: tipple_provider::image::ImageSource::Base64 {
+            data: data.to_string(),
+        },
+        hash: None,
+        size_bytes: None,
+    })
 }
 
 fn parse_openai(value: &Value) -> Result<(Option<String>, Vec<Message>), SessionError> {
@@ -793,6 +818,35 @@ mod tests {
     }
 
     #[test]
+    fn openai_export_keeps_path_image_attachments() {
+        let dir = TempDir::new("openai-image-path");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "gpt-5").unwrap();
+        session
+            .append_message(&Message::new(
+                Role::User,
+                vec![Content::Image(tipple_provider::image::ImageContent {
+                    media_type: "image/png".to_string(),
+                    source: tipple_provider::image::ImageSource::Path {
+                        path: "/tmp/shot.png".to_string(),
+                    },
+                    hash: None,
+                    size_bytes: None,
+                })],
+            ))
+            .unwrap();
+        let exported = store.export_openai(session.id()).unwrap();
+        let value: Value = serde_json::from_str(&exported).unwrap();
+        let messages = value["messages"].as_array().unwrap();
+        assert_eq!(
+            messages.len(),
+            1,
+            "a message with only a path image must not be dropped"
+        );
+        assert_eq!(messages[0]["content"], "[image: /tmp/shot.png]");
+    }
+
+    #[test]
     fn openai_import_round_trips_and_detects_format() {
         let dir = TempDir::new("openai-import");
         let (store, id) = seed_store(&dir);
@@ -1025,5 +1079,56 @@ mod tests {
             }
             other => panic!("unexpected block: {other:?}"),
         }
+    }
+
+    #[test]
+    fn openai_round_trip_keeps_user_images() {
+        use tipple_provider::image::{ImageContent, ImageSource};
+        let dir = TempDir::new("openai-image");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "claude-sonnet-4").unwrap();
+        session
+            .append_message(&Message::new(
+                Role::User,
+                vec![
+                    Content::text("what is this"),
+                    Content::Image(ImageContent {
+                        media_type: "image/png".to_string(),
+                        source: ImageSource::Base64 {
+                            data: "aGVsbG8=".to_string(),
+                        },
+                        hash: None,
+                        size_bytes: None,
+                    }),
+                ],
+            ))
+            .unwrap();
+        let exported = store.export_openai(session.id()).unwrap();
+        let value: Value = serde_json::from_str(&exported).unwrap();
+        let part = &value["messages"][0]["content"][1];
+        assert_eq!(part["type"], "image_url");
+        assert_eq!(part["image_url"]["url"], "data:image/png;base64,aGVsbG8=");
+        let imported = store.import_messages(&exported, "openai").unwrap();
+        let state = store.load(imported.id()).unwrap();
+        let blocks = &state.messages[0].content;
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        match &blocks[1] {
+            Content::Image(image) => {
+                assert_eq!(image.media_type, "image/png");
+                assert!(
+                    matches!(&image.source, ImageSource::Base64 { data } if data == "aGVsbG8="),
+                    "{image:?}"
+                );
+            }
+            other => panic!("unexpected block: {other:?}"),
+        }
+        let remote = store
+            .import_messages(
+                r#"{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}"#,
+                "openai",
+            )
+            .unwrap();
+        let state = store.load(remote.id()).unwrap();
+        assert_eq!(state.messages[0].text(), "[image]");
     }
 }

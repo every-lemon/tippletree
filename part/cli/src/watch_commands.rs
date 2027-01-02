@@ -237,7 +237,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
             transcript.push_str(&format!("watch: green after {attempt} attempt(s)\n"));
             if args.notify {
                 transcript.push_str(&crate::notify::push_notification(
-                    "TippleTree watch",
+                    "Tipple watch",
                     &format!("green after {attempt} attempt(s): {command}"),
                     true,
                 ));
@@ -262,7 +262,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
                     .push_str("watch: failure output unchanged after the last fix; stopping\n");
                 if args.notify {
                     transcript.push_str(&crate::notify::push_notification(
-                        "TippleTree watch",
+                        "Tipple watch",
                         &format!("still failing after {attempt} attempt(s): {command}"),
                         true,
                     ));
@@ -292,7 +292,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
                 if args.fix.is_some() || args.no_agent {
                     if args.notify {
                         transcript.push_str(&crate::notify::push_notification(
-                            "TippleTree watch",
+                            "Tipple watch",
                             &format!("fix failed after {attempt} attempt(s): {command}"),
                             true,
                         ));
@@ -311,7 +311,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
     ));
     if args.notify {
         transcript.push_str(&crate::notify::push_notification(
-            "TippleTree watch",
+            "Tipple watch",
             &format!("still failing after {max_attempts} attempt(s): {command}"),
             true,
         ));
@@ -467,7 +467,7 @@ pub(crate) fn rerun_watch(
         emit(&format!("watch: run {runs} {status} in {elapsed}ms"));
         if options.notify {
             emit(&crate::notify::push_notification(
-                "TippleTree watch",
+                "Tipple watch",
                 &format!("run {runs} {status} in {elapsed}ms: {}", options.command),
                 true,
             ));

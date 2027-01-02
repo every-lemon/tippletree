@@ -140,7 +140,7 @@ fn artifacts_cli_writes_bundle_and_reports_json_and_text() {
     let report = fs::read_to_string(work.join("dist/bundle/report.md")).unwrap();
     assert!(report.contains("alpha"), "{report}");
     let index = fs::read_to_string(work.join("dist/bundle/index.html")).unwrap();
-    assert!(index.contains("TippleTree artifacts"), "{index}");
+    assert!(index.contains("Tipple artifacts"), "{index}");
     let changelog = fs::read_to_string(work.join("dist/bundle/changelog.md")).unwrap();
     assert!(changelog.contains("0.1.0"), "{changelog}");
 
