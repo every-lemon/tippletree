@@ -311,6 +311,7 @@ pub fn plugin_tool_specs(config_dir: &Path) -> Vec<PluginToolSpec> {
             let Ok(wasm_path) = resolve_within(&plugin_dir, "wasm", &tool.wasm) else {
                 continue;
             };
+            let wasm_path = absolute_path(wasm_path);
             if !wasm_path.is_file() {
                 continue;
             }
@@ -404,6 +405,39 @@ mod tests {
         assert!(entries[0].command.contains("it'\\''s fine"));
         fs::remove_file(&script).unwrap();
         assert!(manifest.hook_entries(&dir.path).is_empty());
+    }
+
+    #[test]
+    fn relative_plugin_dir_still_yields_absolute_wasm_paths() {
+        let name = format!(".tipple-plugin-tool-path-{}", std::process::id());
+        let config_dir = PathBuf::from(name);
+        let absolute_dir = std::env::current_dir().unwrap().join(&config_dir);
+        let _ = fs::remove_dir_all(&absolute_dir);
+        let plugin_dir = absolute_dir.join(PLUGINS_DIR).join("kit");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        fs::write(
+            plugin_dir.join(MANIFEST_FILE),
+            "name = \"kit\"\nversion = \"1.0.0\"\n[[tools]]\nname = \"echo_wasm\"\ndescription = \"echo\"\nwasm = \"tool.wasm\"\n",
+        )
+        .unwrap();
+        fs::write(plugin_dir.join("tool.wasm"), b"wasm").unwrap();
+        let mut registry = InstallRegistry::default();
+        registry.plugins.insert(
+            "kit".to_string(),
+            InstalledPlugin {
+                source: "https://example.invalid/kit.git".to_string(),
+                commit: "abc123".to_string(),
+                enabled: true,
+                git_ref: None,
+                version: "1.0.0".to_string(),
+            },
+        );
+        registry.save(&config_dir).unwrap();
+        let specs = plugin_tool_specs(&config_dir);
+        assert_eq!(specs.len(), 1);
+        assert!(specs[0].wasm_path.is_absolute());
+        assert_eq!(specs[0].wasm_path, plugin_dir.join("tool.wasm"));
+        let _ = fs::remove_dir_all(&absolute_dir);
     }
 
     #[test]
