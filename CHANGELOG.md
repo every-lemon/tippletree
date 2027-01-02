@@ -5,6 +5,10 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI and commands
+The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
+the segment separators and says what the glob match compares against, and a
+`documented_allowlist_guarantees_hold` test pins every documented guarantee.
+
 Shell allowlist mode now asks for commands that use variable expansion
 (`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
 the entries matched, and it looks through `busybox` applet prefixes.
@@ -26,6 +30,20 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - `tipple replay <fixture>` and `tipple notify` for offline fixture replay and terminal notifications.
 - `tipple remote run|sync|copy --json` failures emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON shape.
 - Changelog sections group entries by area with a first-release summary in [docs/whats-new.md](docs/whats-new.md).
+- Partial text from a provider stream that fails mid-way is no longer left on
+  screen next to the retried answer: the agent emits `StreamReset` carrying
+  the text already committed by earlier auto-continued requests of the same
+  turn before retrying or falling back, the TUI and web UI replace the
+  streaming bubble with that text, the `tipple serve` protocol adds a
+  `message/reset` notification, and the replay transcript drops the abandoned
+  text.
+- `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
+Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+`tipple notify` now reports a failing `TIPPLETREE_NOTIFY_COMMAND`: the hook's
+non-zero exit (or signal death) is printed to stderr and the command exits 1
+instead of succeeding silently, and the title and body are handed to the hook
+only through `TIPPLETREE_NOTIFY_TITLE`/`TIPPLETREE_NOTIFY_BODY` so a message
+containing shell metacharacters is delivered verbatim.
 
 ### Agent loop and tools
 

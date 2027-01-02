@@ -3462,6 +3462,8 @@ pub fn format_models(
     if !matched {
         if let Some(filter) = filter {
             out.push_str(&format!("no models known for provider: {filter}\n"));
+        } else {
+            out.push_str("no models available — add a provider key with `tipple auth set <provider> <key>`\n");
         }
     }
     out
@@ -5801,12 +5803,18 @@ fn models_command(args: ModelsArgs) -> Output {
         }
     }
     let catalogs = static_catalog();
-    Output::ok(format_models(
+    let mut text = format_models(
         &catalogs,
         Some(&default_provider),
         Some(&default_model),
         filter,
-    ))
+    );
+    if provider_names.is_empty() && filter.is_none() {
+        text.push_str(
+            "\nno providers configured — add a key with `tipple auth set <provider> <key>` (see `tipple auth status`)\n",
+        );
+    }
+    Output::ok(text)
 }
 
 fn auth_status_command() -> Output {
@@ -6070,7 +6078,8 @@ async fn update_command(args: UpdateArgs) -> Output {
 
 pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
     if summaries.is_empty() {
-        return "no saved sessions\n".to_string();
+        return "no saved sessions yet — start one with `tipple chat` or `tipple run \"<prompt>\"`\n"
+            .to_string();
     }
     let mut out = String::new();
     for summary in summaries {
@@ -10695,7 +10704,19 @@ mod tests {
         assert!(text.contains("claude-sonnet-4-5"));
         assert!(text.contains("4 msgs"));
         assert!(text.contains("/tmp/project"));
-        assert!(format_sessions(&[]).contains("no saved sessions"));
+        let empty = format_sessions(&[]);
+        assert!(empty.contains("no saved sessions"));
+        assert!(empty.contains("tipple chat"));
+        assert!(empty.contains("tipple run"));
+    }
+
+    #[test]
+    fn empty_model_catalog_points_at_auth_set() {
+        let text = format_models(&[], None, None, None);
+        assert!(text.contains("no models available"));
+        assert!(text.contains("tipple auth set"));
+        let filtered = format_models(&[], None, None, Some("missing"));
+        assert!(filtered.contains("no models known for provider: missing"));
     }
 
     #[test]
