@@ -6282,6 +6282,19 @@ impl TuiState {
                     self.palette_selected = 0;
                     return vec![Effect::SubmitTemplate(input)];
                 }
+                if let Some(name) = input.strip_prefix('/') {
+                    let name = name.trim().to_string();
+                    self.input.clear();
+                    self.cursor = 0;
+                    self.palette_selected = 0;
+                    if !name.is_empty() {
+                        self.messages.push(Message::new(
+                            Role::System,
+                            format!("unknown command /{name} (try /help)"),
+                        ));
+                        self.scroll_from_bottom = 0;
+                    }
+                }
             }
             KeyCode::Backspace => self.backspace(),
             KeyCode::Char(ch)
@@ -7706,6 +7719,29 @@ mod tests {
         assert_eq!(state.palette_matches()[0].0, "/help");
         state.apply(key(KeyCode::Tab));
         assert_eq!(state.input, "/help");
+    }
+
+    #[test]
+    fn unknown_slash_command_shows_help_hint() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/status");
+        assert!(state.palette_active());
+        assert!(state.palette_matches().is_empty());
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.input.is_empty());
+        let last = state.messages.last().expect("system message");
+        assert_eq!(last.role, Role::System);
+        let text = last
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("unknown command /status"), "{text}");
+        assert!(text.contains("/help"), "{text}");
     }
 
     #[test]
