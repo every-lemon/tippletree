@@ -40,7 +40,7 @@ Result:
 ```json
 {
   "protocolVersion": "1",
-  "serverInfo": { "name": "tipple-server", "version": "0.0.1" },
+  "serverInfo": { "name": "tipple-server", "version": "0.0.1-beta.1" },
   "capabilities": {
     "tools": true,
     "permissions": true,

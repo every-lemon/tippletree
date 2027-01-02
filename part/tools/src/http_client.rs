@@ -178,6 +178,32 @@ fn set_header(headers: &mut BTreeMap<String, String>, name: &str, value: String)
     headers.insert(name.to_string(), value);
 }
 
+fn validate_headers(headers: &BTreeMap<String, String>) -> Result<(), String> {
+    for (name, value) in headers {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("header name is empty".to_string());
+        }
+        if !trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+        {
+            return Err(format!(
+                "invalid header name `{name}` (use letters, digits, and the HTTP token characters)"
+            ));
+        }
+        if let Some(bad) = value
+            .bytes()
+            .find(|byte| !(*byte == b'\t' || (0x20..=0x7e).contains(byte)))
+        {
+            return Err(format!(
+                "header `{trimmed}` value contains a byte (0x{bad:02x}) that cannot be sent; control characters and non-ASCII text are not allowed"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn apply_auth(
     spec: &HttpRequestSpec,
     config: &Config,
@@ -350,6 +376,7 @@ pub async fn send_with_policy(
     let mut headers = spec.headers.clone();
     let mut secrets = Vec::new();
     apply_auth(spec, config, &mut headers, &mut secrets)?;
+    validate_headers(&headers)?;
 
     let mut request = client
         .request(
@@ -833,6 +860,51 @@ mod tests {
         );
         assert!(response.body.contains("x-api-key: ***"));
         assert!(!response.body.contains("stale-key"));
+    }
+
+    #[test]
+    fn validate_headers_rejects_unsendable_names_and_values() {
+        let ok = BTreeMap::from([
+            ("Accept".to_string(), "application/json".to_string()),
+            ("X-Trace".to_string(), "a\tb".to_string()),
+        ]);
+        assert!(validate_headers(&ok).is_ok());
+
+        let bad_name = BTreeMap::from([("Bad Header".to_string(), "1".to_string())]);
+        let err = validate_headers(&bad_name).unwrap_err();
+        assert!(err.contains("invalid header name `Bad Header`"), "{err}");
+
+        let empty_name = BTreeMap::from([("  ".to_string(), "1".to_string())]);
+        assert!(validate_headers(&empty_name)
+            .unwrap_err()
+            .contains("header name is empty"));
+
+        let newline = BTreeMap::from([("X-Note".to_string(), "one\ntwo".to_string())]);
+        let err = validate_headers(&newline).unwrap_err();
+        assert!(
+            err.contains("header `X-Note` value contains a byte"),
+            "{err}"
+        );
+
+        let non_ascii = BTreeMap::from([("X-Note".to_string(), "caf\u{e9}".to_string())]);
+        assert!(validate_headers(&non_ascii)
+            .unwrap_err()
+            .contains("header `X-Note`"));
+    }
+
+    #[tokio::test]
+    async fn unsendable_header_values_fail_before_the_request_is_sent() {
+        let spec = HttpRequestSpec {
+            url: "http://127.0.0.1:1/never".to_string(),
+            headers: BTreeMap::from([("X-Note".to_string(), "one\ntwo".to_string())]),
+            ..Default::default()
+        };
+        let err = send(&spec, &Config::default()).await.unwrap_err();
+        assert!(
+            err.contains("header `X-Note` value contains a byte"),
+            "{err}"
+        );
+        assert!(!err.contains("request failed"), "{err}");
     }
 
     #[test]

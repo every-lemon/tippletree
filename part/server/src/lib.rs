@@ -443,6 +443,7 @@ impl Tool for GatedTool {
                 self.inner.name().to_string(),
                 format!("permission denied for tool {}", self.inner.name()),
             )),
+            Permission::Ask if ctx.hook_allow => self.inner.execute(input, ctx).await,
             Permission::Ask => {
                 if self.gate.is_always_allowed(self.inner.name()) {
                     return self.inner.execute(input, ctx).await;
