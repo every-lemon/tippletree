@@ -55,7 +55,7 @@ impl Tool for ReadTool {
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing path".to_string()))?;
         let full_path = ctx.check_path(path, PathMode::Read)?;
-        let content = match fs::read_to_string(&full_path) {
+        let content = match tipple_sandbox::read_file_no_follow(&full_path) {
             Ok(content) => content,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(ToolOutput::error(
