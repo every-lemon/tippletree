@@ -810,6 +810,52 @@ fn truncate_display(text: &str, max: usize) -> String {
     out
 }
 
+pub fn sanitize_tool_output(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push('\n');
+            }
+            '\u{1b}' => match chars.peek() {
+                Some('[') => {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\u{7}' {
+                            break;
+                        }
+                        if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            },
+            '\n' => out.push('\n'),
+            '\t' => out.push_str("    "),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn tool_lines(
     call: &ToolCall,
     width: usize,
@@ -819,6 +865,7 @@ fn tool_lines(
     prefix_style: Style,
     indent: &str,
 ) -> Vec<Line> {
+    let clean_output = sanitize_tool_output(&call.output);
     let theme = state.theme;
     let (icon, icon_style) = status_icon(call.status, state);
     let expanded = state.tools_expanded || call.expanded;
@@ -844,7 +891,7 @@ fn tool_lines(
     let summary = truncate_display(&call.summary, summary_width);
     let mut spans = vec![Span::styled(format!("{icon} "), icon_style)];
     if call.name == "diagnostics" {
-        let summary = crate::diagnostics::summarize(&call.output);
+        let summary = crate::diagnostics::summarize(&clean_output);
         spans.push(Span::styled(
             "diagnostics".to_string(),
             Style::default().fg(theme.tool).add_modifier(Modifier::BOLD),
@@ -912,7 +959,7 @@ fn tool_lines(
 
     if call.name == "diagnostics" {
         let limit = if expanded { usize::MAX } else { 3 };
-        for raw in crate::diagnostics::compact_lines(&call.output, limit) {
+        for raw in crate::diagnostics::compact_lines(&clean_output, limit) {
             let style = match crate::diagnostics::classify_line(&raw) {
                 crate::diagnostics::DiagnosticLineKind::Error => Style::default().fg(theme.error),
                 crate::diagnostics::DiagnosticLineKind::Warning => {
@@ -932,8 +979,8 @@ fn tool_lines(
                 ]));
             }
         }
-    } else if expanded && !call.output.is_empty() {
-        for raw in call.output.lines() {
+    } else if expanded && !clean_output.is_empty() {
+        for raw in clean_output.lines() {
             for wrapped in wrap_maybe(
                 raw,
                 width.saturating_sub(indent.chars().count() + 4).max(8),
@@ -5176,6 +5223,30 @@ mod tests {
         state.apply(Event::App(AppEvent::Delta(long)));
         let text = render(&mut state, 70, 30);
         assert!(text.contains("TAILMARKER"));
+    }
+
+    #[test]
+    fn expanded_tool_output_sanitizes_control_sequences() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.tools_expanded = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "bash".to_string(),
+            summary: "run".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallProgress(
+            "\u{1b}[31mRED\u{1b}[0m\rOVER\u{8}\u{7}TAIL".to_string(),
+        )));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        let text = render(&mut state, 80, 30);
+        assert!(!text.contains("\u{1b}[31m"));
+        assert!(!text.contains('\r'));
+        assert!(!text.contains('\u{8}'));
+        assert!(!text.contains('\u{7}'));
+        assert!(text.contains("RED"));
+        assert!(text.contains("OVER"));
+        assert!(text.contains("TAIL"));
     }
 
     #[test]

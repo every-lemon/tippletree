@@ -17,6 +17,11 @@ tipple dashboard serve --port 8788 --token <token>
 | `tipple dashboard --html` | render a self-contained HTML dashboard |
 | `tipple dashboard serve [--port <p>] [--token <t>] [--days <n>] [--session-limit <n>] [--no-issues] [--print-url]` | serve a token-authenticated dashboard on `127.0.0.1` (port 8788 by default; token generated per run when omitted) |
 
+The recent-session list covers only sessions whose working directory is inside
+one of the reported workspaces (a workspace path includes its subdirectories),
+so a single-repository report never shows sessions from other repositories on
+the machine.
+
 `--days` sets the window for hotspots, dependency age, and activity (default
 90 for the printed dashboard, 30 for `serve`), `--limit` caps hotspots per
 workspace (default 5), `--session-limit` caps the sessions listed (default 10),

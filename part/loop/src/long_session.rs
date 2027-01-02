@@ -116,7 +116,7 @@ pub fn next_start_ms(spec: &str, now_ms: u64) -> u64 {
     }
     if let Ok(seconds) = spec.parse::<u64>() {
         if seconds > 1_000_000_000 {
-            return seconds * 1000;
+            return seconds.saturating_mul(1000);
         }
     }
     now_ms
@@ -516,5 +516,6 @@ mod tests {
         assert_eq!(next_start_ms("in 5 sec", now), now);
         assert_eq!(next_start_ms("in 99999999999999999999999s", now), now);
         assert_eq!(next_start_ms("in 18446744073709551615h", now), u64::MAX);
+        assert_eq!(next_start_ms("18446744073709551615", now), u64::MAX);
     }
 }

@@ -617,6 +617,25 @@ pub fn validate_config(
         }
     }
 
+    if config.subagents.max_turns == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.max_turns",
+            "subagent max_turns must be at least 1",
+        ));
+    }
+    if config.subagents.max_parallel == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.max_parallel",
+            "subagent max_parallel must be at least 1",
+        ));
+    }
+    if config.subagents.timeout_secs == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.timeout_secs",
+            "subagent timeout_secs must be at least 1",
+        ));
+    }
+
     if let Some(provider) = config
         .second_opinion
         .provider
@@ -2640,6 +2659,45 @@ mod tests {
         );
         assert!(!joined.contains("lsp.servers[3]"), "{joined}");
         assert!(!joined.contains("lsp.servers[0].extensions"), "{joined}");
+    }
+
+    #[test]
+    fn validation_rejects_zero_subagent_limits() {
+        let mut config = Config::default();
+        config.subagents.max_turns = 0;
+        config.subagents.max_parallel = 0;
+        config.subagents.timeout_secs = 0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: subagents.max_turns: subagent max_turns must be at least 1"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: subagents.max_parallel: subagent max_parallel must be at least 1"
+            ),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: subagents.timeout_secs: subagent timeout_secs must be at least 1"
+            ),
+            "{joined}"
+        );
+        let defaults =
+            validate_config(&Config::default(), THEMES, known_providers(), &providers_ok);
+        assert!(
+            !defaults
+                .iter()
+                .any(|issue| issue.key.starts_with("subagents.")),
+            "{:?}",
+            defaults
+        );
     }
 
     #[test]
