@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
 Shell allowlist mode now asks for commands that use variable expansion
 (`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
 the entries matched, and it looks through `busybox` applet prefixes.

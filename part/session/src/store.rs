@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -582,7 +584,9 @@ impl SessionStore {
         };
         let mut state = parse_state(id, &contents)?;
         if state.schema_version < SESSION_SCHEMA_VERSION {
-            let migrated = migrate_contents(&contents);
+            let _lock = lock_session(&path)?;
+            let fresh = fs::read_to_string(&path).unwrap_or_else(|_| contents.clone());
+            let migrated = migrate_contents(&fresh);
             if replace_contents(&path, &migrated).is_ok() {
                 state.schema_version = SESSION_SCHEMA_VERSION;
             }
@@ -597,6 +601,7 @@ impl SessionStore {
     pub fn compact(&self, id: &str, write: bool) -> Result<CompactionOutcome, SessionError> {
         validate_id(id)?;
         let path = self.session_path(id);
+        let _lock = lock_session(&path)?;
         let contents =
             fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
         let state = parse_state(id, &contents)?;
@@ -1422,6 +1427,50 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     })
 }
 
+thread_local! {
+    static HELD_SESSION_LOCKS: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
+}
+
+struct SessionLock {
+    path: Option<PathBuf>,
+    file: Option<File>,
+}
+
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        if let (Some(path), Some(file)) = (self.path.as_ref(), self.file.as_ref()) {
+            let _ = file.unlock();
+            let _ = HELD_SESSION_LOCKS.with(|held| held.borrow_mut().remove(path));
+        }
+    }
+}
+
+fn lock_session(path: &Path) -> Result<SessionLock, SessionError> {
+    if HELD_SESSION_LOCKS.with(|held| held.borrow().contains(path)) {
+        return Ok(SessionLock {
+            path: None,
+            file: None,
+        });
+    }
+    let lock_path = path.with_extension("jsonl.lock");
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent).map_err(|err| SessionError::Io(err.to_string()))?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|err| SessionError::Io(err.to_string()))?;
+    file.lock()
+        .map_err(|err| SessionError::Io(err.to_string()))?;
+    HELD_SESSION_LOCKS.with(|held| held.borrow_mut().insert(path.to_path_buf()));
+    Ok(SessionLock {
+        path: Some(path.to_path_buf()),
+        file: Some(file),
+    })
+}
+
 fn ensure_trailing_newline(path: &Path) -> Result<(), SessionError> {
     let metadata = fs::metadata(path).map_err(|err| SessionError::Io(err.to_string()))?;
     if metadata.len() == 0 {
@@ -1491,6 +1540,7 @@ fn drop_stale_bookmarks(lines: Vec<String>, message_count: usize) -> Vec<String>
 }
 
 fn append_line(path: &Path, value: &impl Serialize) -> Result<(), SessionError> {
+    let _lock = lock_session(path)?;
     ensure_trailing_newline(path)?;
     let mut line =
         serde_json::to_string(value).map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -1549,6 +1599,7 @@ impl Session {
 
     pub fn truncate_messages(&self, keep: usize) -> Result<usize, SessionError> {
         let path = self.path();
+        let _lock = lock_session(&path)?;
         let contents =
             fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
         let mut kept_lines: Vec<String> = Vec::new();
@@ -1584,6 +1635,7 @@ impl Session {
 
     pub fn truncate_user_messages(&self, keep_user_messages: usize) -> Result<usize, SessionError> {
         let path = self.path();
+        let _lock = lock_session(&path)?;
         let contents =
             fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
         let mut kept_lines: Vec<String> = Vec::new();
@@ -1659,6 +1711,7 @@ impl Session {
 
     pub fn rewind_to_turn(&self, keep_turns: usize) -> Result<RewindOutcome, SessionError> {
         let path = self.path();
+        let _lock = lock_session(&path)?;
         let contents =
             fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
         let mut kept: Vec<String> = Vec::new();
@@ -3076,5 +3129,65 @@ mod fork_tests {
         assert_eq!(state.bookmarks.len(), 1);
         assert_eq!(state.bookmarks[0].label, "kept");
         assert_eq!(state.bookmarks[0].message_index, 0);
+    }
+
+    #[test]
+    fn compact_keeps_an_append_that_lands_while_it_waits() {
+        let dir = TestDir::new("compact-lock");
+        let store = SessionStore::new(&dir.path);
+        let id = "9a3c5d7e1f2b4a6c8";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let lines = vec![
+            RawLine::Meta {
+                id: id.to_string(),
+                created_at: 1000,
+                cwd: "/workspace/old".to_string(),
+                model: "mock-model".to_string(),
+                parent_id: None,
+                title: None,
+                origin_id: None,
+                label: None,
+                version: Some(SESSION_SCHEMA_VERSION),
+            },
+            RawLine::Message {
+                ts: 1100,
+                message: Message::user("superseded"),
+            },
+            RawLine::Custom {
+                ts: 1200,
+                name: "compaction".to_string(),
+                data: serde_json::json!({"messages": [Message::user("summary")]}),
+            },
+        ];
+        let contents: String = lines
+            .iter()
+            .map(|line| serde_json::to_string(line).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::write(&path, &contents).unwrap();
+        let held = lock_session(&path).unwrap();
+        let other = store.clone();
+        let id_owned = id.to_string();
+        let compacting = std::thread::spawn(move || other.compact(&id_owned, true));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let appended = serde_json::to_string(&RawLine::Message {
+            ts: 2000,
+            message: Message::assistant("appended while compacting"),
+        })
+        .unwrap();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(format!("{appended}\n").as_bytes()).unwrap();
+        drop(file);
+        drop(held);
+        compacting.join().unwrap().unwrap();
+        let state = store.load(id).unwrap();
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text().contains("appended while compacting")));
+        assert_eq!(state.messages.len(), 2);
+        assert!(!fs::read_to_string(&path).unwrap().contains("superseded"));
     }
 }
