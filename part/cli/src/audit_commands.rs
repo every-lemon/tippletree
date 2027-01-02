@@ -294,7 +294,7 @@ mod tests {
             }],
             legacy_entries: 0,
         };
-        let output = verify_output(&report);
+        let output = verify_output(&report, false);
         assert_eq!(output.code, 1);
         assert_eq!(output.stdout, "line 1: record is not valid JSON\n");
     }
