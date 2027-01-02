@@ -1527,7 +1527,9 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 
 Import a session previously exported as JSON (`--format json`) or a message
 file in OpenAI or Anthropic format. `auto` (the default) detects the format
-from the JSON shape: a top-level `system`, `max_tokens`, or
+from the JSON shape: a top-level `version` with `exported_at` and `messages` is
+a native Tipple export and is restored in full (cwd, model, title, usage, and
+cost); otherwise a top-level `system`, `max_tokens`, or
 `tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
 `tool_calls` mean OpenAI. Thinking blocks round-trip in the Anthropic format
 with their `signature`; `error: `-prefixed tool results round-trip in the

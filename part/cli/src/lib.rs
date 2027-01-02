@@ -6621,7 +6621,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 let lower = format.trim().to_ascii_lowercase();
                 let result = match lower.as_str() {
                     "json" | "native" | "tippletree" => store.import_json_from(&file),
-                    "auto" | "openai" | "anthropic" => store.import_messages_from(&file, &lower),
+                    "auto" | "" => store.import_auto_from(&file),
+                    "openai" | "anthropic" => store.import_messages_from(&file, &lower),
                     other => {
                         return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use auto, json, openai, or anthropic)"
