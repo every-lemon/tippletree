@@ -2482,7 +2482,7 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
-    #[command(about = "List, show, attach to, wait for, or kill background jobs")]
+    #[command(about = "List, show, follow, wait for, or kill background jobs")]
     Jobs(JobsArgs),
     #[command(about = "Map the repository: ranked files with their symbols and dependencies")]
     Map(MapArgs),
@@ -3437,6 +3437,13 @@ pub enum JobsAction {
         #[arg(long, help = "Emit the job as JSON")]
         json: bool,
     },
+    #[command(about = "Follow a job's log like tail -f, handling rotation")]
+    Logs {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 10, help = "Lines to print before following")]
+        lines: usize,
+    },
     #[command(about = "Wait for running jobs to finish and report each completion")]
     Watch {
         #[arg(long, default_value_t = 1000, help = "Poll interval in milliseconds")]
@@ -4217,6 +4224,58 @@ fn jobs_wait(registry: &tipple_jobs::JobRegistry, id: &str, timeout: u64, json: 
     }
 }
 
+fn jobs_logs(registry: &tipple_jobs::JobRegistry, id: &str, lines: usize) -> Output {
+    match registry.get(id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Output::error(format!("tipple jobs: no background job with id {id}")),
+        Err(err) => return Output::error(format!("tipple jobs: {err}")),
+    }
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    let raw = registry.tail(id, 512 * 1024).unwrap_or_default();
+    let prefix = tail_job_lines(&raw, lines);
+    if !prefix.is_empty() {
+        let _ = writeln!(handle, "{prefix}");
+        let _ = handle.flush();
+    }
+    let path = registry.log_path(id);
+    let mut follower = tipple_jobs::LogFollower::open(&path);
+    follower.start_at_end();
+    loop {
+        match follower.poll(64 * 1024) {
+            Ok((chunk, rotated)) => {
+                if rotated {
+                    let _ = writeln!(handle, "\n[log rotated]\n");
+                    let _ = handle.flush();
+                }
+                if !chunk.is_empty() {
+                    let _ = handle.write_all(chunk.as_bytes());
+                    let _ = handle.flush();
+                }
+            }
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        }
+        let record = match registry.get(id) {
+            Ok(Some(record)) => record,
+            Ok(None) => break,
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        };
+        if !record.status.is_running() {
+            if let Ok((chunk, _)) = follower.poll(64 * 1024) {
+                if !chunk.is_empty() {
+                    let _ = handle.write_all(chunk.as_bytes());
+                    let _ = handle.flush();
+                }
+            }
+            let _ = writeln!(handle, "\njob {} {}", record.id, job_status_text(&record));
+            let _ = handle.flush();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Output::ok(String::new())
+}
+
 fn jobs_command(args: JobsArgs) -> Output {
     let registry = tipple_jobs::JobRegistry::from_env();
     match args.action.unwrap_or(JobsAction::List { json: false }) {
@@ -4265,6 +4324,7 @@ fn jobs_command(args: JobsArgs) -> Output {
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
         JobsAction::Wait { id, timeout, json } => jobs_wait(&registry, &id, timeout, json),
+        JobsAction::Logs { id, lines } => jobs_logs(&registry, &id, lines),
         JobsAction::Watch {
             interval_ms,
             notify,
