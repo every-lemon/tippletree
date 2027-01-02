@@ -81,6 +81,7 @@ fn parse_range(raw: &str) -> Result<(usize, usize), String> {
 pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
     let raw_lines: Vec<&str> = text.lines().collect();
     let mut files = Vec::new();
+    let mut seen_paths: Vec<String> = Vec::new();
     let mut index = 0usize;
     while index < raw_lines.len() {
         let line = raw_lines[index];
@@ -158,6 +159,15 @@ pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
             }
             if hunks.is_empty() && old_path.is_some() && new_path.is_some() {
                 return Err("file section has no hunks".to_string());
+            }
+            let target = new_path.clone().or_else(|| old_path.clone());
+            if let Some(target) = target {
+                if seen_paths.contains(&target) {
+                    return Err(format!(
+                        "patch touches {target} more than once; split it into separate patches"
+                    ));
+                }
+                seen_paths.push(target);
             }
             files.push(PatchFile {
                 old_path,
@@ -524,6 +534,17 @@ mod tests {
         let patch = parse_patch("--- a/f.txt\n+++ b/f.txt\n@@ -9,0 +10,1 @@\n+X\n").unwrap();
         let error = apply_hunks("a\nb\n", &patch[0].hunks, false).unwrap_err();
         assert!(error.contains("hunk context not found"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_patch_that_touches_the_same_file_twice() {
+        let patch = "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n--- a/f.txt\n+++ b/f.txt\n@@ -2,1 +2,1 @@\n-b\n+B\n";
+        let error = match parse_patch(patch) {
+            Ok(_) => panic!("expected the duplicate path to be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.contains("f.txt"), "{error}");
+        assert!(error.contains("more than once"), "{error}");
     }
 
     #[test]
