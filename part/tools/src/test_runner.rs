@@ -586,6 +586,9 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
         }
     }
     if passed.is_none() && failures.is_empty() && failed == 0 {
+        if let Some(parsed) = parse_unittest(output) {
+            return parsed;
+        }
         return match pytest_collection_failure(output) {
             Some(failure) => ParsedTests {
                 passed: Some(0),
@@ -602,6 +605,112 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
         ignored: Some(ignored),
         failures,
     }
+}
+
+fn parse_unittest(output: &str) -> Option<ParsedTests> {
+    let mut ran: Option<usize> = None;
+    let mut failures = 0usize;
+    let mut errors = 0usize;
+    let mut skipped = 0usize;
+    let mut expected_failures = 0usize;
+    let mut saw_result = false;
+    let mut cases: Vec<TestFailure> = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Ran ") {
+            if ran.is_none() {
+                ran = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|value| value.parse::<usize>().ok());
+            }
+            continue;
+        }
+        if trimmed == "OK" || trimmed.starts_with("OK (") {
+            saw_result = true;
+            if let Some(inner) = trimmed
+                .strip_prefix("OK (")
+                .and_then(|v| v.strip_suffix(')'))
+            {
+                for part in inner.split(',') {
+                    if let Some((label, value)) = part.trim().split_once('=') {
+                        let count = value.trim().parse::<usize>().unwrap_or(0);
+                        if label.trim() == "skipped" {
+                            skipped += count;
+                        } else if label.trim() == "expected failures" {
+                            expected_failures += count;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if trimmed == "FAILED" || trimmed.starts_with("FAILED (") {
+            saw_result = true;
+            if let Some(inner) = trimmed
+                .strip_prefix("FAILED (")
+                .and_then(|v| v.strip_suffix(')'))
+            {
+                for part in inner.split(',') {
+                    if let Some((label, value)) = part.trim().split_once('=') {
+                        let count = value.trim().parse::<usize>().unwrap_or(0);
+                        match label.trim() {
+                            "failures" => failures += count,
+                            "errors" => errors += count,
+                            "skipped" => skipped += count,
+                            "expected failures" => expected_failures += count,
+                            "unexpected successes" => failures += count,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("FAIL: ")
+            .or_else(|| trimmed.strip_prefix("ERROR: "))
+        {
+            cases.push(TestFailure {
+                name: rest.trim().to_string(),
+                file: None,
+                line: None,
+                message: String::new(),
+            });
+        }
+        if let Some(current) = cases.last_mut() {
+            if current.file.is_none() {
+                if let Some(trace) = trimmed.strip_prefix("File \"") {
+                    if let Some((path, remainder)) = trace.split_once('"') {
+                        current.file = Some(path.to_string());
+                        current.line = remainder.split_once("line ").and_then(|(_, digits)| {
+                            digits
+                                .split(|ch: char| !ch.is_ascii_digit())
+                                .next()
+                                .and_then(|value| value.parse::<u32>().ok())
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if !saw_result {
+        return None;
+    }
+    let failed = failures + errors;
+    let total = ran.unwrap_or(failed + skipped + expected_failures);
+    let passed = total.saturating_sub(failed + skipped + expected_failures);
+    for case in cases.iter_mut() {
+        if case.message.is_empty() {
+            case.message = "unittest failure".to_string();
+        }
+    }
+    Some(ParsedTests {
+        passed: Some(passed),
+        failed,
+        ignored: Some(skipped),
+        failures: cases,
+    })
 }
 
 fn pytest_collection_failure(output: &str) -> Option<TestFailure> {
@@ -1110,6 +1219,42 @@ mod tests {
         assert_eq!(xfailed_only.failed, 0);
         assert_eq!(xfailed_only.passed, Some(0));
         assert_eq!(xfailed_only.ignored, Some(2));
+    }
+
+    #[test]
+    fn parses_unittest_failures_and_summaries() {
+        let failing = "F..\n======================================================================\nFAIL: test_add (tests.test_math.TestMath)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/work/tests/test_math.py\", line 12, in test_add\n    self.assertEqual(1, 2)\nAssertionError: 1 != 2\n\n----------------------------------------------------------------------\nRan 3 tests in 0.001s\n\nFAILED (failures=1)\n";
+        let parsed = parse_pytest(failing);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.passed, Some(2));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(
+            parsed.failures[0].name,
+            "test_add (tests.test_math.TestMath)"
+        );
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("/work/tests/test_math.py")
+        );
+        assert_eq!(parsed.failures[0].line, Some(12));
+
+        let errors = "E\n======================================================================\nERROR: setUpClass (tests.test_db.TestDb)\n----------------------------------------------------------------------\nRan 4 tests in 0.010s\n\nFAILED (errors=1)\n";
+        let parsed = parse_pytest(errors);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "setUpClass (tests.test_db.TestDb)");
+
+        let green = "....\n----------------------------------------------------------------------\nRan 4 tests in 0.002s\n\nOK\n";
+        let parsed = parse_pytest(green);
+        assert_eq!(parsed.failed, 0);
+        assert_eq!(parsed.passed, Some(4));
+        assert!(parsed.failures.is_empty());
+
+        let skipped = "ss..\n----------------------------------------------------------------------\nRan 4 tests in 0.002s\n\nOK (skipped=2)\n";
+        let parsed = parse_pytest(skipped);
+        assert_eq!(parsed.passed, Some(2));
+        assert_eq!(parsed.ignored, Some(2));
+        assert_eq!(parsed.failed, 0);
     }
 
     #[test]
