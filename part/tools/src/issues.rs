@@ -383,6 +383,14 @@ fn normalize_issue_id(id: &str) -> String {
     id.trim().trim_start_matches('#').to_string()
 }
 
+fn github_number(id: &str) -> Result<String, String> {
+    let number = github_number(id)?;
+    if number.is_empty() || !number.chars().all(|ch| ch.is_ascii_digit()) {
+        return Err(format!("invalid GitHub issue number `{id}`"));
+    }
+    Ok(number)
+}
+
 pub fn format_issue_list(issues: &[IssueSummary]) -> String {
     if issues.is_empty() {
         return "no issues found\n".to_string();
@@ -568,10 +576,7 @@ async fn github_show(
     options: &IssueTrackerOptions,
 ) -> Result<IssueDetail, String> {
     let repo = resolve_repo(cwd, options)?;
-    let number = normalize_issue_id(id);
-    if number.is_empty() {
-        return Err("issue number is required".to_string());
-    }
+    let number = github_number(id)?;
     if gh_authenticated(cwd) {
         let output = gh_ok(
             cwd,
@@ -783,7 +788,7 @@ async fn github_comment(
     options: &IssueTrackerOptions,
 ) -> Result<String, String> {
     let repo = resolve_repo(cwd, options)?;
-    let number = normalize_issue_id(id);
+    let number = github_number(id)?;
     if gh_authenticated(cwd) {
         gh_ok(
             cwd,
@@ -823,7 +828,7 @@ async fn github_close(
     options: &IssueTrackerOptions,
 ) -> Result<String, String> {
     let repo = resolve_repo(cwd, options)?;
-    let number = normalize_issue_id(id);
+    let number = github_number(id)?;
     if gh_authenticated(cwd) {
         gh_ok(cwd, &["issue", "close", &number, "--repo", &repo])?;
         return Ok(format!("closed issue #{number}"));
@@ -852,7 +857,7 @@ pub async fn label_issue(
         return Err("labels for Linear issues are managed in Linear's workflows".to_string());
     }
     let repo = resolve_repo(cwd, options)?;
-    let number = normalize_issue_id(id);
+    let number = github_number(id)?;
     let labels: Vec<String> = labels
         .iter()
         .map(|label| label.trim().to_string())
@@ -901,7 +906,7 @@ pub async fn assign_issue(
         return Err("assignees for Linear issues are managed in Linear's UI".to_string());
     }
     let repo = resolve_repo(cwd, options)?;
-    let number = normalize_issue_id(id);
+    let number = github_number(id)?;
     let assignee = assignee.trim().trim_start_matches('@');
     if assignee.is_empty() {
         return Err("assignee is required".to_string());
@@ -1210,6 +1215,17 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn github_issue_numbers_must_be_digits() {
+        assert_eq!(github_number("42").unwrap(), "42");
+        assert_eq!(github_number("#42").unwrap(), "42");
+        assert!(github_number("").is_err());
+        assert!(github_number("#").is_err());
+        assert!(github_number("-1").is_err());
+        assert!(github_number("12abc").is_err());
+        assert!(github_number("1/comments").is_err());
+    }
 
     fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()
