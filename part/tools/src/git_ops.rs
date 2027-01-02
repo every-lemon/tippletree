@@ -605,6 +605,24 @@ pub fn discard_paths(cwd: &Path, paths: &[String]) -> Result<String, String> {
     if paths.is_empty() {
         return Err("no paths given".to_string());
     }
+    let root = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    for path in paths {
+        let candidate = Path::new(path);
+        if candidate.is_absolute()
+            || candidate
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            return Err(format!("path must stay inside the workspace: {path}"));
+        }
+        let full = cwd.join(candidate);
+        let parent = full.parent().unwrap_or(cwd);
+        if let Ok(parent) = std::fs::canonicalize(parent) {
+            if !parent.starts_with(&root) {
+                return Err(format!("path must stay inside the workspace: {path}"));
+            }
+        }
+    }
     for path in paths {
         let full = cwd.join(path);
         let tracked = Command::new("git")
@@ -840,6 +858,33 @@ pub fn mark_resolved(cwd: &Path, path: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discard_refuses_paths_outside_the_workspace() {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-discard-scope-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let outside = root.join("outside.txt");
+        std::fs::write(&outside, "keep\n").unwrap();
+        let error = discard_paths(&repo, &["../outside.txt".to_string()]).unwrap_err();
+        assert!(error.contains("inside the workspace"), "{error}");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep\n");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&root, repo.join("linked")).unwrap();
+            let error = discard_paths(&repo, &["linked/outside.txt".to_string()]).unwrap_err();
+            assert!(error.contains("inside the workspace"), "{error}");
+            assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep\n");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn parses_porcelain_categories_and_renames() {

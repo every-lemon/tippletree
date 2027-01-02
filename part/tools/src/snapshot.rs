@@ -180,6 +180,14 @@ impl SnapshotStore {
         for relative in &snapshot_files {
             let source = files_dir.join(relative);
             let target = workspace.join(relative);
+            if let Ok(meta) = fs::symlink_metadata(&target) {
+                if meta.file_type().is_symlink() {
+                    return Err(format!(
+                        "cannot restore {}: target is a symlink",
+                        relative.display()
+                    ));
+                }
+            }
             let same = match (fs::read(&source), fs::read(&target)) {
                 (Ok(left), Ok(right)) => left == right,
                 _ => false,
@@ -189,6 +197,14 @@ impl SnapshotStore {
             }
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|err| format!("snapshot io error: {err}"))?;
+                let root = fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+                let resolved = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+                if !resolved.starts_with(&root) {
+                    return Err(format!(
+                        "cannot restore {}: target is outside the workspace",
+                        relative.display()
+                    ));
+                }
             }
             fs::copy(&source, &target).map_err(|err| format!("snapshot io error: {err}"))?;
             restored.push(relative.to_string_lossy().to_string());
@@ -396,6 +412,27 @@ mod tests {
         let meta = store.create(&workspace, "limited", None, &limits).unwrap();
         assert_eq!(meta.file_count, 1);
         assert!(meta.truncated);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_refuses_a_symlinked_target() {
+        let base = temp_dir("snapshot-symlink");
+        let workspace = base.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("notes.txt"), "original\n").unwrap();
+        let store = SnapshotStore::new(base.join("snapshots"));
+        let meta = store
+            .create(&workspace, "before", None, &SnapshotLimits::default())
+            .unwrap();
+        let outside = base.join("outside.txt");
+        fs::write(&outside, "keep\n").unwrap();
+        fs::remove_file(workspace.join("notes.txt")).unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join("notes.txt")).unwrap();
+        let error = store.restore(&meta.id, &workspace).unwrap_err();
+        assert!(error.contains("symlink"), "{error}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep\n");
         let _ = fs::remove_dir_all(&base);
     }
 
