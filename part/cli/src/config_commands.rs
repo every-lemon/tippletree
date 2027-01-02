@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use glob::Pattern;
-use tipple_config::{profiles, Config, LspServerConfig, Permission, CONFIG_VERSION};
+use tipple_config::{
+    profiles, Config, LspServerConfig, Permission, ProviderConfig, CONFIG_VERSION,
+};
 use tipple_tui::fileopen::EditorCommand;
 use tipple_tui::keymap::{preset, Chord, Keymap, ACTIONS, PRESETS};
 
@@ -538,6 +540,22 @@ pub fn validate_config(
             issues.push(ConfigIssue::error(
                 format!("{key}.timeout"),
                 "hook timeout must be at least 1 ms",
+            ));
+        }
+    }
+
+    for (name, provider) in &config.providers {
+        let api = provider.api.trim();
+        if api.is_empty() {
+            continue;
+        }
+        if !matches!(
+            api.to_ascii_lowercase().as_str(),
+            "chat" | "chat_completions" | "responses"
+        ) {
+            issues.push(ConfigIssue::error(
+                format!("providers.{name}.api"),
+                format!("unknown api mode `{api}` (use chat or responses)"),
             ));
         }
     }
@@ -2530,6 +2548,36 @@ mod tests {
         );
         assert!(!joined.contains("lsp.servers[3]"), "{joined}");
         assert!(!joined.contains("lsp.servers[0].extensions"), "{joined}");
+    }
+
+    #[test]
+    fn validation_rejects_unknown_provider_api_modes() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "openai".to_string(),
+            ProviderConfig {
+                api: "respones".to_string(),
+                ..Default::default()
+            },
+        );
+        config.providers.insert(
+            "fast".to_string(),
+            ProviderConfig {
+                api: "responses".to_string(),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: providers.openai.api: unknown api mode `respones`"),
+            "{joined}"
+        );
+        assert!(!joined.contains("providers.fast.api"), "{joined}");
     }
 
     #[test]
