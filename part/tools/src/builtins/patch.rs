@@ -114,6 +114,13 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
                     conflicts.push(format!("{old_path}: {message}"));
                 }
             }
+            if let Some(content) = existing.as_deref() {
+                if !file.hunks.is_empty() {
+                    if let Err(message) = apply_hunks(content, &file.hunks, false) {
+                        conflicts.push(format!("{old_path}: {message}"));
+                    }
+                }
+            }
             let before = existing.clone();
             Ok(FileChange {
                 action: "delete",
@@ -568,6 +575,26 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("three.txt")).unwrap(),
             "other\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_delete_with_unmatched_hunk_keeps_the_file() {
+        let dir = temp_dir("delete-conflict");
+        fs::write(dir.join("gone.txt"), "actual\n").unwrap();
+        let patch = "--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("gone.txt"));
+        assert!(output.content.contains("hunk context not found"));
+        assert_eq!(
+            fs::read_to_string(dir.join("gone.txt")).unwrap(),
+            "actual\n"
         );
         let _ = fs::remove_dir_all(&dir);
     }
