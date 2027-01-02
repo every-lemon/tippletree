@@ -190,6 +190,7 @@ impl PluginManifest {
             if !script.is_file() {
                 continue;
             }
+            let script = std::fs::canonicalize(&script).unwrap_or(script);
             let mut command = shell_quote(&script.display().to_string());
             for arg in &hook.args {
                 command.push(' ');
@@ -378,6 +379,35 @@ mod tests {
         assert!(entries[0].command.contains("it'\\''s fine"));
         fs::remove_file(&script).unwrap();
         assert!(manifest.hook_entries(&dir.path).is_empty());
+    }
+
+    #[test]
+    fn resolves_hooks_from_a_relative_plugin_dir_to_absolute_paths() {
+        let manifest = PluginManifest::parse(
+            "name = \"deploy-kit\"\nversion = \"0.2.0\"\n\n[[hooks]]\nevent = \"agent_stop\"\ncommand = \"hooks/stop.sh\"\ntimeout = 500\n",
+        )
+        .unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let name = format!(
+            ".tipple-plugins-rel-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let dir = cwd.join(&name);
+        fs::create_dir_all(dir.join("hooks")).unwrap();
+        let script = dir.join("hooks").join("stop.sh");
+        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        let entries = manifest.hook_entries(Path::new(&name));
+        assert_eq!(entries.len(), 1);
+        let absolute = fs::canonicalize(&script).unwrap();
+        assert_eq!(
+            entries[0].command,
+            shell_quote(&absolute.display().to_string())
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
