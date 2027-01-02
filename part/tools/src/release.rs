@@ -521,6 +521,12 @@ fn latest_tag(dir: &Path) -> Result<Option<String>, String> {
 }
 
 pub fn apply_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleaseOutcome, String> {
+    if options.tag && !options.commit {
+        return Err(
+            "cannot tag a release without committing it; pass --no-tag or drop --no-commit"
+                .to_string(),
+        );
+    }
     if !options.allow_dirty {
         let status = git_ops::run_git(dir, &["status", "--porcelain"])?;
         if !status.trim().is_empty() {
@@ -956,6 +962,45 @@ mod tests {
             changelog,
             "# Changelog\n\n## 0.0.2 (2027-01-01)\n\n### Fixed\n\n- Flaky parser\n\n## 0.0.1\n\nFirst release.\n"
         );
+    }
+
+    #[test]
+    fn refuses_to_tag_a_release_it_did_not_commit() {
+        let dir = temp_dir("release-no-commit-tag");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST).unwrap();
+        std::fs::write(
+            dir.join("CHANGELOG.md"),
+            "# Changelog\n\n## 0.0.1\n\nFirst release.\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.1"]);
+        commit(&dir, "a.txt", "Fixed for flaky parser");
+
+        let options = ReleaseOptions {
+            bump: Some(VersionBump::Patch),
+            date: Some("2027-01-01".into()),
+            from: Some("v0.0.1".into()),
+            commit: false,
+            tag: true,
+            ..ReleaseOptions::default()
+        };
+        let error = apply_release(&dir, &options).unwrap_err();
+        assert!(error.contains("cannot tag a release without committing it"));
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("version = \"0.0.1\""));
+        let tags = git_ops::run_git(&dir, &["tag", "--list"]).unwrap();
+        assert!(!tags.contains("v0.0.2"), "{tags}");
+
+        let untagged = ReleaseOptions {
+            tag: false,
+            ..options
+        };
+        let outcome = apply_release(&dir, &untagged).unwrap();
+        assert!(!outcome.tag_created);
+        assert!(outcome.commit.is_none());
     }
 
     #[test]
