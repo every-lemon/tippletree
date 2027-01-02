@@ -78,6 +78,7 @@ messages on the same stdio/duplex framing and exposes:
 | `GET /ui` | public shell | Serve the embedded client; login page when no token is stored |
 | `GET /` | public | Redirect to `/ui` |
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
+| `GET /api/health` | required | Name, version, and default provider/model snapshot, without the live job and task counts that `GET /api/status` adds |
 | `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server; a body that is not a JSON object returns `400` |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
 | `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}`; a missing `id` returns `400` |

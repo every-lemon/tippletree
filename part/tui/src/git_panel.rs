@@ -169,14 +169,43 @@ pub fn execute_git_action(cwd: &Path, action: &GitAction) -> Result<String, Stri
     }
 }
 
+fn tokenize_command(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut started = false;
+    for ch in raw.chars() {
+        match quote {
+            Some(active) if ch == active => quote = None,
+            Some(_) => current.push(ch),
+            None => match ch {
+                '"' | '\'' => {
+                    quote = Some(ch);
+                    started = true;
+                }
+                ch if ch.is_whitespace() => {
+                    if started {
+                        tokens.push(std::mem::take(&mut current));
+                        started = false;
+                    }
+                }
+                ch => {
+                    current.push(ch);
+                    started = true;
+                }
+            },
+        }
+    }
+    if started {
+        tokens.push(current);
+    }
+    tokens
+}
+
 pub fn run_git_command(cwd: &Path, raw: &str) -> Result<String, String> {
-    let tokens: Vec<&str> = raw.split_whitespace().collect();
-    let command = tokens.first().copied().unwrap_or("status");
-    let rest: Vec<String> = tokens
-        .iter()
-        .skip(1)
-        .map(|value| value.to_string())
-        .collect();
+    let tokens = tokenize_command(raw);
+    let command = tokens.first().map(String::as_str).unwrap_or("status");
+    let rest: Vec<String> = tokens.iter().skip(1).cloned().collect();
     let sanitized: Vec<String> = rest
         .iter()
         .filter(|value| *value != "--yes")
@@ -367,6 +396,18 @@ mod tests {
         assert!(panel.status.is_some());
         assert!(execute_git_action(&dir, &GitAction::Conflicts).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quoted_command_arguments_keep_spaces() {
+        assert_eq!(
+            tokenize_command("commit -m \"fixed quoted message\""),
+            vec!["commit", "-m", "fixed quoted message"]
+        );
+        assert_eq!(
+            tokenize_command("stage 'file name.txt'"),
+            vec!["stage", "file name.txt"]
+        );
     }
 
     #[test]
