@@ -195,6 +195,7 @@ impl SnapshotStore {
             if same {
                 continue;
             }
+            let content = fs::read(&source).map_err(|err| format!("snapshot io error: {err}"))?;
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|err| format!("snapshot io error: {err}"))?;
                 let root = fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
@@ -206,7 +207,8 @@ impl SnapshotStore {
                     ));
                 }
             }
-            fs::copy(&source, &target).map_err(|err| format!("snapshot io error: {err}"))?;
+            tipple_sandbox::write_file_no_follow(&target, &content)
+                .map_err(|err| format!("snapshot io error: {err}"))?;
             restored.push(relative.to_string_lossy().to_string());
         }
         prune_empty_dirs(workspace, workspace);
@@ -391,6 +393,28 @@ mod tests {
         assert!(!workspace.join("new.txt").exists());
         store.delete(&meta.id).unwrap();
         assert!(store.list().is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_refuses_to_write_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let base = temp_dir("snapshot-symlink");
+        let workspace = base.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("notes.txt"), "original\n").unwrap();
+        let store = SnapshotStore::new(base.join("snapshots"));
+        let meta = store
+            .create(&workspace, "before", None, &SnapshotLimits::default())
+            .unwrap();
+        let outside = base.join("outside.txt");
+        fs::write(&outside, "untouched\n").unwrap();
+        fs::remove_file(workspace.join("notes.txt")).unwrap();
+        symlink(&outside, workspace.join("notes.txt")).unwrap();
+        let error = store.restore(&meta.id, &workspace).unwrap_err();
+        assert!(error.contains("snapshot io error"), "{error}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched\n");
         let _ = fs::remove_dir_all(&base);
     }
 
