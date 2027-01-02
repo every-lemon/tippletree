@@ -8,6 +8,7 @@ First release of Tipple, a terminal coding agent.
 - `tipple update` no longer picks an archive it cannot unpack: a `.tar.xz`, `.tar.bz2`, `.tar.zst`, or `.7z` asset (and its
   `.sha256`) is skipped when choosing the download, and `extract_binary` fails with a named error instead of staging the
   compressed file as the executable.
+- The dashboard header now reports the full count of in-window sessions instead of the capped number of session rows shown in the table.
 - `tipple config list` and `config list --json` now only redact string secrets: settings whose key merely contains `secret` keep their real values, so boolean flags such as `commit.allow_secrets` and lists such as `safeguard.egress.secret_patterns` print as `true`/`false` or a list instead of `<redacted>`.
 - `tipple http run --allow-private` now also permits redirects to local and private hosts; the opt-in reached the first URL but not the redirect policy, so a local saved request that bounced to another local path failed with a blocked-host error.
 - Running a saved HTTP request with a run-time `body`, `json`, or `form` in the `http_request` tool now replaces the saved request's body kind instead of failing with `send only one of json, form, or body`.
