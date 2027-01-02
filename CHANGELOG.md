@@ -46,6 +46,10 @@ command they wrap; `xargs` always asks.
   apply to it, so those tools can no longer run an arbitrary command past the
   approval gate.
 
+- `tipple dashboard` and its HTML report now list only sessions whose working
+  directory is inside one of the reported workspaces, so a single-repository
+  dashboard no longer pulls in the newest sessions from unrelated repositories
+  on the machine.
 - Dashboard HTML escapes everything it renders from a report: a dependency
   lockfile path or a coverage tool name containing `<`, `>` or `&` is written
   as escaped text instead of markup, so a repository path can no longer inject
