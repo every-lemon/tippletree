@@ -449,6 +449,22 @@ pub fn validate_config(
         }
     }
 
+    for (index, hook) in config.hooks.entries.iter().enumerate() {
+        let key = format!("hooks.entries[{index}]");
+        if hook.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "hook command must not be empty",
+            ));
+        }
+        if hook.timeout == 0 {
+            issues.push(ConfigIssue::error(
+                format!("{key}.timeout"),
+                "hook timeout must be at least 1 ms",
+            ));
+        }
+    }
+
     for (name, server) in &config.mcp.servers {
         if name.trim().is_empty() {
             issues.push(ConfigIssue::error(
@@ -1679,7 +1695,7 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tipple_config::McpServerConfig;
+    use tipple_config::{HookEntry, HookEvent, McpServerConfig};
     use tipple_provider::known_providers;
 
     const THEMES: &[&str] = &[
@@ -1846,6 +1862,44 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_hooks_entries() {
+        let mut config = Config::default();
+        config.hooks.entries.push(HookEntry {
+            event: HookEvent::PreToolUse,
+            matcher: "*".to_string(),
+            command: "   ".to_string(),
+            timeout: 250,
+        });
+        config.hooks.entries.push(HookEntry {
+            event: HookEvent::AgentStop,
+            matcher: String::new(),
+            command: "true".to_string(),
+            timeout: 0,
+        });
+        config.hooks.entries.push(HookEntry {
+            event: HookEvent::PostToolUse,
+            matcher: String::new(),
+            command: "true".to_string(),
+            timeout: 1_000,
+        });
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: hooks.entries[0].command: hook command must not be empty"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: hooks.entries[1].timeout: hook timeout must be at least 1 ms"),
+            "{joined}"
+        );
+        assert!(!joined.contains("hooks.entries[2]"), "{joined}");
     }
 
     #[test]

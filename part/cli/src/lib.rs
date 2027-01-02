@@ -2933,6 +2933,11 @@ pub struct WatchArgs {
     pub max_runs: usize,
     #[arg(long, help = "Clear the screen before each run")]
     pub clear: bool,
+    #[arg(
+        long,
+        help = "Send a terminal notification when a run or the watch finishes"
+    )]
+    pub notify: bool,
 }
 
 #[derive(Args, Debug)]

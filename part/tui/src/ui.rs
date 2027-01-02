@@ -626,7 +626,11 @@ fn message_lines(
                 };
                 lines.push(header);
                 if expanded {
-                    let body = wrap_maybe(text, width.saturating_sub(4).max(8), state.wrap);
+                    let body = wrap_maybe(
+                        text,
+                        width.saturating_sub(indent.chars().count() + 4).max(8),
+                        state.wrap,
+                    );
                     for text_line in body {
                         lines.push(Line::from(vec![
                             Span::raw(indent.clone()),
@@ -916,7 +920,11 @@ fn tool_lines(
                 }
                 crate::diagnostics::DiagnosticLineKind::Plain => Style::default().fg(theme.muted),
             };
-            for wrapped in wrap_maybe(&raw, width.saturating_sub(4).max(8), state.wrap) {
+            for wrapped in wrap_maybe(
+                &raw,
+                width.saturating_sub(indent.chars().count() + 4).max(8),
+                state.wrap,
+            ) {
                 out.push(Line::from(vec![
                     Span::raw(indent.to_string()),
                     Span::styled("  │ ", Style::default().fg(theme.muted)),
@@ -926,7 +934,11 @@ fn tool_lines(
         }
     } else if expanded && !call.output.is_empty() {
         for raw in call.output.lines() {
-            for wrapped in wrap_maybe(raw, width.saturating_sub(4).max(8), state.wrap) {
+            for wrapped in wrap_maybe(
+                raw,
+                width.saturating_sub(indent.chars().count() + 4).max(8),
+                state.wrap,
+            ) {
                 out.push(Line::from(vec![
                     Span::raw(indent.to_string()),
                     Span::styled("  └ ", Style::default().fg(theme.muted)),
@@ -5164,6 +5176,32 @@ mod tests {
         state.apply(Event::App(AppEvent::Delta(long)));
         let text = render(&mut state, 70, 30);
         assert!(text.contains("TAILMARKER"));
+    }
+
+    #[test]
+    fn expanded_tool_output_wraps_inside_the_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.wrap = true;
+        state.tools_expanded = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "bash".to_string(),
+            summary: "cargo test".to_string(),
+        }));
+        let output = "word ".repeat(40) + "TAILMARKER";
+        state.apply(Event::App(AppEvent::ToolCallProgress(output)));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        let text = render(&mut state, 80, 30);
+        let marker_lines: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("TAILMARKER"))
+            .collect();
+        assert!(!marker_lines.is_empty(), "tool output missing: {text}");
+        assert!(
+            marker_lines.iter().all(|line| !line.contains('…')),
+            "tool output truncated: {text}"
+        );
     }
 
     #[test]

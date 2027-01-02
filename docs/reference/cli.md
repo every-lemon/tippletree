@@ -1678,6 +1678,7 @@ Re-run a failing command and auto-fix until it passes
 | `--poll-ms <POLL_MS>` | Filesystem poll interval in milliseconds | `250` |
 | `--max-runs <MAX_RUNS>` | Stop after this many runs (0 = unlimited) | `0` |
 | `--clear` | Clear the screen before each run |  |
+| `--notify` | Send a terminal notification when a run or the watch finishes |  |
 
 ## `tipple swarm`
 

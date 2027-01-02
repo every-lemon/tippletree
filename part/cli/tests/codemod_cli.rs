@@ -244,3 +244,61 @@ fn codemod_leaves_strings_comments_and_prose_untouched() {
         "# old_api in a comment\nlabel = 'old_api'\ndef new_api():\n    return 'old_api'\n"
     );
 }
+
+#[test]
+fn codemod_renames_go_struct_fields_and_selectors() {
+    let root = temp_root("go-fields");
+    let project = root.join("project");
+    fs::write(
+        project.join("user.go"),
+        "package main\n\ntype User struct {\n\told_field int\n}\n\nfunc f(u User) int {\n\t_ = User{old_field: 1}\n\treturn u.old_field\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_field",
+            "--arg",
+            "to=new_field",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("user.go")).unwrap(),
+        "package main\n\ntype User struct {\n\tnew_field int\n}\n\nfunc f(u User) int {\n\t_ = User{new_field: 1}\n\treturn u.new_field\n}\n"
+    );
+}
+
+#[test]
+fn codemod_renames_typescript_properties_and_shorthand() {
+    let root = temp_root("ts-properties");
+    let project = root.join("project");
+    fs::write(
+        project.join("shape.ts"),
+        "class C {\n    old_api() {}\n}\nconst obj = { old_api: 1 };\nconst bare = obj.old_api;\nconst shorthand = { old_api };\nconst { old_api } = obj;\ninterface Shape {\n    old_api: string;\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_api",
+            "--arg",
+            "to=new_api",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("shape.ts")).unwrap(),
+        "class C {\n    new_api() {}\n}\nconst obj = { new_api: 1 };\nconst bare = obj.new_api;\nconst shorthand = { new_api };\nconst { new_api } = obj;\ninterface Shape {\n    new_api: string;\n}\n"
+    );
+}

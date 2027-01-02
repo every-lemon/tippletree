@@ -4,6 +4,18 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+- Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
+- A model-supplied `command` override passed to `lint`, `coverage`,
+  `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
+  command: `[policy]` `exec` rules and safe mode's network and install denial
+  apply to it, so those tools can no longer run an arbitrary command past the
+  approval gate.
+
+- Dashboard HTML escapes everything it renders from a report: a dependency
+  lockfile path or a coverage tool name containing `<`, `>` or `&` is written
+  as escaped text instead of markup, so a repository path can no longer inject
+  HTML into `tipple dashboard serve` or `tipple health --html`.
 The tool-call audit log is now hash-chained: each entry carries the previous
 entry's hash and its own SHA-256 over the entry fields, so a rewritten or
 deleted line is detected. `tipple audit-log` reports the first broken line and
@@ -101,6 +113,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- HTTP auth headers replace case-variant duplicates: when a request sets both a
+  header in `headers` and `auth` for the same name with different casing (for
+  example `authorization` plus bearer auth, or `x-api-key` plus header auth),
+  the auth value replaces the header instead of sending two of them.
 - Saved HTTP requests are found from subdirectories: the project directory
   `.tippletree/http-requests/` is now located by walking up from the working
   directory, so `tipple http list|show|run` and the `http_request` tool see
@@ -116,6 +132,7 @@ approval gate.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- Crash report log tail is read bounded: the panic hook seeks to the last 8 KB of the log file instead of reading the whole file into memory, so a large log (for example a `[general] log_file` pointing at a multi-gigabyte file) can no longer stall or exhaust memory while a crash report is being written.
 - Crash report retention: writing a new panic report prunes older `crash-*.log` files so only the newest 20 are kept; `tipple crash-report --list` shows the newest first.
 - `tipple crash-report`: prints the last panic report written under `<state dir>/logs/crash-*.log`, with `--path` for just the file path, `--list [--limit N]` for recent reports newest first, and `--json` for the report with its path and size; it exits 1 with `no crash report found` when there is none.
 - Crash reports carry a redacted backtrace: the panic hook captures a backtrace into the `crash-<timestamp>.log` report, and the report is scrubbed before writing — known provider keys and `Bearer` tokens, `ghp_`/`sk-`/`AKIA`/`xoxb-`-shaped tokens, `NAME=value` environment assignments (value replaced with `[REDACTED]`), and absolute paths outside the current workspace (replaced with `[path]`), including the message printed on stderr.
@@ -624,6 +641,7 @@ approval gate.
 
 ### TUI
 
+- Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
 - Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.
 - Session picker rows truncate long session titles and metadata with an ellipsis inside the overlay border instead of overflowing or clipping.
 - Up/Down composer cursor movement across multi-line input now targets display columns, so wide glyphs land on the matching visual column.

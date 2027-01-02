@@ -4,6 +4,17 @@ use tipple_provider::enrich_model;
 
 pub const DEFAULT_MAX_TURNS: usize = 25;
 
+pub fn effective_safeguard_config(
+    configured: &tipple_config::SafeguardConfig,
+    loaded: &tipple_config::SafeguardConfig,
+) -> tipple_config::SafeguardConfig {
+    if *configured == tipple_config::SafeguardConfig::default() {
+        loaded.clone()
+    } else {
+        configured.clone()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LoopConfig {
     pub model: String,
@@ -512,6 +523,24 @@ mod tests {
             .as_ref()
             .unwrap()
             .ends_with("tool-calls.jsonl"));
+    }
+
+    #[test]
+    fn effective_safeguard_config_uses_loaded_mode_for_default_config() {
+        let configured = tipple_config::SafeguardConfig::default();
+        let loaded = tipple_config::SafeguardConfig {
+            mode: "strict".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            effective_safeguard_config(&configured, &loaded).mode,
+            "strict"
+        );
+        let custom = tipple_config::SafeguardConfig {
+            mode: "off".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(effective_safeguard_config(&custom, &loaded).mode, "off");
     }
 
     #[test]

@@ -549,6 +549,26 @@ fn session_id_from_response(value: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+fn resolve_task_cwd(cwd: Option<&str>) -> Result<String, String> {
+    let root = std::env::current_dir()
+        .and_then(|path| path.canonicalize())
+        .map_err(|_| "workspace root is unavailable".to_string())?;
+    let requested = match cwd {
+        Some(value) if !value.trim().is_empty() => std::path::PathBuf::from(value),
+        _ => root.clone(),
+    };
+    let resolved = requested
+        .canonicalize()
+        .map_err(|_| "cwd does not exist".to_string())?;
+    if !resolved.is_dir() {
+        return Err("cwd is not a directory".to_string());
+    }
+    if !resolved.starts_with(&root) {
+        return Err("cwd must be inside the workspace root".to_string());
+    }
+    Ok(resolved.to_string_lossy().into_owned())
+}
+
 async fn run_headless_task(
     task_id: String,
     tasks: Arc<Mutex<TaskStore>>,
@@ -1273,8 +1293,13 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
                 )
                 .await;
             }
-            let cwd = body.get("cwd").and_then(Value::as_str).map(str::to_string);
-            return match bridge.enqueue_task(prompt, cwd) {
+            let cwd = match resolve_task_cwd(body.get("cwd").and_then(Value::as_str)) {
+                Ok(cwd) => cwd,
+                Err(error) => {
+                    return write_json(&mut writer, 400, json!({"error": error})).await;
+                }
+            };
+            return match bridge.enqueue_task(prompt, Some(cwd)) {
                 Some(task) => write_json(&mut writer, 202, json!(task)).await,
                 None => write_json(
                     &mut writer,
@@ -2222,12 +2247,41 @@ mod tests {
         )
         .await;
         assert_eq!(status, 400);
+        let parent = std::env::current_dir()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let outside = json!({"prompt": "escape", "cwd": parent}).to_string();
         let (status, body, _) = http_request(
             handle.addr,
             "POST",
             "/tasks",
             Some("test-token"),
-            Some(r#"{"prompt":"hello headless","cwd":"/tmp"}"#),
+            Some(&outside),
+        )
+        .await;
+        assert_eq!(status, 400);
+        assert!(body.contains("workspace root"));
+        let missing = json!({"prompt": "missing", "cwd": "does-not-exist-xyz"}).to_string();
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(&missing),
+        )
+        .await;
+        assert_eq!(status, 400);
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"hello headless","cwd":"."}"#),
         )
         .await;
         assert_eq!(status, 202);
