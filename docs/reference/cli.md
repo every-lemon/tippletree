@@ -1339,6 +1339,16 @@ Search the plugin marketplace index
 | `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
 | `--json` | Print the matching entries as JSON |  |
 
+### `tipple plugins verify`
+
+Verify marketplace index signatures
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
+| `--public-key <PUBLIC_KEY>` | Ed25519 public key in hex (overrides [marketplace] public_key) |  |
+| `--json` | Print the verification result as JSON |  |
+
 ### `tipple plugins update`
 
 Update installed plugins from the marketplace index
@@ -1785,6 +1795,17 @@ Map a stack trace or CI log back to source files and likely culprits
 | `--context <CONTEXT>` | Lines of source context around each frame | `3` |
 | `--top <TOP>` | Maximum culprits to rank | `3` |
 | `--json` | Emit the report as JSON |  |
+
+## `tipple crash-report`
+
+Show, locate, or list the local crash reports written on panic
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--path` | Print the path of the last crash report instead of its contents |  |
+| `--list` | List recent crash reports newest first instead of printing one |  |
+| `--limit <LIMIT>` | How many reports --list shows | `5` |
+| `--json` | Emit the report or the listing as JSON |  |
 
 ## `tipple safeguard`
 

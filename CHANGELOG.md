@@ -4,6 +4,14 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Knowledge store writes are locked and atomic: `KnowledgeStore::add`,
+  `remove`, and `ingest_docs` take a per-file lock and replace `knowledge.json`
+  through a temp-file rename, so concurrent writers no longer drop entries and
+  a reader never sees a half-written file.
+
+- Memory writes keep hand-written content: lines in `memory.md` that are not
+  `- ` bullets (headings, notes) are preserved on the next add or remove
+  instead of being dropped by the rewrite.
 - Patch policy rules no longer skip an `ask` decision when a patch touches one allowed path and one path with an `ask` rule; the tool now requires confirmation as expected.
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved
@@ -86,6 +94,7 @@ First release of TippleTree, a terminal coding agent.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- `tipple crash-report`: prints the last panic report written under `<state dir>/logs/crash-*.log`, with `--path` for just the file path, `--list [--limit N]` for recent reports newest first, and `--json` for the report with its path and size; it exits 1 with `no crash report found` when there is none.
 - Crash reports carry a redacted backtrace: the panic hook captures a backtrace into the `crash-<timestamp>.log` report, and the report is scrubbed before writing — known provider keys and `Bearer` tokens, `ghp_`/`sk-`/`AKIA`/`xoxb-`-shaped tokens, `NAME=value` environment assignments (value replaced with `[REDACTED]`), and absolute paths outside the current workspace (replaced with `[path]`), including the message printed on stderr.
 - Background job restart recovery: a job record keeps the wrapper's process start time (`/proc/<pid>/stat` on Linux), so after a restart a recycled pid is no longer mistaken for the job — `tipple jobs list` and `get` reconcile it to `lost` instead of reporting it `running` forever; records without the field keep the old pid-only check.
 - Usage ledger appends are crash-safe: `UsageLedger::record` starts the file on a fresh line when a crash left a partial trailing record, so the new usage entry parses instead of being glued to the broken line and dropped, and malformed or partial lines are still skipped when reading.
@@ -114,6 +123,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 - Session files migrate on open: loading a session written before the schema `version` field (or at an older version) rewrites its header to the current version atomically, keeping every message and event line; if the file cannot be rewritten the session still loads.
+- Persistent shell `cwd` overrides fail cleanly: a `cwd` that does not exist now exits with status 2 and skips the command instead of warning and running it in the previous directory, and the session stays usable afterward.
 - Session file schema version: the session header line now records a `version` (current 2), and files written before the field existed load as version 1, exposed as `SessionState.schema_version`; documented in docs/configuration.md.
 - `grep` with an explicit file `path` now reports the file relative to the working directory and applies the `glob` filter to it, so `path: "src/main.rs", glob: "*.rs"` matches as expected instead of comparing the filter against an absolute path.
 - Anthropic export keeps thinking signatures: `tipple sessions export --format anthropic` now writes the `signature` of each thinking block, so re-importing the export restores the block the Anthropic API expects instead of a signature-less copy.
