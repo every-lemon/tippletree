@@ -224,6 +224,13 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         "window_days": options.days,
         "workspaces": reports,
         "sessions": session_rows,
+        "session_total": scoped_session_rows(
+            &summaries,
+            &usage_by_session,
+            &reported,
+            usize::MAX,
+        )
+        .len(),
     })
 }
 
@@ -310,10 +317,13 @@ pub fn format_dashboard(value: &Value) -> String {
         .get("window_days")
         .and_then(Value::as_u64)
         .unwrap_or(90);
+    let session_total = value
+        .get("session_total")
+        .and_then(Value::as_u64)
+        .unwrap_or(sessions.len() as u64);
     let mut lines = vec![format!(
-        "Workspace dashboard ({} workspaces, {} sessions, last {days} days)",
-        workspaces.len(),
-        sessions.len()
+        "Workspace dashboard ({} workspaces, {session_total} sessions, last {days} days)",
+        workspaces.len()
     )];
     for report in &workspaces {
         let repo = report.get("repo").and_then(Value::as_str).unwrap_or("repo");
@@ -518,6 +528,32 @@ mod tests {
         assert!(html.contains("<!doctype html>"));
         assert!(html.contains("Recent sessions"));
         assert!(html.contains("Fix parser"));
+    }
+
+    #[test]
+    fn dashboard_header_reports_the_full_session_total_not_the_table_rows() {
+        let value = json!({
+            "generated_at_ms": 1_700_000_000_000u64,
+            "window_days": 90,
+            "workspaces": [sample_report()],
+            "sessions": [{
+                "id": "abc123",
+                "title": "Fix parser",
+                "cwd": "/tmp/demo",
+                "model": "claude",
+                "messages": 6,
+                "updated_at_ms": 1_700_000_000_000u64,
+                "cost_usd": 0.5,
+                "tokens": 1000,
+                "requests": 2,
+            }],
+            "session_total": 25,
+        });
+        let text = format_dashboard(&value);
+        assert!(
+            text.contains("1 workspaces, 25 sessions, last 90 days"),
+            "{text}"
+        );
     }
 
     fn fixture_root(label: &str) -> PathBuf {
