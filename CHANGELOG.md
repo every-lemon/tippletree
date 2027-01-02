@@ -4,19 +4,29 @@
 
 First release of TippleTree, a terminal coding agent.
 
+The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
+the segment separators and says what the glob match compares against, and a
+`documented_allowlist_guarantees_hold` test pins every documented guarantee.
+
 Shell allowlist mode now asks for commands that use variable expansion
 (`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
 the entries matched, and it looks through `busybox` applet prefixes.
+The TUI notification hook (`notify_command` / `TIPPLETREE_NOTIFY_COMMAND`) now
+runs on a waiter thread, so every notification no longer leaves an unreaped
+child behind for the rest of the session; the hook still gets the message only
+through `TIPPLETREE_NOTIFY_BODY`.
+
 `tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
 sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 `[REDACTED]`, matching what the bundle's own README promises.
 
 - Partial text from a provider stream that fails mid-way is no longer left on
-  screen next to the retried answer: the agent emits `StreamReset` before
-  retrying or falling back, the TUI clears the partial assistant text and
-  reasoning, the web UI clears the streaming bubble, the `tipple serve`
-  protocol adds a `message/reset` notification, and the replay transcript
-  drops the abandoned text.
+  screen next to the retried answer: the agent emits `StreamReset` carrying
+  the text already committed by earlier auto-continued requests of the same
+  turn before retrying or falling back, the TUI and web UI replace the
+  streaming bubble with that text, the `tipple serve` protocol adds a
+  `message/reset` notification, and the replay transcript drops the abandoned
+  text.
 - `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
 Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 `tipple notify` now reports a failing `TIPPLETREE_NOTIFY_COMMAND`: the hook's
@@ -224,6 +234,7 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple sessions compact --write` drops bookmarks whose message index falls past the compacted transcript, so a compacted session no longer reports bookmarks pointing at messages the snapshot removed.
 - `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
 - `tipple sessions import` with `--format auto` (the default) recognizes a native Tipple export and restores its cwd, model, title, usage, and cost; previously such a file was read as an OpenAI message list, which rooted the imported session at the current directory and dropped the rest.
 - `tipple sessions export` and `tipple sessions import` with an unknown `--format` now return a usage error (exit 2) instead of exit 1, matching the CLI exit-code convention for an invalid option value.
@@ -713,6 +724,7 @@ approval gate.
 
 ### TUI
 
+- Tool output now strips ANSI escape sequences and control bytes and treats carriage returns as line breaks, so escapes can no longer corrupt the transcript gutter.
 - Reloading skills now closes the skill picker if no skills remain and clamps its selection when the list shrinks.
 - The settings shortcut no longer fires while the session picker or slash-command palette is open, as well as the model picker.
 - Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
@@ -1016,3 +1028,4 @@ approval gate.
 - `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
+- `repo_map` now skips symlinked directories and files when it walks the workspace, so a link pointing outside it no longer pulls outside source files and symbols into the map.
