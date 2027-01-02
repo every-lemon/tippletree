@@ -251,13 +251,30 @@ impl StreamDecoder for GeminiDecoder {
             let prompt = usage
                 .get("promptTokenCount")
                 .and_then(Value::as_u64)
-                .unwrap_or(0) as u32;
+                .unwrap_or(0);
+            let candidates = usage
+                .get("candidatesTokenCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let thoughts = usage
+                .get("thoughtsTokenCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let tool_prompt = usage
+                .get("toolUsePromptTokenCount")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let output = match usage.get("totalTokenCount").and_then(Value::as_u64) {
+                Some(total) => total
+                    .saturating_sub(prompt)
+                    .saturating_sub(tool_prompt)
+                    .min(u32::MAX as u64),
+                None => candidates.saturating_add(thoughts).min(u32::MAX as u64),
+            } as u32;
+            let prompt = prompt.min(u32::MAX as u64) as u32;
             let usage = TokenUsage {
                 input_tokens: prompt.saturating_sub(cached),
-                output_tokens: usage
-                    .get("candidatesTokenCount")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
+                output_tokens: output,
                 cache_creation_input_tokens: 0,
                 cache_read_input_tokens: cached,
             };
@@ -509,6 +526,43 @@ mod tests {
                 stop_reason: StopReason::EndTurn
             }))
         ));
+    }
+
+    #[test]
+    fn usage_counts_thought_tokens_as_output() {
+        let mut decoder = GeminiDecoder::new();
+        let events = collect(
+            &mut decoder,
+            &[
+                r#"{"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":40,"thoughtsTokenCount":60,"cachedContentTokenCount":20,"totalTokenCount":200}}"#,
+            ],
+        );
+        assert!(
+            matches!(&events[0], Ok(StreamEvent::Usage(usage)) if usage.input_tokens == 80 && usage.output_tokens == 100 && usage.cache_read_input_tokens == 20),
+            "unexpected event: {events:?}"
+        );
+        let mut decoder = GeminiDecoder::new();
+        let events = collect(
+            &mut decoder,
+            &[
+                r#"{"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":90,"thoughtsTokenCount":60,"totalTokenCount":190}}"#,
+            ],
+        );
+        assert!(
+            matches!(&events[0], Ok(StreamEvent::Usage(usage)) if usage.output_tokens == 90),
+            "candidates already including thoughts must not be double counted: {events:?}"
+        );
+        let mut decoder = GeminiDecoder::new();
+        let events = collect(
+            &mut decoder,
+            &[
+                r#"{"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":4,"thoughtsTokenCount":6}}"#,
+            ],
+        );
+        assert!(
+            matches!(&events[0], Ok(StreamEvent::Usage(usage)) if usage.output_tokens == 10),
+            "unexpected event: {events:?}"
+        );
     }
 
     #[test]

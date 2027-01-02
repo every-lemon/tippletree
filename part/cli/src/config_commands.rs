@@ -1855,10 +1855,41 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
                 return profile_error(format!("invalid profile name `{name}`"));
             }
             let path = profiles::profile_path(&paths, &name);
-            match std::fs::remove_file(&path) {
-                Ok(()) => profile_ok(format!("deleted profile {name}\n")),
-                Err(err) => profile_error(format!("cannot delete {}: {err}", path.display())),
+            if let Err(err) = std::fs::remove_file(&path) {
+                return profile_error(format!("cannot delete {}: {err}", path.display()));
             }
+            let mut cleared_project = false;
+            for candidate in profiles::project_profile_candidates(&cwd) {
+                if profiles::read_project_profile(&candidate).as_deref() == Some(name.as_str()) {
+                    match std::fs::remove_file(&candidate) {
+                        Ok(()) => cleared_project = true,
+                        Err(err) => {
+                            return profile_error(format!(
+                                "deleted profile {name}, but could not clear {}: {err}",
+                                candidate.display()
+                            ));
+                        }
+                    }
+                }
+            }
+            let mut cleared_global = false;
+            if base.general.profile.as_deref() == Some(name.as_str()) {
+                let mut updated = base;
+                updated.general.profile = None;
+                if let Err(err) = tipple_config::save_to(&updated, &paths.config_file) {
+                    return profile_error(format!(
+                        "deleted profile {name}, but could not clear the global default: {err}"
+                    ));
+                }
+                cleared_global = true;
+            }
+            let suffix = match (cleared_project, cleared_global) {
+                (true, true) => " (cleared project and global selections)",
+                (true, false) => " (cleared project selection)",
+                (false, true) => " (cleared global default)",
+                (false, false) => "",
+            };
+            profile_ok(format!("deleted profile {name}{suffix}\n"))
         }
         Some(ProfileAction::Set { name, key, value }) => {
             if !profiles::valid_profile_name(&name) {
