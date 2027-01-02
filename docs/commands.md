@@ -532,6 +532,8 @@ tipple http run get_user --param id=42
 tipple http mock routes.toml --port 8080
 ```
 
+`tipple http run` refuses loopback, private, and link-local targets unless
+`--allow-private` is passed, which a run against the local mock server needs.
 `tipple http mock <routes.toml>` serves canned responses from `[[route]]`
 entries (`method`, `path`, `status`, `headers`, `body`) on `127.0.0.1` for
 offline runs.
@@ -1781,7 +1783,7 @@ branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository
 whose branch cannot be checked out is reported and skipped.
 
-After the run tipple multi prints one combined report table: repository,
+The command exits non-zero when any repository run or pull request failed, while still printing and writing the full report. After the run tipple multi prints one combined report table: repository,
 manifest branch, base branch, the short commit each repository ended on,
 the run state, the pull request URL, and any error. The same table is written
 to the state dir at multi/multi-report.md (usually
@@ -2611,12 +2613,16 @@ tipple jobs list
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
+tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
 `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
+`wait` blocks until the job ends or `--timeout` seconds pass (default 60),
+exiting 0 only for a clean exit and 1 when the job is still running at the
+timeout or ended failed, killed, or lost; `--json` emits the job record.
 `watch` waits for the running jobs to finish and prints one line per
 completion (exiting 1 if any failed); `--once` reports the current state and
 returns, `--notify` also sends the terminal notification for each finished
