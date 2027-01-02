@@ -2995,7 +2995,11 @@ impl TuiState {
             .as_ref()
             .map(|picker| picker.selected)
             .unwrap_or(0);
-        selected.min(self.sessions.len())
+        if self.session_search.is_empty() {
+            selected.min(self.sessions.len())
+        } else {
+            selected.min(self.session_search_results.len().saturating_sub(1))
+        }
     }
 
     pub fn set_models(&mut self, models: Vec<ModelOption>) {
@@ -9708,6 +9712,62 @@ mod tests {
         );
         assert!(state.session_picker.is_none());
         assert!(state.session_search.is_empty());
+    }
+
+    #[test]
+    fn session_picker_search_selection_uses_result_count() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: Some("Cache pass".to_string()),
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        for ch in "cache".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(Event::App(AppEvent::SessionSearchResults(vec![
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "first".to_string(),
+                last_used: 10,
+                message_index: 0,
+            },
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "second".to_string(),
+                last_used: 10,
+                message_index: 2,
+            },
+            SessionSearchEntry {
+                session_id: "def".to_string(),
+                title: None,
+                snippet: "third".to_string(),
+                last_used: 9,
+                message_index: 4,
+            },
+        ])));
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.session_picker_index(), 2);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ResumeSessionAt {
+                id: "def".to_string(),
+                message_index: 4,
+            }]
+        );
     }
 
     #[test]
