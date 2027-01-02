@@ -1,8 +1,8 @@
 use std::fmt;
 use std::fs;
-use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+
+use crate::atomic_file::{write_atomic, FileLock};
 
 pub const MAX_MEMORY_ENTRIES: usize = 256;
 pub const MAX_MEMORY_ENTRY_CHARS: usize = 500;
@@ -124,7 +124,7 @@ impl MemoryStore {
                 "entry exceeds {MAX_MEMORY_ENTRY_CHARS} characters"
             )));
         }
-        let _lock = ScopeLock::acquire(self.path_for(scope))?;
+        let _lock = FileLock::acquire(self.path_for(scope)).map_err(MemoryError::Io)?;
         let mut entries = self.read_scope(scope)?;
         if let Some(existing) = entries.iter().find(|entry| entry.text == normalized) {
             return Ok(existing.clone());
@@ -148,7 +148,7 @@ impl MemoryStore {
         scope: MemoryScope,
         texts: &[String],
     ) -> Result<Vec<Result<MemoryEntry, MemoryError>>, MemoryError> {
-        let _lock = ScopeLock::acquire(self.path_for(scope))?;
+        let _lock = FileLock::acquire(self.path_for(scope)).map_err(MemoryError::Io)?;
         let mut entries = self.read_scope(scope)?;
         let mut results = Vec::with_capacity(texts.len());
         let mut changed = false;
@@ -199,7 +199,7 @@ impl MemoryStore {
         };
         let mut removed = 0;
         for scope in scopes {
-            let _lock = ScopeLock::acquire(self.path_for(scope))?;
+            let _lock = FileLock::acquire(self.path_for(scope)).map_err(MemoryError::Io)?;
             let mut entries = self.read_scope(scope)?;
             let before = entries.len();
             entries.retain(|entry| entry.text != normalized);
@@ -268,7 +268,7 @@ impl MemoryStore {
             contents.push_str(&entry.text);
             contents.push('\n');
         }
-        write_atomic(path, &contents)
+        write_atomic(path, &contents).map_err(MemoryError::Io)
     }
 }
 
@@ -291,155 +291,6 @@ fn preserved_lines(path: &Path) -> Vec<String> {
         lines.push(line.trim_end().to_string());
     }
     lines
-}
-
-fn write_atomic(path: &Path, contents: &str) -> Result<(), MemoryError> {
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "memory.md".to_string());
-    let temp = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
-    fs::write(&temp, contents).map_err(|err| MemoryError::Io(err.to_string()))?;
-    match fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let _ = fs::remove_file(&temp);
-            Err(MemoryError::Io(err.to_string()))
-        }
-    }
-}
-
-const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
-const STALE_LOCK_AGE: Duration = Duration::from_secs(30);
-
-struct ScopeLock {
-    path: PathBuf,
-}
-
-impl ScopeLock {
-    fn acquire(target: &Path) -> Result<Self, MemoryError> {
-        let lock_path = target.with_extension("md.lock");
-        if let Some(parent) = lock_path.parent() {
-            fs::create_dir_all(parent).map_err(|err| MemoryError::Io(err.to_string()))?;
-        }
-        let deadline = Instant::now() + LOCK_TIMEOUT;
-        loop {
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&lock_path)
-            {
-                Ok(_) => return Ok(Self { path: lock_path }),
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if lock_is_stale(&lock_path) {
-                        let _ = fs::remove_file(&lock_path);
-                        continue;
-                    }
-                    if Instant::now() >= deadline {
-                        return Err(MemoryError::Io(format!(
-                            "timed out waiting for the memory lock at {}",
-                            lock_path.display()
-                        )));
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(err) => return Err(MemoryError::Io(err.to_string())),
-            }
-        }
-    }
-}
-
-impl Drop for ScopeLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-fn lock_is_stale(path: &Path) -> bool {
-    lock_is_stale_within(path, STALE_LOCK_AGE)
-}
-
-fn lock_is_stale_within(path: &Path, age_limit: Duration) -> bool {
-    let Ok(modified) = fs::metadata(path).and_then(|meta| meta.modified()) else {
-        return true;
-    };
-    match SystemTime::now().duration_since(modified) {
-        Ok(age) => age > age_limit,
-        Err(_) => true,
-    }
-}
-
-pub fn normalize_entry(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_start_matches('-')
-        .trim_start_matches('*')
-        .trim()
-        .to_string()
-}
-
-pub fn prompt_from_entries(
-    entries: &[MemoryEntry],
-    max_entries: usize,
-    max_bytes: usize,
-) -> Result<String, MemoryError> {
-    let global: Vec<&MemoryEntry> = entries
-        .iter()
-        .filter(|entry| entry.scope == MemoryScope::Global)
-        .collect();
-    let project: Vec<&MemoryEntry> = entries
-        .iter()
-        .filter(|entry| entry.scope == MemoryScope::Project)
-        .collect();
-    if global.is_empty() && project.is_empty() {
-        return Ok(String::new());
-    }
-    let mut selected: Vec<&MemoryEntry> = Vec::new();
-    for scope_entries in [&global, &project] {
-        let start = scope_entries.len().saturating_sub(max_entries);
-        for entry in &scope_entries[start..] {
-            selected.push(entry);
-        }
-    }
-    let mut lines = vec!["Memory (durable facts saved by the user or agent):".to_string()];
-    let mut used = lines[0].len();
-    if !global.is_empty() && !project.is_empty() {
-        lines.push("Sources: global and project memory.".to_string());
-        used += lines.last().map(|line| line.len()).unwrap_or(0);
-    }
-    let mut current_scope = None;
-    let mut count = 0;
-    for entry in selected {
-        if count >= max_entries {
-            break;
-        }
-        let line = format!("- {}", entry.text);
-        let header = if current_scope != Some(entry.scope) {
-            Some(match entry.scope {
-                MemoryScope::Global => "Global memory:",
-                MemoryScope::Project => "Project memory:",
-            })
-        } else {
-            None
-        };
-        let addition = header.map(|value| value.len() + 1).unwrap_or(0) + line.len() + 1;
-        if used + addition > max_bytes {
-            break;
-        }
-        if let Some(header) = header {
-            lines.push(header.to_string());
-            used += header.len() + 1;
-            current_scope = Some(entry.scope);
-        }
-        lines.push(line);
-        used += addition - header.map(|value| value.len() + 1).unwrap_or(0);
-        count += 1;
-    }
-    if count == 0 {
-        return Ok(String::new());
-    }
-    Ok(lines.join("\n"))
 }
 
 #[cfg(test)]
@@ -480,23 +331,6 @@ mod tests {
                 .filter(|name| name.ends_with(".tmp") || name.ends_with(".lock"))
                 .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn lock_age_and_removal_are_bounded() {
-        let (store, dir) = temp_store("lock-age");
-        let path = store.path_for(MemoryScope::Global).to_path_buf();
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let lock_path = path.with_extension("md.lock");
-        {
-            let _lock = ScopeLock::acquire(&path).unwrap();
-            assert!(lock_path.exists());
-            assert!(!lock_is_stale(&lock_path));
-            assert!(lock_is_stale_within(&lock_path, Duration::ZERO));
-        }
-        assert!(!lock_path.exists());
-        assert!(lock_is_stale(&lock_path));
         let _ = fs::remove_dir_all(&dir);
     }
 
