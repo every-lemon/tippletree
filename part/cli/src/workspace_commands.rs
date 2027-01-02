@@ -934,10 +934,8 @@ mod tests {
         let mut config = tipple_config::Config::default();
         config.workspace.user = Some("alice".to_string());
         tipple_config::save_to(&config, &paths.config_file).unwrap();
-        let relative = PathBuf::from("target").join(format!(
-            "tipple-workspace-relative-{}",
-            std::process::id()
-        ));
+        let relative = PathBuf::from("target")
+            .join(format!("tipple-workspace-relative-{}", std::process::id()));
         let absolute = std::env::current_dir().unwrap().join(&relative);
         let _ = fs::remove_dir_all(&absolute);
         let output = init(&paths, "Relative Team", Some(relative));
