@@ -205,3 +205,75 @@ fn refuses_remote_index_without_a_configured_public_key() {
     assert!(!root.join("config/tippletree/plugins/demo").exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn update_skips_malformed_index_entries_and_reports_the_installed_plugin() {
+    let root = temp_root("invalid-entry");
+    let plugin_dir = write_plugin_dir(&root, "1.0.0");
+    let index_path = root.join("work").join("index.json");
+    let initial = index_for(&plugin_dir, "1.0.0", None);
+    fs::write(&index_path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+    let installed = run_tipple(
+        &root,
+        &[
+            "plugins",
+            "install",
+            "demo",
+            "--index",
+            index_path.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        installed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+
+    let plugin_dir = write_plugin_dir(&root, "1.2.0");
+    let mut with_broken = index_for(&plugin_dir, "1.2.0", None);
+    with_broken.plugins.push(MarketplaceEntry {
+        name: "broken".to_string(),
+        version: "1.0.0".to_string(),
+        kind: "plugin".to_string(),
+        description: "broken entry".to_string(),
+        author: "every-lemon".to_string(),
+        source: "https://example.test/broken-1.0.0.tar.gz".to_string(),
+        sha256: "not-a-hash".to_string(),
+        tags: Vec::new(),
+        signature: None,
+    });
+    fs::write(
+        &index_path,
+        serde_json::to_string_pretty(&with_broken).unwrap(),
+    )
+    .unwrap();
+    let updated = run_tipple(
+        &root,
+        &["plugins", "update", "--index", index_path.to_str().unwrap()],
+    );
+    assert!(
+        updated.status.success(),
+        "one malformed entry must not block the other plugins: {}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    let manifest =
+        tipple_config::PluginManifest::load(&root.join("config/tippletree/plugins/demo")).unwrap();
+    assert_eq!(manifest.version, "1.2.0");
+
+    let mut broken_installed = with_broken.clone();
+    broken_installed.plugins[0].sha256 = "not-a-hash".to_string();
+    fs::write(
+        &index_path,
+        serde_json::to_string_pretty(&broken_installed).unwrap(),
+    )
+    .unwrap();
+    let failed = run_tipple(
+        &root,
+        &["plugins", "update", "--index", index_path.to_str().unwrap()],
+    );
+    assert!(!failed.status.success());
+    let stderr = String::from_utf8_lossy(&failed.stderr).into_owned();
+    assert!(stderr.contains("failed: demo"), "{stderr}");
+    assert!(stderr.contains("invalid sha256"), "{stderr}");
+    let _ = fs::remove_dir_all(&root);
+}
