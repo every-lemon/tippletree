@@ -49,7 +49,9 @@ Replaces the node of a chosen capture with a template. Template placeholders
 ### `rename`
 
 Renames identifier nodes whose text matches `from` to `to`, either in one
-`path` or across all supported files matched by `glob`.
+`path` or across all supported files matched by `glob`. Both names must be
+identifier-shaped (a letter or `_` followed by letters, digits, or `_`); a blank or ill-formed name is
+rejected before any file is touched.
 
 ```json
 {"action": "rename", "path": "app.ts", "from": "oldName", "to": "newName"}
