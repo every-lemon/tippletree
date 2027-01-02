@@ -287,9 +287,10 @@ reference and [web-ui.md](web-ui.md) for the browser client.
 `tipple sessions export <id> --format html [-o file]` writes a single
 self-contained HTML file for a saved session, styled with the active theme's
 colours. It contains inline CSS only (no external fonts, scripts, or URLs):
-user/assistant turns, collapsible reasoning blocks, tool calls with status
-and output, highlighted code blocks, and a token/cost footer under the
-Tipple header.
+user/assistant turns, collapsible reasoning blocks, tool calls as cards that
+show the arguments (marked `call`) and the matching result under the same tool
+name with a completed/failed status, highlighted code blocks, and a token/cost
+footer under the Tipple header.
 
 ```sh
 tipple sessions export abc123 --format html -o session.html
