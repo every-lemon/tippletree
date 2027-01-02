@@ -481,7 +481,7 @@ mod tests {
             Some(PolicyDecision::Allow)
         );
         assert_eq!(
-            decision(&list, "cat logs/a..b"),
+            decision(&list, "cargo build a..b"),
             Some(PolicyDecision::Allow)
         );
     }
