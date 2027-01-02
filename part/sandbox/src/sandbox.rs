@@ -534,7 +534,26 @@ impl Sandbox {
                 continue;
             }
             let mut paths: Vec<String> = Vec::new();
-            if let Some(rest) = token.strip_prefix(">>").or_else(|| token.strip_prefix('>')) {
+            let redirect = token
+                .strip_prefix(">>")
+                .or_else(|| token.strip_prefix('>'))
+                .or_else(|| {
+                    token
+                        .strip_prefix("&>>")
+                        .or_else(|| token.strip_prefix("&>"))
+                })
+                .or_else(|| {
+                    let position = token.find('>')?;
+                    let (prefix, rest) = token.split_at(position);
+                    if !prefix.is_empty()
+                        && prefix.chars().all(|character| character.is_ascii_digit())
+                    {
+                        Some(rest.trim_start_matches('>'))
+                    } else {
+                        None
+                    }
+                });
+            if let Some(rest) = redirect {
                 if rest.is_empty() {
                     if let Some(next) = tokens.get(index + 1) {
                         paths.push(next.clone());
@@ -1424,6 +1443,10 @@ mod tests {
             sandbox.resolve("shell", &json!({"command": "echo hi > src/out.txt"})),
             Decision::Allow
         );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "echo hi 2>&1"})),
+            Decision::Allow
+        );
         for command in [
             "echo hi > /etc/hosts",
             "echo hi >> /tmp/outside.txt",
@@ -1444,6 +1467,10 @@ mod tests {
             "echo hi > src/$(pwd)/out.txt",
             "touch $HOME/pwned.txt",
             "cp file $HOME/outside.txt",
+            "echo hi 2> /tmp/outside.txt",
+            "echo hi 2>/tmp/outside.txt",
+            "echo hi 1>>/tmp/outside.txt",
+            "echo hi &>/tmp/outside.txt",
             "dd if=/dev/zero of=/dev/sda",
         ] {
             assert_eq!(
