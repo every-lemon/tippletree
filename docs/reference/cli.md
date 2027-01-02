@@ -281,7 +281,7 @@ List forks of a session
 
 ### `tipple sessions compare`
 
-Compare two forks side by side
+Compare two sessions' turns, files, and usage side by side
 
 | Flag | Description | Default |
 | --- | --- | --- |

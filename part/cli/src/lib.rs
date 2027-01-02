@@ -1000,7 +1000,7 @@ pub enum SessionsAction {
         #[arg(long, help = "Emit forks as JSON")]
         json: bool,
     },
-    #[command(about = "Compare two forks side by side")]
+    #[command(about = "Compare two sessions' turns, files, and usage side by side")]
     Compare {
         #[arg(help = "First session id")]
         a: String,
@@ -7584,6 +7584,33 @@ pub fn format_compare(
                 .join(", ")
         }
     ));
+    let turns = tipple_session::compare_turns(&state_a, &state_b);
+    out.push_str(&format!(
+        "turns: {} same, {} changed | only {label_a}: {} | only {label_b}: {}\n",
+        turns.same, turns.changed, turns.removed, turns.added
+    ));
+    for entry in &turns.entries {
+        match entry.op {
+            tipple_session::DiffOp::Changed => out.push_str(&format!(
+                "  ~ turn {} ({label_a}): \"{}\" | turn {} ({label_b}): \"{}\"\n",
+                entry.left_turn.unwrap_or(0),
+                truncate_display(entry.left_prompt.as_deref().unwrap_or_default(), 44),
+                entry.right_turn.unwrap_or(0),
+                truncate_display(entry.right_prompt.as_deref().unwrap_or_default(), 44)
+            )),
+            tipple_session::DiffOp::Removed => out.push_str(&format!(
+                "  - turn {} ({label_a}): \"{}\"\n",
+                entry.left_turn.unwrap_or(0),
+                truncate_display(entry.left_prompt.as_deref().unwrap_or_default(), 44)
+            )),
+            tipple_session::DiffOp::Added => out.push_str(&format!(
+                "  + turn {} ({label_b}): \"{}\"\n",
+                entry.right_turn.unwrap_or(0),
+                truncate_display(entry.right_prompt.as_deref().unwrap_or_default(), 44)
+            )),
+            tipple_session::DiffOp::Same => {}
+        }
+    }
     out.push_str(&format!(
         "tokens: {label_a} {} in / {} out{} | {label_b} {} in / {} out{}\n",
         state_a.usage.input_tokens,
@@ -7612,6 +7639,8 @@ fn compare_sessions(store: &tipple_session::SessionStore, a: &str, b: &str, json
             Ok(state) => state,
             Err(err) => return Output::error(format!("tipple sessions compare: {err}")),
         };
+        let turns = tipple_session::compare_turns(&state_a, &state_b);
+        let files = tipple_session::compare_touched_files(&state_a, &state_b);
         let body = serde_json::json!({
             "a": {
                 "id": state_a.id,
@@ -7628,6 +7657,12 @@ fn compare_sessions(store: &tipple_session::SessionStore, a: &str, b: &str, json
                 "changedFiles": tipple_session::changed_files(&state_b),
                 "usage": { "inputTokens": state_b.usage.input_tokens, "outputTokens": state_b.usage.output_tokens },
                 "costUsd": state_b.cost_usd
+            },
+            "turns": turns,
+            "files": {
+                "onlyA": files.only_left,
+                "onlyB": files.only_right,
+                "shared": files.shared
             }
         });
         return Output::ok(format!(
@@ -13451,6 +13486,51 @@ mod tests {
         assert!(listed.contains("left answer"));
         assert!(listed.contains("in / 0 out tokens"));
         assert!(format_forks(&store, "other", &[]).contains("no forks"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_compare_reports_turn_diffs_and_file_sets() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-session-compare-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = tipple_session::SessionStore::new(&dir);
+        let left = store.create("/tmp/project", "model-x").unwrap();
+        left.append_message(&tipple_provider::Message::user("first prompt"))
+            .unwrap();
+        left.append_message(&tipple_provider::Message::new(
+            tipple_provider::Role::Assistant,
+            vec![tipple_provider::Content::text("left answer")],
+        ))
+        .unwrap();
+        left.append_message(&tipple_provider::Message::new(
+            tipple_provider::Role::Assistant,
+            vec![tipple_provider::Content::tool_use(
+                "call_1",
+                "write",
+                serde_json::json!({"path": "src/only-a.rs", "content": "x"}),
+            )],
+        ))
+        .unwrap();
+        let right = store.create("/tmp/project", "model-x").unwrap();
+        right
+            .append_message(&tipple_provider::Message::user("second prompt"))
+            .unwrap();
+        right
+            .append_message(&tipple_provider::Message::assistant("right answer"))
+            .unwrap();
+        let text = format_compare(&store, left.id(), right.id()).unwrap();
+        assert!(text.contains("turns: 0 same, 1 changed"), "{text}");
+        assert!(text.contains("~ turn 1"), "{text}");
+        assert!(text.contains("first prompt"), "{text}");
+        assert!(text.contains("second prompt"), "{text}");
+        assert!(text.contains("src/only-a.rs"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

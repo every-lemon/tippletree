@@ -1608,7 +1608,16 @@ List forks of a session with id, label, message count, and timestamps;
 ### `tipple sessions compare <a> <b>`
 
 Compare two sessions (typically a fork and its parent or sibling) side by side:
-id, label, last assistant answer, files changed, token usage, and cost.
+id, label, last assistant answer, a turn-by-turn diff of the user prompts and
+final answers, the files each session touched (only one side or both), token
+usage, and cost.
+
+Each turn is one user prompt plus the last non-empty assistant answer that
+followed it. Turns are aligned in order: `same` turns match exactly, `changed`
+turns pair a left turn with a right turn whose prompt or answer differs, and
+the remaining turns are listed as only on one side. `--json` emits the same
+`a`/`b` session objects plus `turns` (`same`, `changed`, `removed`, `added`, and
+one entry per differing turn) and `files` (`onlyA`, `onlyB`, `shared`).
 
 ```sh
 tipple sessions fork 1a2cd91e9c3f34405 --at-turn 2 --name plan-b

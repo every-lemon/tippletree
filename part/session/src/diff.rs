@@ -436,6 +436,120 @@ pub fn diff_transcripts(
     diff
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnDiff {
+    pub op: DiffOp,
+    pub left_turn: Option<usize>,
+    pub right_turn: Option<usize>,
+    pub left_prompt: Option<String>,
+    pub right_prompt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TurnComparison {
+    pub same: usize,
+    pub changed: usize,
+    pub removed: usize,
+    pub added: usize,
+    pub entries: Vec<TurnDiff>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FileComparison {
+    pub only_left: Vec<String>,
+    pub only_right: Vec<String>,
+    pub shared: Vec<String>,
+}
+
+struct TurnView {
+    prompt: String,
+    answer: String,
+}
+
+impl TurnView {
+    fn key(&self) -> String {
+        format!("{}\u{1f}{}", self.prompt, self.answer)
+    }
+}
+
+fn turn_views(state: &SessionState) -> Vec<TurnView> {
+    let mut turns: Vec<TurnView> = Vec::new();
+    for message in &state.messages {
+        if message.role == Role::User
+            && message
+                .content
+                .iter()
+                .any(|block| !matches!(block, Content::ToolResult { .. }))
+        {
+            turns.push(TurnView {
+                prompt: message.text().trim().to_string(),
+                answer: String::new(),
+            });
+            continue;
+        }
+        if message.role == Role::Assistant {
+            let answer = message.text().trim().to_string();
+            if let Some(turn) = turns.last_mut().filter(|_| !answer.is_empty()) {
+                turn.answer = answer;
+            }
+        }
+    }
+    turns
+}
+
+fn turn_steps(turns: &[TurnView]) -> Vec<Step> {
+    turns
+        .iter()
+        .map(|turn| Step {
+            role: "turn",
+            kind: "prompt",
+            text: turn.key(),
+        })
+        .collect()
+}
+
+pub fn compare_turns(left: &SessionState, right: &SessionState) -> TurnComparison {
+    let left_turns = turn_views(left);
+    let right_turns = turn_views(right);
+    let entries = align(&turn_steps(&left_turns), &turn_steps(&right_turns));
+    let mut comparison = TurnComparison::default();
+    for entry in entries {
+        match entry.op {
+            DiffOp::Same => {
+                comparison.same += 1;
+                continue;
+            }
+            DiffOp::Changed => comparison.changed += 1,
+            DiffOp::Removed => comparison.removed += 1,
+            DiffOp::Added => comparison.added += 1,
+        }
+        comparison.entries.push(TurnDiff {
+            op: entry.op,
+            left_turn: entry.left_index.map(|index| index + 1),
+            right_turn: entry.right_index.map(|index| index + 1),
+            left_prompt: entry
+                .left_index
+                .map(|index| left_turns[index].prompt.clone()),
+            right_prompt: entry
+                .right_index
+                .map(|index| right_turns[index].prompt.clone()),
+        });
+    }
+    comparison
+}
+
+pub fn compare_touched_files(left: &SessionState, right: &SessionState) -> FileComparison {
+    let left_files: std::collections::BTreeSet<String> =
+        crate::store::changed_files(left).into_iter().collect();
+    let right_files: std::collections::BTreeSet<String> =
+        crate::store::changed_files(right).into_iter().collect();
+    FileComparison {
+        only_left: left_files.difference(&right_files).cloned().collect(),
+        only_right: right_files.difference(&left_files).cloned().collect(),
+        shared: left_files.intersection(&right_files).cloned().collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -653,5 +767,110 @@ mod tests {
         assert_eq!(diff.same, 2100);
         assert_eq!(diff.added, 1);
         assert!(diff.entries.last().unwrap().op == DiffOp::Added);
+    }
+
+    fn write_message(path: &str) -> Message {
+        Message::new(
+            Role::Assistant,
+            vec![Content::tool_use(
+                "call_1",
+                "write",
+                serde_json::json!({"path": path, "content": "x"}),
+            )],
+        )
+    }
+
+    #[test]
+    fn compare_turns_reports_changed_and_added_turns() {
+        let left = state(
+            "a",
+            vec![
+                Message::user("fix the failing test"),
+                Message::assistant("done a"),
+                Message::user("add docs"),
+                Message::assistant("done b"),
+            ],
+        );
+        let right = state(
+            "b",
+            vec![
+                Message::user("fix the flaky test"),
+                Message::assistant("done a"),
+                Message::user("add docs"),
+                Message::assistant("done b"),
+                Message::user("ship it"),
+                Message::assistant("shipped"),
+            ],
+        );
+        let comparison = compare_turns(&left, &right);
+        assert_eq!(comparison.same, 1);
+        assert_eq!(comparison.changed, 1);
+        assert_eq!(comparison.added, 1);
+        assert_eq!(comparison.removed, 0);
+        assert_eq!(
+            comparison
+                .entries
+                .iter()
+                .map(|entry| entry.op)
+                .collect::<Vec<_>>(),
+            vec![DiffOp::Changed, DiffOp::Added]
+        );
+        assert_eq!(comparison.entries[0].left_turn, Some(1));
+        assert_eq!(comparison.entries[0].right_turn, Some(1));
+        assert_eq!(
+            comparison.entries[0].left_prompt.as_deref(),
+            Some("fix the failing test")
+        );
+        assert_eq!(
+            comparison.entries[0].right_prompt.as_deref(),
+            Some("fix the flaky test")
+        );
+        assert_eq!(comparison.entries[1].left_turn, None);
+        assert_eq!(comparison.entries[1].right_turn, Some(3));
+        assert_eq!(
+            comparison.entries[1].right_prompt.as_deref(),
+            Some("ship it")
+        );
+    }
+
+    #[test]
+    fn compare_turns_treats_a_changed_answer_as_a_changed_turn() {
+        let left = state(
+            "a",
+            vec![Message::user("do it"), Message::assistant("left answer")],
+        );
+        let right = state(
+            "b",
+            vec![Message::user("do it"), Message::assistant("right answer")],
+        );
+        let comparison = compare_turns(&left, &right);
+        assert_eq!(comparison.same, 0);
+        assert_eq!(comparison.changed, 1);
+        assert_eq!(comparison.entries[0].left_turn, Some(1));
+        assert_eq!(comparison.entries[0].right_turn, Some(1));
+    }
+
+    #[test]
+    fn compare_touched_files_splits_only_left_only_right_and_shared() {
+        let left = state(
+            "a",
+            vec![
+                Message::user("write files"),
+                write_message("src/a.rs"),
+                write_message("src/shared.rs"),
+            ],
+        );
+        let right = state(
+            "b",
+            vec![
+                Message::user("write files"),
+                write_message("src/b.rs"),
+                write_message("src/shared.rs"),
+            ],
+        );
+        let files = compare_touched_files(&left, &right);
+        assert_eq!(files.only_left, vec!["src/a.rs".to_string()]);
+        assert_eq!(files.only_right, vec!["src/b.rs".to_string()]);
+        assert_eq!(files.shared, vec!["src/shared.rs".to_string()]);
     }
 }
