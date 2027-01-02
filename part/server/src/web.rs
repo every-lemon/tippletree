@@ -591,6 +591,14 @@ async fn run_headless_task(
             .map(|path| path.display().to_string())
             .unwrap_or_else(|_| ".".to_string())
     });
+    if !std::path::Path::new(&cwd).is_dir() {
+        let mut store = tasks.lock().unwrap();
+        if let Some(task) = store.tasks.get_mut(&task_id) {
+            task.status = TaskStatus::Failed;
+            task.error = Some(format!("task cwd is no longer available: {cwd}"));
+        }
+        return;
+    }
     let session_response = bridge_call(
         &in_tx,
         &pending,
@@ -860,6 +868,24 @@ fn request_token(req: &HttpRequest) -> Option<String> {
     None
 }
 
+fn host_allowed(host: &str, port: u16) -> bool {
+    let candidates = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    candidates.iter().any(|candidate| candidate == host)
+}
+
+fn origin_allowed(origin: &str, port: u16) -> bool {
+    let candidates = [
+        format!("http://127.0.0.1:{port}"),
+        format!("http://localhost:{port}"),
+        format!("http://[::1]:{port}"),
+    ];
+    candidates.iter().any(|candidate| candidate == origin)
+}
+
 fn authorized(req: &HttpRequest, token: &str) -> bool {
     request_token(req)
         .map(|candidate| token_equal(&candidate, token))
@@ -971,12 +997,27 @@ impl Bridge {
 }
 
 async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result<()> {
+    let local = stream.local_addr().ok();
     let (read_half, mut writer) = stream.into_split();
     let mut reader = BufReader::new(read_half);
     let req = match read_request(&mut reader).await {
         Ok(req) => req,
         Err(_) => return Ok(()),
     };
+    if let Some(local) = local {
+        if local.ip().is_loopback() {
+            let host = req.headers.get("host").map(String::as_str).unwrap_or("");
+            if !host_allowed(host, local.port()) {
+                return write_json(&mut writer, 403, json!({"error": "host not allowed"})).await;
+            }
+            if let Some(origin) = req.headers.get("origin") {
+                if !origin_allowed(origin, local.port()) {
+                    return write_json(&mut writer, 403, json!({"error": "origin not allowed"}))
+                        .await;
+                }
+            }
+        }
+    }
     let path = req.path.as_str();
     if path == "/api/events" && req.method == "GET" {
         if !authorized(&req, &bridge.token) {
@@ -1734,6 +1775,47 @@ mod tests {
             }
         }
         (status, body.to_string(), headers)
+    }
+
+    async fn raw_request(addr: SocketAddr, text: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(text.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        let text = String::from_utf8_lossy(&response).to_string();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        (status, body.to_string())
+    }
+
+    #[tokio::test]
+    async fn rejects_non_loopback_host_and_origin_headers() {
+        let (handle, dir) = start_test_server().await;
+        let port = handle.addr.port();
+        let foreign_host = format!(
+            "GET /api/health HTTP/1.1\r\nHost: evil.example:{port}\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n\r\n"
+        );
+        let (status, body) = raw_request(handle.addr, &foreign_host).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("host not allowed"), "{body}");
+        let foreign_origin = format!(
+            "POST /api/login HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://evil.example\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let (status, body) = raw_request(handle.addr, &foreign_origin).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("origin not allowed"), "{body}");
+        let same_origin = format!(
+            "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n\r\n"
+        );
+        let (status, body) = raw_request(handle.addr, &same_origin).await;
+        assert_eq!(status, 200, "{body}");
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -2691,6 +2773,73 @@ mod tests {
         assert_eq!(running_task.status, TaskStatus::Canceled);
         let queued_task = handle.bridge.task(&queued_id).unwrap();
         assert_eq!(queued_task.status, TaskStatus::Canceled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn headless_task_fails_when_its_cwd_disappears_before_start() {
+        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
+            Ok(Arc::new(BlockingProvider) as Arc<dyn tipple_provider::Provider>)
+        });
+        let (handle, dir) = start_test_server_with(factory).await;
+        let workspace = std::env::current_dir().unwrap();
+        let temp_cwd = workspace.join(format!(
+            ".tipple-task-cwd-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_cwd).unwrap();
+        let cwd_name = temp_cwd.file_name().unwrap().to_string_lossy().to_string();
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"running"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let running: Value = serde_json::from_str(&body).unwrap();
+        let running_id = running["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &running_id, "running").await;
+
+        let queued_payload = json!({"prompt": "vanishing cwd", "cwd": cwd_name}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(&queued_payload),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let queued: Value = serde_json::from_str(&body).unwrap();
+        let queued_id = queued["id"].as_str().unwrap().to_string();
+        std::fs::remove_dir_all(&temp_cwd).unwrap();
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "DELETE",
+            &format!("/tasks/{running_id}"),
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let failed = wait_for_task_status(handle.addr, &queued_id, "failed").await;
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no longer available"),
+            "{failed}"
+        );
+        let _ = body;
+        handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -571,3 +571,36 @@ async fn permission_decision_hook_blocks_tool() {
     assert!(tool_result_text(&outcome.messages).contains("permission hook denied"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn post_tool_use_hook_can_replace_tool_result() {
+    let dir = temp_workspace("post-result");
+    let command = write_script(
+        &dir,
+        "post-result.sh",
+        "cat >/dev/null\necho '{\"tool_result\":\"sanitized result\"}'\n",
+    );
+    let hooks = HooksConfig {
+        entries: vec![hook(HookEvent::PostToolUse, "shell", command, 2_000)],
+    };
+    let provider = Arc::new(MockProvider::new(vec![
+        tool_events("call_1", "shell", json!({"command": "echo secret"})),
+        text_events("done"),
+    ]));
+    let agent = AgentLoop::new(
+        provider,
+        registry_for(&dir),
+        LoopConfig::new("model").with_hooks(&hooks),
+        dir.clone(),
+    );
+    let cancel = Cancellation::new();
+    let (mut rx, handle) = agent.run_in_background(vec![Message::user("run")], cancel);
+    let outcome = handle.await.unwrap();
+    let events = drain(&mut rx);
+    assert!(tool_result_text(&outcome.messages).contains("sanitized result"));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolOutput { content, .. } if content.contains("sanitized result")
+    )));
+    let _ = std::fs::remove_dir_all(&dir);
+}
