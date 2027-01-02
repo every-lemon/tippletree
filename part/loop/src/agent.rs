@@ -1187,6 +1187,8 @@ impl AgentLoop {
             }
         }
 
+        let mut stitched_text = String::new();
+        let mut stitched_thinking = String::new();
         'turns: loop {
             if turns > 0 {
                 self.capture_undo_tree(&format!("turn {turns}"));
@@ -1349,8 +1351,6 @@ impl AgentLoop {
                 }
             }
             let auto_continue_max = self.config.auto_continue_max;
-            let mut stitched_text = String::new();
-            let mut stitched_thinking = String::new();
             let mut continuation_attempts = 0usize;
             let mut pending_calls: Vec<PendingToolCall> = Vec::new();
             loop {
@@ -1800,13 +1800,13 @@ impl AgentLoop {
             let mut assistant_content = Vec::new();
             if !stitched_thinking.is_empty() {
                 assistant_content.push(Content::Thinking {
-                    thinking: stitched_thinking,
+                    thinking: std::mem::take(&mut stitched_thinking),
                     signature: None,
                 });
             }
             if !stitched_text.is_empty() {
                 assistant_content.push(Content::Text {
-                    text: stitched_text,
+                    text: std::mem::take(&mut stitched_text),
                 });
             }
             for call in &pending_calls {
