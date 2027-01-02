@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use tipple_sandbox::WebPolicy;
 use tipple_tools::http_client::{
     format_response, is_sensitive_header, parse_param_overrides, resolve_saved_request, send,
     SavedRequest, SavedRequestLoader, SavedRequestReport,
@@ -138,7 +139,11 @@ pub fn http_command(args: HttpArgs) -> Output {
             }
             None => unknown_request_error(&report, &name),
         },
-        HttpAction::Run { name, params } => {
+        HttpAction::Run {
+            name,
+            params,
+            allow_private,
+        } => {
             let overrides = match parse_param_overrides(&params) {
                 Ok(values) => values,
                 Err(message) => return Output::error(format!("tipple: http: {message}")),
@@ -160,6 +165,12 @@ pub fn http_command(args: HttpArgs) -> Output {
                 return Output::error(
                     "tipple: http: offline mode: network access is disabled".to_string(),
                 );
+            }
+            let policy = WebPolicy::default().allow_private(allow_private);
+            if let Err(err) = policy.check_url(&spec.url) {
+                return Output::error(format!(
+                    "tipple: http: {err} (pass --allow-private to allow local and private hosts)"
+                ));
             }
             crate::with_runtime(async move {
                 match send(&spec, &config).await {

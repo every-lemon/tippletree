@@ -532,6 +532,8 @@ tipple http run get_user --param id=42
 tipple http mock routes.toml --port 8080
 ```
 
+`tipple http run` refuses loopback, private, and link-local targets unless
+`--allow-private` is passed, which a run against the local mock server needs.
 `tipple http mock <routes.toml>` serves canned responses from `[[route]]`
 entries (`method`, `path`, `status`, `headers`, `body`) on `127.0.0.1` for
 offline runs.
@@ -1781,7 +1783,7 @@ branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository
 whose branch cannot be checked out is reported and skipped.
 
-After the run tipple multi prints one combined report table: repository,
+The command exits non-zero when any repository run or pull request failed, while still printing and writing the full report. After the run tipple multi prints one combined report table: repository,
 manifest branch, base branch, the short commit each repository ended on,
 the run state, the pull request URL, and any error. The same table is written
 to the state dir at multi/multi-report.md (usually
