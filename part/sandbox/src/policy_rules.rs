@@ -721,7 +721,7 @@ fn matches_any(pattern: &str, candidates: &Candidates, action: PolicyAction) -> 
     match compiled {
         Ok(compiled) => {
             let options = glob::MatchOptions {
-                case_insensitive: net,
+                case_sensitive: !net,
                 require_literal_separator: false,
                 require_literal_leading_dot: false,
             };
