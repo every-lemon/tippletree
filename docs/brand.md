@@ -22,107 +22,97 @@
 
 | File | Use |
 | --- | --- |
-| `assets/brand/tippletree-logo.svg` | Primary horizontal lockup (mark + wordmark) for light surfaces: README, docs, web |
-| `assets/brand/tippletree-icon.svg` | Square icon-only mark: app icon, favicon, avatars, widgets |
-| `assets/brand/tippletree-mono.svg` | Monochrome horizontal lockup in Snow on transparent: dark terminals, dark UI |
-| `assets/brand/tippletree-terminal.txt` | Terminal mark in plain (no colour) and ANSI 24-bit colour variants |
+| `assets/brand/tipple-logo.svg` | Primary horizontal lockup (mark + wordmark) for light surfaces: README, docs, web |
+| `assets/brand/tipple-mark.svg` | Standalone mark on transparent, Canopy Green drop over Deep Canopy ripples: avatars, loading art, light surfaces |
+| `assets/brand/tipple-wordmark.svg` | Standalone wordmark in Ink on transparent: when the mark sits elsewhere on the page |
+| `assets/brand/tipple-icon.svg` | App icon and favicon: Snow mark on a rounded Deep Canopy tile |
+| `assets/brand/tipple-mono.svg` | One-colour horizontal lockup in Snow on transparent: dark terminals, dark UI |
+| `assets/brand/tipple-terminal.txt` | Terminal mark in plain (no colour) and ANSI 24-bit colour variants |
 
-Every SVG is hand-written. The mark is flat filled shapes in two greens; the
-wordmark is live text in a system sans stack, so there are no embedded fonts,
-gradients, or rasters. Preview renders are kept with the crew's review renders,
-not in this folder.
+Every SVG is hand-written from geometric paths. The wordmark is drawn as
+outlined strokes, not live text, so there are no embedded fonts, gradients, or
+rasters. Preview renders are kept with the crew's review renders, not in this
+folder.
 
 ## Mark construction
 
-- Canopy: six plain circles (light bulbs) in a 1-2-3 cone — one top, two
-  middle, three bottom — in Canopy Green. No necks, bases, rays, or outlines.
-- Trunk (bark): one short rounded bar in Deep Canopy, held clear of the canopy
-  by a visible 14-unit gap so bark and leaves read as separate elements.
-- The silhouette is a tree of bulbs — the "tip tree". It stays legible at
-  16 px and flattens to a single Snow colour in the monochrome variant.
+- The mark is a single drop falling onto still water — the "tip" and the
+  "ripple" of the name. The drop is Canopy Green; the two ripple rings beneath
+  it are Deep Canopy, so the drop carries the focus and the whole mark flattens
+  to one colour for the monochrome and icon variants.
+- **Drop**: 256×256 canvas. Apex at (128, 34); bulb circle centred (128, 104)
+  with radius 36 (x 92–164, y 68–140); two cubic shoulders run tangent from the
+  apex into the bulb, giving the familiar teardrop taper.
+- **Ripples**: two lower-half elliptical arcs sharing the centre (128, 160)
+  directly below the drop: inner ring 54×22, outer ring 96×50 (centreline
+  radii), both with a 14-unit stroke and round caps. The rings open upward
+  toward the drop and step out symmetrically, 206 units across at the widest.
+- **Optical corrections**: the drop's visual mass sits above the wider ripple
+  base, so the ring pair is pulled tight to the drop (inner ring ends clear the
+  bulb by about 13 units) and the mark keeps 34 units above and 39 below on the
+  256 canvas, so it sits evenly on a baseline instead of floating low.
+- **Legibility**: the drop, the gap, and both rings stay distinct down to
+  16 px; the icon variant swaps to a solid tile so it reads on light and dark
+  browser chrome alike.
 
-### How this mark was designed
+### Icon and lockups
 
-Built with the logo-design discipline skill (brief → concepts → audit → tests):
-
-- **Brief assumptions**: 256×256 symbol canvas, developer audience, adjectives
-  grounded / clever / warm / dependable / botanical; owner constraints (cone
-  of plain-circle bulbs on a trunk, green-only palette).
-- **Geometry**: 4-unit grid. Bulbs are r = 28 (diameter 56) at centres
-  (128,48), (94,103), (162,103), (60,158), (128,158), (196,158): 68-unit
-  horizontal pitch (12-unit gaps) and 55-unit row pitch, leaving an 8.7-unit
-  diagonal gap between tiers. The trunk is a 20×32 rounded bar (r = 10) at
-  y = 200, ending at y = 232; the canopy's lowest edge is y = 186, so a
-  14-unit gap separates bark from leaves.
-- **Optical corrections**: the mark is lifted 2 units above geometric centre
-  (top margin 20, bottom margin 24) so it sits evenly on a baseline; the row
-  pitch was opened from 52 to 55 units so adjacent tiers keep a clear gap at
-  16 px instead of merging; the bark gap was tuned to 14 units (about 0.9 px
-  at 16 px) — the smallest gap that still reads as separation without leaving
-  the mark feeling like two unrelated parts.
-- **One idea, two greys of green**: the canopy carries the colour; the bark in
-  Deep Canopy recedes so the bulbs stay the focus, and everything flattens to
-  one colour for reversed/mono use.
-- **Tests**: skill `svg_audit.py` reported no issues (100/100, 1 colour, 0
-  gradients); 16 px pixel test checked on light and dark; the concept overview
-  sheet (kept with the crew's review renders) shows the three built directions
-  (A six-bulb cone, B graded cone, C ten-bulb tipi) with A recommended.
-- **Deliberate deviation**: the wordmark stays live `<text>` in a system sans
-  stack because the owner asked for a system font stack and zero embedded
-  fonts, rather than outlined letterforms.
+- **Icon / favicon** (`tipple-icon.svg`): a 256×256 rounded square (rx 58) in
+  Deep Canopy with the mark in Snow. The corners stay clear of the widget safe
+  area and the ring ends never touch the tile edge.
+- **Horizontal lockup** (`tipple-logo.svg`, `tipple-mono.svg`): 616×176 canvas.
+  The mark is scaled to 0.78 and lifted 14 units, and the wordmark starts at
+  x = 196, so the drop's apex lines up with the top of the "t" and the ripples
+  hang just below the baseline.
 
 ## Wordmark
 
-The lockup sets "Tipple" in a geometric sans at weight 700 with tight
-negative tracking (-0.024em), using the stack:
-
-```
-Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-"Helvetica Neue", Arial, sans-serif
-```
-
-"Tipple" is Ink on light surfaces; the monochrome lockup sets the whole word in
-Snow. Keep the word on one line and never draw custom letterforms.
+"tipple" is a custom geometric lowercase drawn as paths: 20-unit strokes with
+round caps and joins on a x-height of 56–108, ascender top at 20 and descender
+bottom at 140, on a 420×176 canvas. The "i" is a stem and dot, both "p"s and
+the "e" are circles, and the "e" opens at the lower right. The wordmark is Ink
+on light surfaces and Snow on dark surfaces; keep it on one line and never
+re-typeset, stretch, or add a drop shadow.
 
 ## Palette
 
 | Name | Hex | Where |
 | --- | --- | --- |
-| Canopy Green | `#1F7A4C` | Bulbs of the canopy |
-| Deep Canopy | `#14523B` | Trunk |
-| Ink | `#0D1F1A` | Tipple wordmark and body text on light surfaces |
-| Snow | `#EAF4EE` | Monochrome lockup and text on dark surfaces |
+| Canopy Green | `#1F7A4C` | Drop of the mark, primary accent |
+| Deep Canopy | `#14523B` | Ripple rings, icon tile, structural chrome and dim text |
+| Ink | `#0D1F1A` | Wordmark and body text on light surfaces; TUI background |
+| Snow | `#EAF4EE` | Monochrome lockup, icon mark, text on dark surfaces |
 
 The identity is green-led. There is no orange or terracotta in the brand; do
 not add new hues for brand assets.
 
 ## Clear space and minimum size
 
-- Clear space: keep at least 24 units (about one bulb diameter, one fifth of
-  the mark's height at 256) free on every side of the lockup or icon.
+- Clear space: keep at least 24 units free on every side of the lockup, mark,
+  or icon (about one third of the drop's width at 256).
 - Minimum size for the horizontal lockup: 160 px wide on screen, 32 mm in
   print. Below that, switch to the icon-only mark.
-- Minimum size for the icon: 16 px (favicon size; the bulb cone and trunk still
-  read as a tree).
-- Minimum size for the terminal mark: 17 columns wide; the art is 17 columns by
-  8 rows and the TUI shows the text-only splash on narrower panes.
+- Minimum size for the mark: 32 px on screen. Minimum size for the icon:
+  16 px (favicon size; the tile, drop, and rings still read at tab size).
+- Minimum size for the terminal mark: 28 columns wide; the art is 28 columns
+  by 13 rows and the TUI shows the text-only splash on narrower panes.
 
 ## Terminal art
 
-`assets/brand/tippletree-terminal.txt` holds two sections separated by a blank
+`assets/brand/tipple-terminal.txt` holds two sections separated by a blank
 line:
 
-- `plain: bulb canopy and bark, no colour` — an eight-line block-art bulb tree
-  with a blank row separating canopy from bark, safe on any terminal.
-- `ansi: 24-bit two greens` — the same eight lines in Canopy Green with the
-  bark in Deep Canopy (`ESC[38;2;31;122;76m` / `ESC[38;2;20;82;59m`), ending
-  each row with `ESC[0m`.
+- `plain: block characters only, no colour` — the same drop and ripples as a
+  13-line block-art mark, safe on any terminal.
+- `ansi: 24-bit colour half blocks` — the same lines in Canopy Green for the
+  drop and Deep Canopy for the rings (`ESC[38;2;31;122;76m` /
+  `ESC[38;2;20;82;59m`), ending each row with `ESC[0m`.
 
 Print a section straight to a terminal:
 
 ```sh
-awk 'BEGIN{RS=""} NR==1' assets/brand/tippletree-terminal.txt | tail -n +2   # plain
-awk 'BEGIN{RS=""} NR==2' assets/brand/tippletree-terminal.txt | tail -n +2   # ANSI colour
+awk 'BEGIN{RS=""} NR==1' assets/brand/tipple-terminal.txt | tail -n +2   # plain
+awk 'BEGIN{RS=""} NR==2' assets/brand/tipple-terminal.txt | tail -n +2   # ANSI colour
 ```
 
 The TUI splash in `part/tui/src/ui.rs` embeds the plain section at compile time
@@ -130,12 +120,11 @@ with `include_str!` and paints it in the active theme's accent colour, falling
 back to the text-only splash when the transcript pane is narrower than the
 mark. Edit the art in the text file and rebuild; no code change is needed.
 
-
 ## TUI palette
 
-The default TUI theme is `tippletree` (Tipple Canopy): Canopy Green
-`#1F7A4C` as accent, Deep Canopy `#14523B` for structural chrome and dim
-text, Ink `#0D1F1A` background, and Snow `#EAF4EE` foreground. Success,
-warning, error, code, selection, diff, focused borders, and status-bar
-tokens derive from the same green-family palette. Alternate built-in and
-custom themes remain available through `--theme` and `/theme`.
+The default TUI theme (Tipple Canopy) is led by Canopy Green `#1F7A4C` as
+accent, Deep Canopy `#14523B` for structural chrome and dim text, Ink `#0D1F1A`
+background, and Snow `#EAF4EE` foreground. Success, warning, error, code,
+selection, diff, focused borders, and status-bar tokens derive from the same
+green-family palette. Alternate built-in and custom themes remain available
+through `--theme` and `/theme`.
