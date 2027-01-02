@@ -1,7 +1,7 @@
-# TippleTree TUI Design
+# Tipple TUI Design
 
 Status: implemented design brief for the interactive surface of the single
-Rust binary. Scope: `part/tui` (crate `tipple-tui`, brand TippleTree) and its
+Rust binary. Scope: `part/tui` (crate `tipple-tui`, brand Tipple) and its
 rendering layer `part/term` (crate `tipple-term`). The TUI composes screens
 from `tipple-term` buffers, layout splits, styles, and widgets; `crossterm`
 remains only the input event backend. The build-order checklist at the end is
@@ -13,7 +13,7 @@ normalisation, message caches), `source/opencode/packages/tui` (the
 OpenCode-class pane model, leader-key keymap, overlays and sidebar), and
 `source/codex/codex-rs/tui` (ratatui/crossterm event loop, composer, shimmer,
 side-pane divider dragging, snapshot-stable rendering). Those upstream trees
-are references only; TippleTree does not depend on ratatui. The goal is to
+are references only; Tipple does not depend on ratatui. The goal is to
 reach OpenCode-class power from the first usable release rather than growing
 it in a later rewrite.
 
@@ -21,12 +21,12 @@ it in a later rewrite.
 
 ## 1. Layout
 
-TippleTree always runs in the terminal's alternate screen with mouse capture
+Tipple always runs in the terminal's alternate screen with mouse capture
 and bracketed paste enabled. The screen is a vertical stack of three bands,
 with the middle band split horizontally when the side panel is open:
 
 ```
-┌ TippleTree ─ session: fix-stream-cursor ─ 2 tabs ─────────────────────────┐
+┌ Tipple ─ session: fix-stream-cursor ─ 2 tabs ─────────────────────────────────┐
 │                                                                          │
 │  Transcript stream (virtualized, sticky-tail)          │ Side panel      │
 │  ─ user message                                        │ [Files|Diff|Todo]│

@@ -1,4 +1,4 @@
-[0m[1;38;2;31;122;76m ✻ TippleTree [0m[38;2;62;143;108m│ [0m[1;38;2;234;244;238;48;2;31;122;76m●1 New session [0m                       [0m[38;2;62;143;108m [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar [0m
+[0m[1;38;2;31;122;76m ✻ Tipple [0m[38;2;62;143;108m│ [0m[1;38;2;234;244;238;48;2;31;122;76m●1 New session [0m                       [0m    [38;2;62;143;108m [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar [0m
 
 [0m[38;2;31;122;76m                                                 ████[0m
 [0m[38;2;31;122;76m                                                 ▀██▀[0m
@@ -7,7 +7,7 @@
 [0m[38;2;31;122;76m                                            ▄██▄ ▄██▄ ▄██▄[0m
 [0m[38;2;31;122;76m                                            ███▀ ████ ▀███[0m
 
-[0m[1;38;2;234;244;238m  >_ TippleTree (v0.0.1-beta.1)[0m
+[0m[1;38;2;234;244;238m  >_ Tipple (v0.0.1-beta.1)[0m
 [0m[38;2;62;143;108m     /home/dev/tippletree[0m
 
 [0m[38;2;62;143;108m  Type a prompt · / commands · @ files · Ctrl+P palette · ? help[0m
@@ -25,6 +25,6 @@
 
 
 
-[0m[38;2;234;244;238m› [0m[38;2;62;143;108mAsk Tippletree to do anything[0m
+[0m[38;2;234;244;238m› [0m[38;2;62;143;108mAsk Tipple to do anything[0m
 [0m[38;2;62;143;108m  ? for shortcuts[0m
 [0m[1;38;2;234;244;238m ○ idle [0m[38;2;234;244;238manthropic/claude-sonnet [0m[1;38;2;234;244;238mgeneral [0m[38;2;62;143;108mauto s:new tippletree [0m[38;2;234;244;238mmain ±2 [0m[38;2;234;244;238;48;2;13;31;26m                [0m[38;2;62;143;108m0 tok $0.0000 [0m

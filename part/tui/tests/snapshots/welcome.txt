@@ -1,4 +1,4 @@
- ✻ TippleTree │ ●1 New session                         [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+ ✻ Tipple │ ●1 New session                         [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 
                                                  ████
                                                  ▀██▀
@@ -7,7 +7,7 @@
                                             ▄██▄ ▄██▄ ▄██▄
                                             ███▀ ████ ▀███
 
-  >_ TippleTree (v0.0.1-beta.1)
+  >_ Tipple (v0.0.1-beta.1)
      /home/dev/tippletree
 
   Type a prompt · / commands · @ files · Ctrl+P palette · ? help
@@ -25,6 +25,6 @@
 
 
 
-› Ask Tippletree to do anything
+› Ask Tipple to do anything
   ? for shortcuts
  ○ idle anthropic/claude-sonnet general auto s:new tippletree main ±2                 0 tok $0.0000

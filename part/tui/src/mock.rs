@@ -1,6 +1,6 @@
 use crate::state::{AppEvent, Effect, Role};
 
-const GREETING: &str = "Welcome to TippleTree. The core is not wired yet, so this transcript is driven by the local mock feed. Type a prompt and press Enter, or open `/` for the command palette.";
+const GREETING: &str = "Welcome to Tipple. The core is not wired yet, so this transcript is driven by the local mock feed. Type a prompt and press Enter, or open `/` for the command palette.";
 
 const MOCK_REPLY: &str = "Here is the mocked plan for your prompt:\n\n## Steps\n- Read the file and check the layout\n- Run `cargo test` to verify the change\n\n```rust\nfn main() {\n    let answer = 42;\n    println!(\"answer = {}\", answer);\n}\n```\n\nOnce the core protocol lands, these chunks come from the real agent loop.";
 
@@ -225,7 +225,7 @@ mod tests {
         pump(&mut state, &mut feed, 4000, 45);
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].role, Role::Assistant);
-        assert!(state.messages[0].text().contains("Welcome to TippleTree"));
+        assert!(state.messages[0].text().contains("Welcome to Tipple"));
         assert!(!state.messages[0].streaming);
         assert_eq!(state.status, Status::Idle);
         assert!(state.tokens() > 0);

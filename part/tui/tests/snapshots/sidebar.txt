@@ -1,4 +1,4 @@
- ✻ TippleTree │ ●1 What changed in the workspace?      [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+ ✻ Tipple │ ●1 What changed in the workspace?      [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 › What changed in the workspace?                               Files  ×
 Two files are touched: the cast exporter and its test.         general · anthropic/claude-sonnet · …
                                                               Files Diff Todo Usage Git Sess Jobs …
@@ -25,6 +25,6 @@ Two files are touched: the cast exporter and its test.         general · anthro
 
 
                                                                ^B close
-› Ask Tippletree to do anything
+› Ask Tipple to do anything
   ? for shortcuts                                                                 92% context left
  ○ idle anthropic/claude-sonnet general auto s:new tippletree main ±2      15.2k/200.0k ctx $0.0186

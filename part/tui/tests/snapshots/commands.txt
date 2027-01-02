@@ -1,4 +1,4 @@
- ✻ TippleTree │ ●1 Show me the session commands.       [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+ ✻ Tipple │ ●1 Show me the session commands.       [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 › Show me the session commands.
 Start typing a command in the prompt to filter the list.
 

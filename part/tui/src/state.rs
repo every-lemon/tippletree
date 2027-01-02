@@ -103,7 +103,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Show session id, model, tokens, cwd, and queued approvals",
     ),
     ("/help", "Show keys and commands"),
-    ("/quit", "Exit TippleTree"),
+    ("/quit", "Exit Tipple"),
     ("/stack", "Stacked branches: create, restack, submit, list"),
     (
         "/cherry-pick",
@@ -2170,7 +2170,7 @@ impl TuiState {
             ),
             PaletteItem::new(
                 "cmd:/quit",
-                "Quit TippleTree",
+                "Quit Tipple",
                 "Exit the TUI",
                 "/quit",
                 &["quit", "exit", "close"],
@@ -2761,10 +2761,10 @@ impl TuiState {
             } else {
                 self.language.t("status.idle")
             };
-            return format!("TippleTree · {state}");
+            return format!("Tipple · {state}");
         }
         if let Some(title) = self.session_title() {
-            return format!("TippleTree · {title}");
+            return format!("Tipple · {title}");
         }
         if let Some(prompt) = self
             .messages
@@ -2781,14 +2781,14 @@ impl TuiState {
                 .take(40)
                 .collect();
             if !snippet.is_empty() {
-                return format!("TippleTree · {snippet}");
+                return format!("Tipple · {snippet}");
             }
         }
-        "TippleTree".to_string()
+        "Tipple".to_string()
     }
 
     pub fn transcript_markdown(&self) -> String {
-        let mut out = String::from("# TippleTree transcript\n\n");
+        let mut out = String::from("# Tipple transcript\n\n");
         if let Some(title) = self.session_title() {
             out.push_str(&format!("Session: {title}\n\n"));
         }
@@ -3455,7 +3455,7 @@ impl TuiState {
                     && self.elapsed_ms.saturating_sub(self.turn_started_ms) >= LONG_TURN_MS
                 {
                     self.pending_completion = Some(format!(
-                        "TippleTree finished after {:.1}s",
+                        "Tipple finished after {:.1}s",
                         self.elapsed_ms.saturating_sub(self.turn_started_ms) as f64 / 1000.0
                     ));
                 }
@@ -3499,7 +3499,7 @@ impl TuiState {
                 self.status = Status::Streaming;
                 if self.notify && !self.focused {
                     self.pending_completion =
-                        Some(format!("TippleTree needs approval for {notice_tool}"));
+                        Some(format!("Tipple needs approval for {notice_tool}"));
                 }
             }
             AppEvent::ReviewRequested { request_id, change } => {
@@ -3882,7 +3882,7 @@ impl TuiState {
                     self.jobs_notified.insert(id.clone());
                     if self.notify && !self.focused {
                         self.pending_completion =
-                            Some(format!("TippleTree job {id} {status} · {command}"));
+                            Some(format!("Tipple job {id} {status} · {command}"));
                     }
                 }
                 self.jobs = jobs;
@@ -7743,7 +7743,7 @@ mod tests {
         state.apply(Event::App(AppEvent::SafeguardBlocked {
             rule: "malware.create".to_string(),
             category: "malware and ransomware".to_string(),
-            message: "TippleTree Safeguard blocked tool shell: rule malware.create".to_string(),
+            message: "Tipple Safeguard blocked tool shell: rule malware.create".to_string(),
             decision: "block".to_string(),
             tool: Some("shell".to_string()),
         }));
@@ -8846,16 +8846,16 @@ mod tests {
         assert!(state.screen_reader);
         assert!(state.reduced_motion);
         assert_eq!(state.theme_name, "high-contrast");
-        assert_eq!(state.terminal_title(), "TippleTree · idle");
+        assert_eq!(state.terminal_title(), "Tipple · idle");
         state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
         state.apply(Event::App(AppEvent::Delta("hi".to_string())));
-        assert_eq!(state.terminal_title(), "TippleTree · streaming");
+        assert_eq!(state.terminal_title(), "Tipple · streaming");
         state.apply(Event::App(AppEvent::MessageCompleted));
         assert_eq!(
             state.take_completion_notice().as_deref(),
             Some("Reply ready")
         );
-        assert_eq!(state.terminal_title(), "TippleTree · idle");
+        assert_eq!(state.terminal_title(), "Tipple · idle");
         state.execute_command("/screen-reader");
         assert!(!state.screen_reader);
         assert_eq!(state.theme_name, "high-contrast");
@@ -9710,15 +9710,15 @@ mod tests {
     #[test]
     fn terminal_title_uses_session_title_or_prompt_snippet() {
         let mut state = TuiState::new();
-        assert_eq!(state.terminal_title(), "TippleTree");
+        assert_eq!(state.terminal_title(), "Tipple");
         let effects = {
             typed(&mut state, "explain the render cache please");
             state.apply(key(KeyCode::Enter))
         };
         assert!(matches!(effects.first(), Some(Effect::Submit(_))));
         let title = state.terminal_title();
-        assert!(title.starts_with("TippleTree · explain the render cache"));
-        assert!(title.chars().count() <= "TippleTree · ".chars().count() + 40);
+        assert!(title.starts_with("Tipple · explain the render cache"));
+        assert!(title.chars().count() <= "Tipple · ".chars().count() + 40);
         state.apply(Event::App(AppEvent::SessionTitleChanged {
             id: "abc".to_string(),
             title: "Cache pass".to_string(),
@@ -9734,7 +9734,7 @@ mod tests {
             pinned: false,
             folder: None,
         }])));
-        assert_eq!(state.terminal_title(), "TippleTree · Cache pass");
+        assert_eq!(state.terminal_title(), "Tipple · Cache pass");
     }
 
     #[test]
@@ -9782,7 +9782,7 @@ mod tests {
         }));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
         let markdown = state.transcript_markdown();
-        assert!(markdown.starts_with("# TippleTree transcript"));
+        assert!(markdown.starts_with("# Tipple transcript"));
         assert!(markdown.contains("## User"));
         assert!(markdown.contains("hello there"));
         assert!(markdown.contains("## Assistant"));
@@ -9795,7 +9795,7 @@ mod tests {
         typed(&mut state, &format!("/export {}", path.display()));
         state.apply(key(KeyCode::Enter));
         let written = std::fs::read_to_string(&path).unwrap();
-        assert!(written.contains("# TippleTree transcript"));
+        assert!(written.contains("# Tipple transcript"));
         assert!(written.contains("Hi!"));
         let _ = std::fs::remove_file(&path);
     }
@@ -9809,7 +9809,7 @@ mod tests {
         state.apply(Event::Tick(2000));
         state.apply(Event::App(AppEvent::MessageCompleted));
         let notice = state.take_completion_notice().expect("expected notice");
-        assert!(notice.contains("TippleTree finished"));
+        assert!(notice.contains("Tipple finished"));
         assert!(state.take_completion_notice().is_none());
 
         state.notify = false;
@@ -11625,7 +11625,7 @@ mod tests {
         let path = dir.join("tipple-transcript.html");
         let html = std::fs::read_to_string(&path).expect("html export written");
         assert!(html.starts_with("<!DOCTYPE html>"));
-        assert!(html.contains("TippleTree"));
+        assert!(html.contains("Tipple"));
         assert!(html.contains("hello &lt;world&gt;"));
         let _ = std::fs::remove_dir_all(&dir);
         let mut state = TuiState::new();
