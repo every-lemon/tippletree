@@ -233,9 +233,10 @@ mod tests {
                 Ok(_) => panic!("expected an invalid-argument error"),
                 Err(err) => err,
             };
+            let debug = format!("{err:?}");
             assert!(
-                matches!(err, ToolError::InvalidArgs(message) if message.ends_with("must be a non-negative integer")),
-                "{err:?}"
+                matches!(&err, ToolError::InvalidArgs(message) if message.ends_with("must be a non-negative integer")),
+                "{debug}"
             );
         }
         let defaulted = tool
