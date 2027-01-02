@@ -40,9 +40,16 @@ attempt, the exit code, and the fix step.
 | `--poll-ms <MS>` | `250` | filesystem poll interval |
 | `--max-runs <N>` | `0` | stop after N runs (0 = watch until interrupted) |
 | `--clear` | off | clear the screen before each run |
+| `--notify` | off | send a terminal notification when a run or the watch finishes |
 
 Use `--fix` for deterministic repairs such as `cargo fmt` or
 `cargo clippy --fix`; leave it off to let the agent edit the code.
+
+With `--notify`, watch sends one terminal notification (OSC 777, the bell, and
+`TIPPLETREE_NOTIFY_COMMAND` with `TIPPLETREE_NOTIFY_TITLE`/`_BODY`) when the
+fix loop finishes — green, fix failure, no progress, or the attempt cap — and
+one per run in `--rerun` mode, so a long watch running in another tab can tell
+you it is done.
 
 ## Change-driven reruns
 

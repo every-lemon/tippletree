@@ -1096,14 +1096,11 @@ impl AgentLoop {
                 .collect();
         }
 
-        let safeguard_config = if self.config.safeguard == tipple_config::SafeguardConfig::default()
-        {
-            tipple_config::load()
-                .map(|config| config.safeguard)
-                .unwrap_or_default()
-        } else {
-            self.config.safeguard.clone()
-        };
+        let loaded_safeguard = tipple_config::load()
+            .map(|config| config.safeguard)
+            .unwrap_or_default();
+        let safeguard_config =
+            crate::config::effective_safeguard_config(&self.config.safeguard, &loaded_safeguard);
         let guard = tipple_safeguard::Safeguard::from_config(&safeguard_config);
         let safeguard = match &self.config.safeguard_audit_path {
             Some(path) => guard.with_audit_path(path),
