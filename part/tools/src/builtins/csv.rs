@@ -461,18 +461,24 @@ fn parse_filters(input: &Value) -> Result<Vec<(String, String, String)>, ToolErr
     Ok(filters)
 }
 
-fn parse_columns(input: &Value) -> Vec<String> {
-    input
-        .get("columns")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+fn parse_columns(input: &Value) -> Result<Vec<String>, ToolError> {
+    let Some(value) = input.get("columns") else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value.as_array().ok_or_else(|| {
+        ToolError::InvalidArgs("columns must be a list of column names".to_string())
+    })?;
+    let mut columns = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item.as_str().ok_or_else(|| {
+            ToolError::InvalidArgs(format!("column names must be strings, got {item}"))
+        })?;
+        columns.push(name.to_string());
+    }
+    Ok(columns)
 }
 
 fn column_index(dataset: &Dataset, name: &str) -> Result<usize, ToolError> {
@@ -638,9 +644,12 @@ impl Tool for CsvTool {
             .map_err(|err| ToolError::Io(err.to_string()))?;
         let dataset =
             load_dataset(&content, delimiter, has_header).map_err(ToolError::InvalidArgs)?;
-        let selected = parse_columns(&input);
+        let selected = parse_columns(&input)?;
         let rendered = match action {
             "summary" => {
+                for name in &selected {
+                    column_index(&dataset, name)?;
+                }
                 let summary = summarize(&dataset, &selected);
                 if format == "json" {
                     serde_json::to_string_pretty(&summary)
@@ -844,6 +853,58 @@ mod tests {
             )
             .await;
         assert!(error.is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_unknown_columns_in_summary() {
+        let root = temp_dir("bad-summary-column");
+        std::fs::write(root.join("people.csv"), SAMPLE).unwrap();
+        let tool = CsvTool;
+        let ctx = ToolContext::new(&root);
+        let error = tool
+            .execute(
+                json!({
+                    "path": "people.csv",
+                    "action": "summary",
+                    "columns": ["name", "missing"]
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("unknown column: missing"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn rejects_non_string_columns() {
+        let root = temp_dir("bad-column-type");
+        std::fs::write(root.join("people.csv"), SAMPLE).unwrap();
+        let tool = CsvTool;
+        let ctx = ToolContext::new(&root);
+        let error = tool
+            .execute(
+                json!({
+                    "path": "people.csv",
+                    "action": "summary",
+                    "columns": ["name", 7]
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("column names must be strings"));
+        let error = tool
+            .execute(
+                json!({"path": "people.csv", "action": "head", "columns": "name"}),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("columns must be a list of column names"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
