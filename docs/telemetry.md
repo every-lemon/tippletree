@@ -32,7 +32,7 @@ tipple telemetry clear
   event count, and the top event names.
 - `summary` groups events by kind and name, with the time span; `--json` emits
   the same summary as JSON.
-- `clear` deletes the event file.
+- `clear` deletes the event file and prints `cleared <path>`, or `no telemetry events at <path>` when there is nothing to delete.
 
 ## Bug bundles
 
