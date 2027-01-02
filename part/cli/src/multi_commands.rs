@@ -67,7 +67,7 @@ pub fn list_command(args: &MultiArgs) -> Output {
         .collect();
     if args.json {
         match serde_json::to_string_pretty(&listings) {
-            Ok(text) => return Output::ok(format!("{text}\n")),
+            Ok(text) => return report_output(&outcomes, format!("{text}\n")),
             Err(err) => return Output::error(format!("tipple multi: {err}")),
         }
     }
@@ -199,7 +199,7 @@ pub fn multi_command(args: MultiArgs) -> Output {
         Ok(path) => text.push_str(&format!("report: {}\n", path.display())),
         Err(err) => text.push_str(&format!("report not written: {err}\n")),
     }
-    Output::ok(text)
+    report_output(&outcomes, text)
 }
 
 #[derive(Debug)]
@@ -404,6 +404,17 @@ fn pr_body(prompt: &str, links: &[(String, String)]) -> String {
         body.push_str(&format!("- {}: {url}\n", repo));
     }
     body
+}
+
+fn report_output(outcomes: &[RepoOutcome], text: String) -> Output {
+    let failed = outcomes
+        .iter()
+        .any(|outcome| outcome.run_exit != 0 || outcome.error.is_some());
+    Output {
+        stdout: text,
+        stderr: String::new(),
+        code: if failed { 1 } else { 0 },
+    }
 }
 
 fn head_commit(repo: &Path) -> Option<String> {
@@ -759,5 +770,29 @@ mod tests {
         let commit = head_commit(&repo).unwrap();
         assert!(commit.len() >= 7, "{commit}");
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn report_output_exits_non_zero_when_a_repository_fails() {
+        let ok = vec![RepoOutcome {
+            repo: "/repos/a".to_string(),
+            branch: None,
+            base: None,
+            commit: None,
+            run_exit: 0,
+            pr_url: None,
+            error: None,
+        }];
+        assert_eq!(report_output(&ok, "done\n".to_string()).code, 0);
+        let mut failed = ok.clone();
+        failed[0].run_exit = 1;
+        assert_eq!(report_output(&failed, "failed\n".to_string()).code, 1);
+        let mut errored = ok.clone();
+        errored[0].error = Some("boom".to_string());
+        assert_eq!(report_output(&errored, "error\n".to_string()).code, 1);
+        assert_eq!(
+            report_output(&failed, "failed\n".to_string()).stdout,
+            "failed\n"
+        );
     }
 }

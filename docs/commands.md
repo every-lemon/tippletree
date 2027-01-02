@@ -1774,7 +1774,7 @@ branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository
 whose branch cannot be checked out is reported and skipped.
 
-After the run tipple multi prints one combined report table: repository,
+The command exits non-zero when any repository run or pull request failed, while still printing and writing the full report. After the run tipple multi prints one combined report table: repository,
 manifest branch, base branch, the short commit each repository ended on,
 the run state, the pull request URL, and any error. The same table is written
 to the state dir at multi/multi-report.md (usually
