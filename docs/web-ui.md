@@ -80,10 +80,10 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
 | `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
-| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}` |
+| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}`; a missing `id` returns `400` |
 | `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
 | `GET /api/approval?id=<id>` | required | Read one forwarded approval (`approvalId`, `tool`, `input`, `status`, `decision`, `url`) |
-| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}` |
+| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}`; unknown decisions return `400`, already-answered approvals `409` |
 | `GET /api/approvals` | required | List pending forwarded approvals |
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
 | `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
