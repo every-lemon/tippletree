@@ -58,7 +58,7 @@ pub fn format_marketplace_entries(entries: &[&MarketplaceEntry], query: Option<&
     out
 }
 
-pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, String> {
+fn configured_index_source(index: Option<&str>) -> Result<String, String> {
     let source = match index {
         Some(index) => index.to_string(),
         None => tipple_config::load()
@@ -68,6 +68,18 @@ pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, S
             .clone()
             .unwrap_or_default(),
     };
+    let source = source.trim().to_string();
+    if source.is_empty() {
+        return Err(
+            "no marketplace index configured; set [marketplace] index in config.toml or pass --index"
+                .to_string(),
+        );
+    }
+    Ok(source)
+}
+
+pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, String> {
+    let source = configured_index_source(index)?;
     load_index_from(&source).await
 }
 
@@ -92,8 +104,15 @@ pub async fn configured_index_verified(
     index: Option<&str>,
     public_key: Option<&str>,
 ) -> Result<MarketplaceIndex, String> {
-    let index = configured_index(index).await?;
-    if let Some(key) = configured_public_key(public_key)? {
+    let source = configured_index_source(index)?;
+    let key = configured_public_key(public_key)?;
+    if key.is_none() && tipple_config::is_remote_source(&source) {
+        return Err(format!(
+            "marketplace index {source} is fetched over the network but no marketplace public key is configured; set [marketplace] public_key in config.toml to verify it"
+        ));
+    }
+    let index = load_index_from(&source).await?;
+    if let Some(key) = key {
         tipple_config::verify_index_signature(&index, &key)?;
     }
     Ok(index)
