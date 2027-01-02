@@ -53,6 +53,12 @@ requested. Without `--no-changelog` it writes the generated section into
 `CHANGELOG.md` (inserted under `# Changelog`, replacing an existing section
 for the same version).
 
+Every applied release also writes the generated notes to
+`docs/releases/<version>.md` (for example `docs/releases/0.0.1.md`), created
+with its directory, and commits the file with the manifest and changelog.
+`--notes-file <path>` writes the notes somewhere else instead; a path outside
+the repository is written but left out of the commit.
+
 ### 3. Tag and push
 
 `tipple release --version 0.0.1 --apply` bumps `[workspace.package]` in
