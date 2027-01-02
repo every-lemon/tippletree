@@ -4,6 +4,7 @@
 
 First release of Tipple, a terminal coding agent.
 
+- Drawing a double-width character over the leading half of another double-width character left the overwritten glyph's continuation cell behind, so a redrawn line carried a zero-width hole; the terminal buffer now blanks that orphaned continuation when it writes the new glyph's own continuation.
 - `tipple http run --allow-private` now also permits redirects to local and private hosts; the opt-in reached the first URL but not the redirect policy, so a local saved request that bounced to another local path failed with a blocked-host error.
 - Running a saved HTTP request with a run-time `body`, `json`, or `form` in the `http_request` tool now replaces the saved request's body kind instead of failing with `send only one of json, form, or body`.
 - Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
