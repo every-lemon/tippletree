@@ -1310,6 +1310,10 @@ pub enum Effect {
     },
     NewSession,
     ForkSession(Option<String>),
+    ForkSessionAt {
+        message_index: usize,
+        label: Option<String>,
+    },
     ResumeSession(String),
     ResumeSessionAt {
         id: String,
@@ -5804,6 +5808,20 @@ impl TuiState {
                     }
                 }
             }
+            KeyCode::Char('f') => {
+                let blocks = self.copy_blocks();
+                if let Some(block) = blocks.get(visual.cursor) {
+                    let message_index = block.message_index;
+                    self.visual = None;
+                    if !self.session_id.trim().is_empty() {
+                        self.open_new_tab();
+                        return vec![Effect::ForkSessionAt {
+                            message_index,
+                            label: None,
+                        }];
+                    }
+                }
+            }
             _ => {}
         }
         Vec::new()
@@ -9260,6 +9278,33 @@ mod tests {
         assert!(copied.contains("tool output"));
         assert!(copied.contains("second block"));
         assert_eq!(state.take_clipboard(), None);
+    }
+
+    #[test]
+    fn visual_mode_forks_the_highlighted_message_into_a_new_tab() {
+        let mut state = TuiState::new();
+        state.session_id = "parent".to_string();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
+        state.apply(Event::App(AppEvent::Delta("first prompt".to_string())));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first answer".to_string())));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("second answer".to_string())));
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('v')));
+        state.apply(key(KeyCode::Char('k')));
+        let effects = state.apply(key(KeyCode::Char('f')));
+        assert_eq!(
+            effects,
+            vec![Effect::ForkSessionAt {
+                message_index: 1,
+                label: None
+            }]
+        );
+        assert!(state.visual.is_none());
+        assert_eq!(state.session_tabs.len(), 2);
+        assert_eq!(state.active_tab, 1);
+        assert_eq!(state.session_tabs[0].session_id, "parent");
     }
 
     #[test]
