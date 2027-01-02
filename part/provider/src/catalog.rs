@@ -152,7 +152,10 @@ pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
 
 pub fn enrich_model(provider: &str, id: &str) -> Option<ModelInfo> {
     let models = curated_models_for(provider);
-    if let Some(exact) = models.iter().find(|candidate| candidate.id == id) {
+    if let Some(exact) = models
+        .iter()
+        .find(|candidate| candidate.id.eq_ignore_ascii_case(id.trim()))
+    {
         return Some(exact.clone());
     }
     let provider_lower = provider.to_ascii_lowercase();
