@@ -286,8 +286,9 @@ mod tests {
         }
     }
 
-    fn search_workspace() -> (PathBuf, ToolContext) {
-        let root = std::env::temp_dir().join(format!("tipple-ast-search-{}", std::process::id()));
+    fn search_workspace(name: &str) -> (PathBuf, ToolContext) {
+        let root =
+            std::env::temp_dir().join(format!("tipple-ast-search-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/lib.rs"), "fn hello() { let value = 1; }\n").unwrap();
@@ -297,7 +298,7 @@ mod tests {
 
     #[tokio::test]
     async fn ast_search_finds_matches_in_the_workspace() {
-        let (root, ctx) = search_workspace();
+        let (root, ctx) = search_workspace("finds-matches");
         let output = (&AstSearchTool as &dyn Tool)
             .execute(json!({"query": "(identifier) @id", "path": "src"}), &ctx)
             .await
@@ -315,7 +316,7 @@ mod tests {
 
     #[tokio::test]
     async fn ast_search_reports_query_errors_without_failing() {
-        let (root, ctx) = search_workspace();
+        let (root, ctx) = search_workspace("query-errors");
         let output = (&AstSearchTool as &dyn Tool)
             .execute(json!({"query": "((((", "path": "src"}), &ctx)
             .await
