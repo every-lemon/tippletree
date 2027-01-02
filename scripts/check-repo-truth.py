@@ -23,6 +23,8 @@ VARIANT = re.compile(r"^    ([A-Z][A-Za-z0-9]*)\b", re.M)
 SCRIPT_PATH = re.compile(r"scripts/[A-Za-z0-9_./-]+")
 INVOCATION = re.compile(r"tipple\s+([a-z][a-z0-9-]*)")
 MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)")
+GITHUB_URL = re.compile(r"github(?:usercontent)?\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
+FORMER_OWNERS = ("every-lemon", "TippleTree")
 HEADING = re.compile(r"^#{1,6}\s+(.*)$")
 ANCHOR_CACHE: dict[Path, set[str]] = {}
 
@@ -129,6 +131,18 @@ def broken_links() -> list[str]:
     return broken
 
 
+def stale_repo_urls() -> list[str]:
+    stale = []
+    for page in page_files():
+        if not page.exists():
+            continue
+        for number, line in enumerate(page.read_text().splitlines(), start=1):
+            for owner, repo in GITHUB_URL.findall(line):
+                if owner in FORMER_OWNERS:
+                    stale.append(f"{page.relative_to(ROOT)}:{number}: {owner}/{repo}")
+    return stale
+
+
 def unbalanced_fences() -> list[str]:
     unbalanced = []
     for page in sorted(DOCS.glob("**/*.md")):
@@ -186,6 +200,7 @@ def main() -> int:
     invocations = doc_invocations()
     fences = unbalanced_fences()
     duplicates = duplicate_workflow_keys()
+    stale = stale_repo_urls()
     links = broken_links()
     scripts = missing_workflow_scripts()
     if commands:
@@ -208,11 +223,15 @@ def main() -> int:
         print("workflow mappings with a repeated key:", file=sys.stderr)
         for duplicate in duplicates:
             print(f"  {duplicate}", file=sys.stderr)
+    if stale:
+        print("links that still point at a former repository owner:", file=sys.stderr)
+        for link in stale:
+            print(f"  {link}", file=sys.stderr)
     if scripts:
         print("workflow steps that call a missing script:", file=sys.stderr)
         for script in scripts:
             print(f"  {script}", file=sys.stderr)
-    if commands or invocations or fences or links or duplicates or scripts:
+    if commands or invocations or fences or links or duplicates or stale or scripts:
         return 1
     print(
         "repo truth check passed: every command is documented, every doc example runs a real "
