@@ -167,18 +167,37 @@ fn apply_base(candidates: Vec<String>, base: Option<&str>, default_base: &str) -
     }
 }
 
+const MAX_REDIRECTS: usize = 4;
+
+fn web_policy_for(ctx: &ToolContext) -> WebPolicy {
+    match &ctx.sandbox {
+        Some(sandbox) => sandbox.web_policy().clone(),
+        None => WebPolicy::default(),
+    }
+}
+
 fn check_policy(ctx: &ToolContext, url: &str) -> Result<(), ToolError> {
-    let result = match &ctx.sandbox {
-        Some(sandbox) => sandbox.check_url(url),
-        None => WebPolicy::default().check_url(url),
-    };
-    result.map_err(|err| ToolError::Denied(err.to_string()))
+    web_policy_for(ctx)
+        .check_url(url)
+        .map_err(|err| ToolError::Denied(err.to_string()))
+}
+
+fn redirect_policy(policy: WebPolicy) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() + 1 > MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        match policy.check_url(attempt.url().as_str()) {
+            Ok(()) => attempt.follow(),
+            Err(err) => attempt.error(err.to_string()),
+        }
+    })
 }
 
 async fn fetch_doc(ctx: &ToolContext, candidates: &[String]) -> Result<(String, String), String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::limited(4))
+        .redirect(redirect_policy(web_policy_for(ctx)))
         .build()
         .map_err(|err| err.to_string())?;
     let mut last_error = String::new();
@@ -636,6 +655,37 @@ mod tests {
             .await
             .unwrap();
         assert!(missing.content.contains("no project documentation matched"));
+    }
+
+    #[tokio::test]
+    async fn refuses_redirects_to_hosts_outside_the_web_policy() {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        use tipple_sandbox::Sandbox;
+
+        let root = temp_dir("redirect");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 1024];
+                let _ = stream.read(&mut buffer);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: http://localhost:9/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                let _ = stream.flush();
+            }
+        });
+        let policy = WebPolicy::default()
+            .allow_hosts(vec!["127.0.0.1".to_string()])
+            .allow_private(true);
+        let sandbox = Arc::new(Sandbox::new(&root).with_web_policy(policy));
+        let ctx = ToolContext::new(&root).with_sandbox(sandbox);
+        let error = fetch_doc(&ctx, &[format!("http://127.0.0.1:{port}/doc.html")])
+            .await
+            .unwrap_err();
+        assert!(error.contains("localhost"), "{error}");
+        assert!(error.contains("not in the allowlist"), "{error}");
     }
 
     #[tokio::test]
