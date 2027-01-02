@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `scripts/check-exit-codes.sh` no longer reports success when nothing was
+  surveyed: a failing `tipple --help`, an empty command listing, or every
+  command being skipped now exits 2 instead of `checked 0 commands, 0
+  mismatches`, and a fixture test covers those paths in CI.
 - Tool-call audit records are written under a process-wide lock, so
   concurrent agents sharing one audit log no longer read the same tail hash
   and append two records claiming the same predecessor, which made
