@@ -408,19 +408,22 @@ pub fn osc_notify_sequence(text: &str) -> String {
 }
 
 pub fn run_notify_command(command: &str, text: &str) {
-    let command = command.trim();
+    let command = command.trim().to_string();
     if command.is_empty() {
         return;
     }
-    let _ = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .env("TIPPLETREE_NOTIFY_TITLE", "TippleTree")
-        .env("TIPPLETREE_NOTIFY_BODY", text)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    let text = text.to_string();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .env("TIPPLETREE_NOTIFY_TITLE", "TippleTree")
+            .env("TIPPLETREE_NOTIFY_BODY", text)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
 }
 
 pub fn osc52_sequence(text: &str) -> String {
@@ -945,6 +948,36 @@ mod tests {
         assert!(sequence.starts_with("\x1b]52;c;"));
         assert!(sequence.contains("aGk="));
         assert!(sequence.ends_with("\x07"));
+    }
+
+    #[test]
+    fn notify_command_receives_the_body_through_the_environment() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-tui-notify-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("body.log");
+        let command = format!(
+            "printf '%s|%s' \"$TIPPLETREE_NOTIFY_TITLE\" \"$TIPPLETREE_NOTIFY_BODY\" > {}",
+            log.display()
+        );
+        run_notify_command(&command, "done; $(touch pwned)");
+        let mut written = String::new();
+        for _ in 0..200 {
+            if let Ok(text) = std::fs::read_to_string(&log) {
+                written = text;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(written, "TippleTree|done; $(touch pwned)");
+        assert!(!dir.join("pwned").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

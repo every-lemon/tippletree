@@ -1210,6 +1210,8 @@ impl AgentLoop {
             }
         }
 
+        let mut stitched_text = String::new();
+        let mut stitched_thinking = String::new();
         'turns: loop {
             if turns > 0 {
                 self.capture_undo_tree(&format!("turn {turns}"));
@@ -1372,8 +1374,6 @@ impl AgentLoop {
                 }
             }
             let auto_continue_max = self.config.auto_continue_max;
-            let mut stitched_text = String::new();
-            let mut stitched_thinking = String::new();
             let mut continuation_attempts = 0usize;
             let mut pending_calls: Vec<PendingToolCall> = Vec::new();
             loop {
@@ -1601,7 +1601,10 @@ impl AgentLoop {
                 }
                 if provider_failed {
                     if !assistant_text.is_empty() || !assistant_thinking.is_empty() {
-                        let _ = sink.send(AgentEvent::StreamReset);
+                        let _ = sink.send(AgentEvent::StreamReset {
+                            text: stitched_text.clone(),
+                            thinking: stitched_thinking.clone(),
+                        });
                     }
                     let error = stream_error.unwrap_or_else(|| {
                         ProviderError::Parse("provider stream failed".to_string())
@@ -1820,13 +1823,13 @@ impl AgentLoop {
             let mut assistant_content = Vec::new();
             if !stitched_thinking.is_empty() {
                 assistant_content.push(Content::Thinking {
-                    thinking: stitched_thinking,
+                    thinking: std::mem::take(&mut stitched_thinking),
                     signature: None,
                 });
             }
             if !stitched_text.is_empty() {
                 assistant_content.push(Content::Text {
-                    text: stitched_text,
+                    text: std::mem::take(&mut stitched_text),
                 });
             }
             for call in &pending_calls {
@@ -3108,7 +3111,7 @@ mod tests {
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         let reset_at = events
             .iter()
-            .position(|event| matches!(event, AgentEvent::StreamReset))
+            .position(|event| matches!(event, AgentEvent::StreamReset { .. }))
             .expect("a failed stream emits StreamReset");
         let retry_text_at = events
             .iter()
@@ -3118,6 +3121,52 @@ mod tests {
         assert_eq!(
             outcome.messages.last().map(|message| message.text()),
             Some("complete".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_reset_keeps_text_stitched_before_the_failed_continuation() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                vec![
+                    Ok(StreamEvent::TextDelta {
+                        text: "first half ".to_string(),
+                    }),
+                    Ok(StreamEvent::Done {
+                        stop_reason: StopReason::MaxTokens,
+                    }),
+                ],
+                vec![
+                    Ok(StreamEvent::TextDelta {
+                        text: "second".to_string(),
+                    }),
+                    Err(ProviderError::Network("connection reset".to_string())),
+                ],
+                text_events("third"),
+            ],
+        ));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(ToolRegistry::new()),
+            LoopConfig::new("session-reset-keep"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        let reset = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::StreamReset { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .expect("a failed continuation emits StreamReset");
+        assert_eq!(reset, "first half ");
+        assert_eq!(
+            outcome.messages.last().map(|message| message.text()),
+            Some("first half third".to_string())
         );
     }
 
