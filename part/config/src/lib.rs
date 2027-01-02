@@ -865,6 +865,7 @@ pub struct BudgetConfig {
     pub session_usd: Option<f64>,
     pub daily_usd: Option<f64>,
     pub warn_at: Vec<f64>,
+    pub ask_at: Option<f64>,
 }
 
 impl Default for BudgetConfig {
@@ -873,6 +874,7 @@ impl Default for BudgetConfig {
             session_usd: None,
             daily_usd: None,
             warn_at: vec![0.8],
+            ask_at: None,
         }
     }
 }

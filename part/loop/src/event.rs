@@ -118,6 +118,12 @@ pub enum AgentEvent {
         spent_usd: f64,
         cap_usd: f64,
     },
+    BudgetAsk {
+        scope: String,
+        spent_usd: f64,
+        cap_usd: f64,
+        threshold_usd: f64,
+    },
     ProviderWait {
         provider: String,
         reason: String,
@@ -213,6 +219,12 @@ mod tests {
                 scope: "session".to_string(),
                 spent_usd: 2.5,
                 cap_usd: 2.0,
+            },
+            AgentEvent::BudgetAsk {
+                scope: "session".to_string(),
+                spent_usd: 1.7,
+                cap_usd: 2.0,
+                threshold_usd: 1.6,
             },
             AgentEvent::ProviderWait {
                 provider: "anthropic".to_string(),

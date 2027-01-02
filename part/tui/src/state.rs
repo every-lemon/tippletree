@@ -1233,6 +1233,12 @@ pub enum AppEvent {
         spent_micros: u64,
         cap_micros: u64,
     },
+    BudgetAsk {
+        scope: String,
+        spent_micros: u64,
+        cap_micros: u64,
+        threshold_micros: u64,
+    },
     UsageLedger(crate::usage::UsageView),
     PermissionsLoaded(Vec<PermissionEntry>),
     McpStatus(usize),
@@ -3908,6 +3914,32 @@ impl TuiState {
                         "budget exceeded: {scope} cap {} reached ({} spent) · turn stopped · raise [budget] {cap_key} in config.toml and retry",
                         crate::usage::cost_text(cap_micros),
                         crate::usage::cost_text(spent_micros)
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::BudgetAsk {
+                scope,
+                spent_micros,
+                cap_micros,
+                threshold_micros,
+            } => {
+                self.budget_warning = true;
+                self.status = Status::Idle;
+                self.approval = None;
+                self.approval_queue.clear();
+                let percent = if cap_micros > 0 {
+                    (spent_micros as f64 / cap_micros as f64) * 100.0
+                } else {
+                    100.0
+                };
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "budget ask: {scope} threshold {} reached ({} of {} cap, {percent:.0}% used) · turn paused · raise [budget] session_usd or ask_at in config.toml to continue",
+                        crate::usage::cost_text(threshold_micros),
+                        crate::usage::cost_text(spent_micros),
+                        crate::usage::cost_text(cap_micros)
                     ),
                 ));
                 self.scroll_from_bottom = 0;

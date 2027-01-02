@@ -689,6 +689,17 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             spent_micros: crate::usage::micros(spent_usd),
             cap_micros: crate::usage::micros(cap_usd),
         }],
+        AgentEvent::BudgetAsk {
+            scope,
+            spent_usd,
+            cap_usd,
+            threshold_usd,
+        } => vec![AppEvent::BudgetAsk {
+            scope: scope.clone(),
+            spent_micros: crate::usage::micros(spent_usd),
+            cap_micros: crate::usage::micros(cap_usd),
+            threshold_micros: crate::usage::micros(threshold_usd),
+        }],
         AgentEvent::LongSessionUpdate {
             status,
             tick,
@@ -814,6 +825,7 @@ fn subagent_text(event: &AgentEvent) -> String {
         | AgentEvent::AutoContinue { .. }
         | AgentEvent::BudgetWarning { .. }
         | AgentEvent::BudgetExceeded { .. }
+        | AgentEvent::BudgetAsk { .. }
         | AgentEvent::LongSessionUpdate { .. } => String::new(),
     }
 }

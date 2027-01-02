@@ -549,7 +549,9 @@ async fn stream_history_cancel(
                         ladder_notes.push(format!("{class} (escalated)"));
                     }
                 }
-                AgentEvent::BudgetWarning { .. } | AgentEvent::BudgetExceeded { .. } => {}
+                AgentEvent::BudgetWarning { .. }
+                | AgentEvent::BudgetExceeded { .. }
+                | AgentEvent::BudgetAsk { .. } => {}
                 AgentEvent::ProviderWait { .. } => {}
                 AgentEvent::Done {
                     stop_reason,
