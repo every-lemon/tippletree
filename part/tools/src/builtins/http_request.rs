@@ -400,7 +400,7 @@ mod tests {
 
         assert_eq!(spec.method, "GET");
         assert_eq!(spec.url, "https://api.example.test/users");
-        assert_eq!(spec.headers.len(), 2, "{:?}", spec.headers);
+        assert_eq!(spec.headers.len(), 3, "{:?}", spec.headers);
         assert_eq!(
             spec.headers.get("accept").map(String::as_str),
             Some("text/plain")
