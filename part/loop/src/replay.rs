@@ -460,7 +460,7 @@ impl ReplayOutcome {
             "text": self.text,
             "transcript": self.transcript,
             "events": self.events,
-            "stop_reason": format!("{:?}", self.stop_reason).to_lowercase(),
+            "stop_reason": stop_reason_key(&self.stop_reason),
         })
     }
 }
@@ -662,6 +662,22 @@ mod tests {
         assert_eq!(stop_reason_key(&StopReason::Unknown), "unknown");
         assert_eq!(stop_reason_from_key("not-a-reason"), StopReason::Unknown);
         assert_eq!(stop_reason_from_key(""), StopReason::Unknown);
+    }
+
+    #[test]
+    fn replay_outcome_json_uses_canonical_stop_reason_keys() {
+        let outcome = ReplayOutcome {
+            events: Vec::new(),
+            transcript: String::new(),
+            text: String::new(),
+            stop_reason: StopReason::EndTurn,
+        };
+        assert_eq!(outcome.to_json()["stop_reason"], json!("end_turn"));
+        let max = ReplayOutcome {
+            stop_reason: StopReason::MaxTokens,
+            ..outcome
+        };
+        assert_eq!(max.to_json()["stop_reason"], json!("max_tokens"));
     }
 
     #[test]
