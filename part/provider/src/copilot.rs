@@ -6,8 +6,8 @@ use crate::provider::{sse_response_stream, ChatStream, Provider};
 use crate::types::{ChatRequest, ModelInfo, ProviderError};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.githubcopilot.com";
-pub const EDITOR_VERSION: &str = "Tipple/0.0.1";
-pub const EDITOR_PLUGIN_VERSION: &str = "tipple-core/0.0.1";
+pub const EDITOR_VERSION: &str = concat!("Tipple/", env!("CARGO_PKG_VERSION"));
+pub const EDITOR_PLUGIN_VERSION: &str = concat!("tipple-core/", env!("CARGO_PKG_VERSION"));
 pub const INTEGRATION_ID: &str = "tipple";
 
 #[derive(Debug, Clone)]

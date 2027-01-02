@@ -338,7 +338,10 @@ shapes (`ghp_`, `sk-`, `AKIA`, `xoxb-`), `NAME=value` environment assignments,
 and absolute paths outside the workspace are replaced with `[REDACTED]` or
 `[path]`.
 
-`tipple crash-report` prints the last report, `--path` prints only its path,
+Only the newest 20 crash reports are kept; older files are removed when a new
+report is written. If the report cannot be written (for example a read-only
+state directory) the hook falls back to the standard panic message, and a
+closed stderr never turns the panic into an abort. `tipple crash-report` prints the last report, `--path` prints only its path,
 `--list` lists recent reports newest first (`--limit N`, default 5), and
 `--json` emits the report with its path and size. `tipple doctor` shows the
 log directory and the last crash file if present.
@@ -907,10 +910,13 @@ commits since the latest tag (or `--from`) with `tipple changelog`, and renders
 GitHub-ready release notes with a compare link when `--repo-url` is known.
 
 Without `--apply` the plan is printed and nothing is written. With `--apply`
-the manifest version is rewritten, the changelog section is inserted under the
-`# Changelog` title, `--notes-file` is written when given, the changed files are
-committed, and the tag is created. Applying refuses to run on a dirty working
-tree unless `--allow-dirty` is passed.
+the manifest version is rewritten (workspace crates get the same version in
+`Cargo.lock`, so a `--locked` build still works), the changelog section is
+inserted under the
+`# Changelog` title (any stale `## Unreleased` block is dropped, since its
+entries are in the new section), `--notes-file` is written when given, the
+changed files are committed, and the tag is created. Applying refuses to run on
+a dirty working tree unless `--allow-dirty` is passed.
 
 Planning also refuses before anything is written when the commit range since
 the previous tag is empty, when the target tag already exists, or when the
@@ -1566,6 +1572,24 @@ tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
 
 Delete sessions not updated in the given number of days; prints the pruned ids.
 
+### `tipple sessions compact <id>`
+
+Rewrite one session file losslessly: messages superseded by the latest
+compaction snapshot are replaced by that snapshot's messages, earlier
+compaction events are dropped, and only the last usage line is kept. All other
+records (metadata, custom events, titles) stay as they are, and the session
+still loads with the same messages, usage, and cost.
+
+| Flag | Meaning |
+| --- | --- |
+| `--write` | rewrite the session file in place (atomic replace); without it the command only reports the savings |
+| `--json` | print `id`, `messages`, `lines_before`, `lines_after`, `bytes_before`, `bytes_after`, and `written` |
+
+```sh
+tipple sessions compact 1a2cd91e9c3f34405
+tipple sessions compact 1a2cd91e9c3f34405 --write --json
+```
+
 ```sh
 tipple sessions
 tipple sessions --search "render cache" --since 7
@@ -1576,6 +1600,7 @@ tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions export 1a2cd91e9c3f34405 --format pdf -o session.pdf
 tipple sessions import dump.json
+tipple sessions compact 1a2cd91e9c3f34405 --write
 tipple sessions prune --older-than 30
 ```
 
@@ -1723,7 +1748,7 @@ the pull requests linked to one another.
 
 | Flag | Meaning |
 | --- | --- |
-| `--repo <path>` | repository directory (repeatable; defaults to `[multi_repo] repos`) |
+| `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
 | `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
@@ -1740,6 +1765,13 @@ a pull request titled from the prompt with the prompt in its body. Once every
 repository has a pull request, each body gets a `### Linked pull requests`
 list naming the others, updated through `gh pr edit`. A repository whose run
 exits non-zero is reported and skipped for pull request creation.
+
+When a workspace manifest is present it drives the run: `tipple multi` without
+`--repo` targets every manifest repository, and `--repo <name>` picks entries
+by name. Before the prompt runs, each repository checks out its manifest
+branch (creating it from `workspace.base` when it does not exist yet), and the
+pull request targets that branch on top of `workspace.base`. A repository
+whose branch cannot be checked out is reported and skipped.
 
 ### Workspace manifest
 
@@ -2000,9 +2032,11 @@ tipple skills remove deploy
 
 ## `tipple mock`
 
-Serve canned HTTP responses from a route table for tests and offline runs. The
-table lives in `.tippletree/mock-routes.toml` unless a path is passed; see
-[http-client.md](http-client.md) for the fields.
+Serve canned HTTP responses from a route table for tests and offline runs. It is
+the same mock server as `tipple http mock`, with defaults for the project table:
+the file lives in `.tippletree/mock-routes.toml` unless a path is passed, and
+both `[[route]]` and `[[routes]]` table names are accepted. See
+[http-client.md](http-client.md) for the fields and matching rules.
 
 | Command | What it does |
 | --- | --- |

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -67,6 +68,7 @@ pub struct AgentSelection {
     pub instructions: Option<String>,
     pub allowlist: Option<Vec<String>>,
     pub read_only: bool,
+    pub permissions: BTreeMap<String, Permission>,
     pub model: Option<String>,
     pub provider: Option<String>,
 }
@@ -104,6 +106,7 @@ pub fn resolve_agent(
             instructions: builtin_agent_instructions(kind).map(str::to_string),
             allowlist: None,
             read_only: kind.read_only(),
+            permissions: BTreeMap::new(),
             model: None,
             provider: None,
         });
@@ -126,6 +129,7 @@ pub fn resolve_agent(
             instructions,
             allowlist: agent.tools.clone(),
             read_only: agent.is_read_only(),
+            permissions: agent.permissions.clone(),
             model: agent.model.clone(),
             provider: agent.provider.clone(),
         });
@@ -141,6 +145,11 @@ pub fn apply_agent_tools(
     tools: Arc<ToolRegistry>,
     selection: &AgentSelection,
 ) -> Arc<ToolRegistry> {
+    let tools = if selection.permissions.is_empty() {
+        tools
+    } else {
+        Arc::new(tools.with_permission_overrides(&selection.permissions))
+    };
     let include: Option<Vec<&str>> = match &selection.allowlist {
         Some(list) => Some(list.iter().map(String::as_str).collect()),
         None if selection.read_only => Some(vec!["read", "glob", "grep"]),
@@ -1184,6 +1193,29 @@ mod tests {
         let err = resolve_agent(cwd, Some("nonexistent-agent")).unwrap_err();
         assert!(err.contains("unknown agent"));
         assert!(err.contains("general"));
+    }
+
+    #[test]
+    fn custom_agent_permissions_are_enforced_on_primary_tools() {
+        let dir =
+            std::env::temp_dir().join(format!("tipple-agent-permissions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents = dir.join(".tippletree").join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("locked.md"),
+            "---\nname: locked\ndescription: Locked agent\nmode: primary\npermissions:\n  shell: deny\n---\nPrompt\n",
+        )
+        .unwrap();
+        let selection = resolve_agent(&dir, Some("locked")).unwrap();
+        assert_eq!(selection.permissions.get("shell"), Some(&Permission::Deny));
+        let config = Config::default();
+        let tools = apply_agent_tools(tool_registry(&config), &selection);
+        assert_eq!(
+            tools.permission_decision("shell", &serde_json::json!({"command": "echo hi"})),
+            tipple_sandbox::Decision::Deny
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -278,7 +278,7 @@ pub fn plugin_tool_specs(config_dir: &Path) -> Vec<PluginToolSpec> {
         let Ok(manifest) = PluginManifest::load(&plugin_dir) else {
             continue;
         };
-        if manifest.name != *name {
+        if !manifest.name.eq_ignore_ascii_case(name) {
             continue;
         }
         for tool in &manifest.tools {
@@ -316,7 +316,7 @@ pub fn plugin_hooks(config_dir: &Path) -> Vec<HookEntry> {
         let Ok(manifest) = PluginManifest::load(&plugin_dir) else {
             continue;
         };
-        if manifest.name != *name {
+        if !manifest.name.eq_ignore_ascii_case(name) {
             continue;
         }
         entries.extend(manifest.hook_entries(&plugin_dir));

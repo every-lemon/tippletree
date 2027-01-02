@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 
 use glob::Pattern;
 use serde_json::{json, Value};
@@ -51,16 +52,37 @@ impl Tool for GlobTool {
             .map(str::to_string)
             .unwrap_or_else(|| ctx.cwd.to_string_lossy().to_string());
         let root = ctx.check_path(&root_text, PathMode::Read)?;
+        if !root.exists() {
+            return Ok(ToolOutput::error(
+                ToolKind::Glob,
+                "glob",
+                format!("path not found: {root_text}"),
+            ));
+        }
         let mut matches = Vec::new();
-        for relative in walk_search_files(&root) {
-            if pattern.matches_path(&relative) {
-                matches.push(path_to_display(&relative));
-                let full_path = root.join(&relative);
-                if let Ok(content) = fs::read_to_string(&full_path) {
-                    ctx.record_content(&full_path, &content);
+        if root.is_file() {
+            let name = PathBuf::from(
+                root.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+            );
+            if pattern.matches_path(&name) {
+                matches.push(path_to_display(&name));
+                if let Ok(content) = fs::read_to_string(&root) {
+                    ctx.record_content(&root, &content);
                 }
-                if matches.len() >= MAX_RESULTS {
-                    break;
+            }
+        } else {
+            for relative in walk_search_files(&root) {
+                if pattern.matches_path(&relative) {
+                    matches.push(path_to_display(&relative));
+                    let full_path = root.join(&relative);
+                    if let Ok(content) = fs::read_to_string(&full_path) {
+                        ctx.record_content(&full_path, &content);
+                    }
+                    if matches.len() >= MAX_RESULTS {
+                        break;
+                    }
                 }
             }
         }
@@ -98,6 +120,43 @@ mod tests {
         assert!(output.content.contains("src/lib.rs"));
         assert!(!output.content.contains("readme.md"));
         assert_eq!(output.display.kind, ToolKind::Glob);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn file_search_path_matches_its_own_name() {
+        let dir = std::env::temp_dir().join(format!("tipple-glob-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let hit = GlobTool
+            .execute(json!({"pattern": "*.rs", "path": "src/main.rs"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!hit.is_error);
+        assert_eq!(hit.content.trim(), "main.rs");
+        let miss = GlobTool
+            .execute(json!({"pattern": "*.md", "path": "src/main.rs"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!miss.is_error);
+        assert!(miss.content.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn missing_search_path_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("tipple-glob-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ctx = ToolContext::new(&dir);
+        let output = GlobTool
+            .execute(json!({"pattern": "**/*.rs", "path": "missing"}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("path not found: missing"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

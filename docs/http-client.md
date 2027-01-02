@@ -16,6 +16,11 @@ returns a response summary with secrets removed.
 | `form` | Form-encoded body fields |
 | `body` | Raw text body |
 
+Header names must be HTTP token characters and header values may only carry
+printable ASCII, spaces, and tabs; a name with spaces or a value with a newline
+or other control character is rejected before the request is sent, naming the
+header, instead of failing later inside the HTTP client.
+
 Send at most one of `json`, `form`, and `body`; two of them is an argument
 error. The single field that is set is sent as given.
 
@@ -28,8 +33,9 @@ followed, so a token never reaches a service the request did not name; the
 error message names the redirect origin (host and port) and never includes the
 secret. Same-origin redirects, including `https://example.test:443` to
 `https://example.test`, are followed normally. `max_body_bytes` caps the
-returned body (default 16 KiB, clamped between 256 bytes and 200 KB) and the
-response reports `truncated: true` when the cap bites.
+returned body (default 16 KiB, clamped between 256 bytes and 200 KB); reading
+stops at the cap instead of downloading the rest of the response, and the
+response reports `truncated: true` when it bites.
 
 Offline mode (`--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true`)
 refuses the tool before any socket is opened.
@@ -38,7 +44,9 @@ refuses the tool before any socket is opened.
 
 Reusable requests live in TOML files under `.tippletree/http-requests/` in the
 project and `~/.config/tippletree/http-requests/` for the user; a project file
-wins when both define the same name. Each file is a table of named requests:
+wins when both define the same name. The project directory is found by walking
+up from the working directory, so a request defined at the repository root is
+available from any subdirectory. Each file is a table of named requests:
 
 ```toml
 [get_user]
@@ -89,6 +97,13 @@ body = "{\"id\": 42}"
   start with `/`, a path carrying a query string, or an invalid glob pattern is
   an error instead of a route that never matches.
 
+`tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` runs the
+same mock server from a table file, `.tippletree/mock-routes.toml` by default,
+and `tipple mock check [routes] [--json]` validates a table without binding a
+socket. Both `[[route]]` and `[[routes]]` table names are accepted there, and
+`serve` prints the listening URL on stderr (with `--port 0` the chosen port is
+in that line).
+
 The same server is available to tests as `tipple_tools::http_mock::MockServer`:
 `start(routes)` binds an ephemeral port, `url(path)` builds request URLs,
 `records()` returns the method, path, query, headers, and body of every request
@@ -115,6 +130,10 @@ A secret reference is one of:
 An unknown reference is an error naming the refs that do exist, so the agent
 never silently sends an empty credential.
 
+`auth` replaces any `headers` entry with the same name regardless of casing, so
+a request that sets `authorization` in `headers` and also `auth` sends one
+`Authorization` header, not two.
+
 ## Redaction
 
 Secrets never reach the transcript, tool output, or logs:
@@ -137,44 +156,3 @@ body (JSON bodies are pretty-printed). `format: "json"` returns the same data as
 `status`, `url`, `headers`, `body`, `truncated`, and `redacted_headers`.
 A non-2xx response is returned as normal output with its status so the agent can
 read and branch on it.
-
-## Local mock server
-
-`tipple mock serve` answers HTTP requests from a route table instead of the
-network, so requests and tools can be exercised offline.
-
-```toml
-# .tippletree/mock-routes.toml
-[[routes]]
-method = "GET"
-path = "/v1/health"
-status = 200
-body = '{"status":"ok"}'
-description = "health check"
-
-[[routes]]
-method = "POST"
-path = "/v1/items"
-status = 201
-headers = { X-Mock = "yes" }
-body = '{"id":1}'
-```
-
-```sh
-tipple mock check
-tipple mock serve --port 8080
-tipple mock serve --routes ./routes.toml --host 127.0.0.1 --port 0
-```
-
-Each route needs a `path` starting with `/`; `method` defaults to `*` (any
-method, otherwise matched case-insensitively), `status` to 200 and must be in
-100-599, `headers` to none, and `body` to empty. Query strings are ignored when
-matching. A JSON body without an explicit `content-type` is served as
-`application/json`, any other body as `text/plain`.
-
-`serve` prints `mock server listening on http://<addr>` (with `--port 0` the
-chosen port is in that line) and logs `METHOD /path -> status` per request
-unless `--quiet` is set. A request that matches no route gets a 404 JSON body
-naming the method, the path, and every route the server knows, so a typo in a
-saved request is easy to spot. `check` validates the table and prints the
-routes without binding a socket.

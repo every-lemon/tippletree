@@ -901,6 +901,15 @@ pub enum SessionsAction {
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
     },
+    #[command(about = "Rewrite a session file losslessly, dropping superseded records")]
+    Compact {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(long, help = "Rewrite the session file in place (dry run otherwise)")]
+        write: bool,
+        #[arg(long, help = "Print the compaction result as JSON")]
+        json: bool,
+    },
     #[command(about = "Import a session from JSON, OpenAI, or Anthropic messages")]
     Import {
         #[arg(help = "Path to an exported JSON or message file")]
@@ -2630,7 +2639,7 @@ pub struct MultiArgs {
     pub prompt: Vec<String>,
     #[arg(
         long = "repo",
-        help = "Repository directory (repeatable; defaults to [multi_repo] repos)"
+        help = "Manifest repository name or directory (repeatable; defaults to the manifest repos, then [multi_repo] repos)"
     )]
     pub repos: Vec<PathBuf>,
     #[arg(long, help = "Do not open pull requests after each run")]
@@ -2881,6 +2890,13 @@ pub struct AuditLogArgs {
     pub json: bool,
     #[arg(long, help = "Only show entries for one tool")]
     pub tool: Option<String>,
+    #[arg(long, help = "Check the hash chain and report broken records")]
+    pub verify: bool,
+    #[arg(
+        long,
+        help = "Write the chained log as JSONL to a file, or - for stdout"
+    )]
+    pub export: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -2926,6 +2942,11 @@ pub struct WatchArgs {
     pub max_runs: usize,
     #[arg(long, help = "Clear the screen before each run")]
     pub clear: bool,
+    #[arg(
+        long,
+        help = "Send a terminal notification when a run or the watch finishes"
+    )]
+    pub notify: bool,
 }
 
 #[derive(Args, Debug)]
@@ -6525,6 +6546,46 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     },
                 }
             }
+            SessionsAction::Compact { id, write, json } => match store.compact(&id, write) {
+                Ok(outcome) => {
+                    if json {
+                        let body = serde_json::json!({
+                            "id": outcome.id,
+                            "messages": outcome.messages,
+                            "lines_before": outcome.lines_before,
+                            "lines_after": outcome.lines_after,
+                            "bytes_before": outcome.bytes_before,
+                            "bytes_after": outcome.bytes_after,
+                            "written": outcome.written,
+                        });
+                        Output::ok(format!("{body}\n"))
+                    } else if outcome.written {
+                        Output::ok(format!(
+                            "compacted session {}: {} lines -> {} lines ({} -> {} bytes)\n",
+                            outcome.id,
+                            outcome.lines_before,
+                            outcome.lines_after,
+                            outcome.bytes_before,
+                            outcome.bytes_after
+                        ))
+                    } else if outcome.lines_after < outcome.lines_before {
+                        Output::ok(format!(
+                            "session {} can shrink from {} to {} lines ({} -> {} bytes); pass --write to rewrite it\n",
+                            outcome.id,
+                            outcome.lines_before,
+                            outcome.lines_after,
+                            outcome.bytes_before,
+                            outcome.bytes_after
+                        ))
+                    } else {
+                        Output::ok(format!(
+                            "session {} has no superseded records to drop\n",
+                            outcome.id
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
             SessionsAction::Import { file, format } => {
                 let lower = format.trim().to_ascii_lowercase();
                 let result = match lower.as_str() {
@@ -9003,6 +9064,17 @@ async fn remote_command(args: RemoteArgs) -> Output {
             if text.trim().is_empty() {
                 return Output::usage("tipple remote run: command must not be empty".to_string());
             }
+            if let Some(target) = &target {
+                let normalized = tipple_tools::remote::normalize_target(target);
+                if !normalized.is_empty()
+                    && !tipple_tools::remote::TARGETS.contains(&normalized.as_str())
+                {
+                    return Output::usage(format!(
+                        "tipple remote run: unknown target `{target}` (expected {})",
+                        tipple_tools::remote::TARGETS.join(", ")
+                    ));
+                }
+            }
             let root = cwd
                 .as_deref()
                 .map(resolve_cli_cwd)
@@ -9834,19 +9906,28 @@ mod tests {
     fn version_prints_name_and_version() {
         let output = run(["tipple", "--version"]);
         assert_eq!(output.code, 0);
-        assert_eq!(output.stdout, "tippletree 0.0.1");
+        assert_eq!(
+            output.stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn short_version_flag_matches_long() {
-        assert_eq!(run(["tipple", "-V"]).stdout, "tippletree 0.0.1");
+        assert_eq!(
+            run(["tipple", "-V"]).stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn invoked_as_tt_keeps_behaviour() {
         let output = run(["tt", "--version"]);
         assert_eq!(output.code, 0);
-        assert_eq!(output.stdout, "tippletree 0.0.1");
+        assert_eq!(
+            output.stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
@@ -9900,6 +9981,14 @@ mod tests {
         let output = run(["tipple", "--nope"]);
         assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--nope"));
+    }
+
+    #[test]
+    fn unknown_remote_target_reports_usage_exit_code() {
+        let output = run(["tipple", "remote", "run", "--target", "bogus", "echo", "hi"]);
+        assert_eq!(output.code, 2);
+        assert!(output.stderr.contains("unknown target"));
+        assert!(output.stdout.is_empty());
     }
 
     #[test]

@@ -22,14 +22,15 @@ archive layout (`tipple` or `tipple.exe`, licence/README/CHANGELOG, `docs/`,
 | --- | --- | --- |
 | Linux x86_64 (glibc) | `tipple-linux-x86_64.tar.gz` | full workspace test, clippy, fmt on `ubuntu-latest`; release build |
 | Linux aarch64 (glibc) | `tipple-linux-aarch64.tar.gz` | `cargo check --workspace` nightly on `ubuntu-24.04-arm`; release build |
-| macOS Apple silicon | `tipple-macos-aarch64.tar.gz` | `cargo check --workspace` on every push to main and nightly on `macos-latest`; release build |
-| macOS Intel | `tipple-macos-x86_64.tar.gz` | `cargo check --workspace` nightly on `macos-latest`; release build |
+| Linux x86_64 (musl, static) | `tipple-linux-x86_64-musl.tar.gz` | `cargo check --workspace` nightly on `ubuntu-latest`; release build checked to be statically linked |
+| macOS (Intel and Apple silicon, universal) | `tipple-macos-universal.tar.gz` | `cargo check --workspace` on every push to main for aarch64 and nightly for both arches on `macos-latest`; release build lipos the two arches and checks both are present |
 | Windows x86_64 (MSVC) | `tipple-windows-x86_64.zip` | `cargo check --workspace` on every push to main and nightly on `windows-latest`; release build |
 
 Not covered automatically yet: a real end-to-end run on Windows or macOS
 (`tipple run`, TUI), the `tipple update` path on Windows (it replaces a
-running executable, so it cannot rename over itself; tracked separately), and
-musl/Alpine builds.
+running executable, so it cannot rename over itself; tracked separately);
+the musl archive is built and checked for static linking but not exercised on
+an Alpine host.
 
 ## Terminals
 

@@ -441,10 +441,12 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                 .get("name")
                 .and_then(Value::as_str)
                 .map(|value| value.to_string());
-            let tests = match suite.get("assertionResults").and_then(Value::as_array) {
-                Some(tests) => tests,
-                None => continue,
-            };
+            let empty: Vec<Value> = Vec::new();
+            let tests = suite
+                .get("assertionResults")
+                .and_then(Value::as_array)
+                .unwrap_or(&empty);
+            let mut suite_failed = false;
             for test in tests {
                 let name = test
                     .get("fullName")
@@ -456,6 +458,7 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                     "passed" => passed += 1,
                     "failed" => {
                         failed += 1;
+                        suite_failed = true;
                         let messages = test
                             .get("failureMessages")
                             .and_then(Value::as_array)
@@ -478,6 +481,26 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                     "pending" | "skipped" | "todo" | "disabled" => ignored += 1,
                     _ => {}
                 }
+            }
+            if !suite_failed && suite.get("status").and_then(Value::as_str) == Some("failed") {
+                failed += 1;
+                let messages = suite
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let (line_file, line) = extract_location(messages, true);
+                failures.push(TestFailure {
+                    name: file
+                        .clone()
+                        .unwrap_or_else(|| "unnamed test suite".to_string()),
+                    file: line_file.or_else(|| file.clone()),
+                    line,
+                    message: if messages.trim().is_empty() {
+                        "test suite failed to run".to_string()
+                    } else {
+                        clip(messages.trim(), 600)
+                    },
+                });
             }
         }
     }
@@ -636,6 +659,11 @@ pub fn parse_go_tests(output: &str) -> ParsedTests {
     if !saw_any {
         return ParsedTests::default();
     }
+    if failures.is_empty() {
+        if let Some(failure) = go_package_failure(output) {
+            failures.push(failure);
+        }
+    }
     for failure in failures.iter_mut() {
         if failure.message.is_empty() {
             failure.message = "test failed".to_string();
@@ -647,6 +675,35 @@ pub fn parse_go_tests(output: &str) -> ParsedTests {
         ignored: None,
         failures,
     }
+}
+
+fn go_package_failure(output: &str) -> Option<TestFailure> {
+    let mut panic_line: Option<String> = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("FAIL") && trimmed.contains('[') && trimmed.contains(']') {
+            let package = trimmed
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("go package")
+                .to_string();
+            return Some(TestFailure {
+                name: package,
+                file: None,
+                line: None,
+                message: clip(trimmed, 600),
+            });
+        }
+        if panic_line.is_none() && trimmed.starts_with("panic:") {
+            panic_line = Some(trimmed.to_string());
+        }
+    }
+    panic_line.map(|message| TestFailure {
+        name: "panic".to_string(),
+        file: None,
+        line: None,
+        message: clip(&message, 600),
+    })
 }
 
 fn parse_any(output: &str) -> ParsedTests {
@@ -852,6 +909,31 @@ mod tests {
     }
 
     #[test]
+    fn parses_go_package_level_failures_without_failing_tests() {
+        let panicked = "=== RUN   TestBoom\npanic: runtime error: index out of range [3] with length 3 [recovered]\n\nFAIL\texample.com/demo\t0.01s\n";
+        let parsed = parse_go_tests(panicked);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "panic");
+        assert!(parsed.failures[0]
+            .message
+            .contains("runtime error: index out of range"));
+
+        let build = "FAIL\texample.com/demo [build failed]\nFAIL\n";
+        let parsed = parse_go_tests(build);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures[0].name, "example.com/demo");
+        assert!(parsed.failures[0].message.contains("[build failed]"));
+
+        let green =
+            "=== RUN   TestOk\n--- PASS: TestOk (0.00s)\nPASS\nok  \texample.com/demo\t0.01s\n";
+        let parsed = parse_go_tests(green);
+        assert_eq!(parsed.failed, 0);
+        assert!(parsed.failures.is_empty());
+        assert_eq!(parsed.passed, Some(1));
+    }
+
+    #[test]
     fn parses_cargo_test_output_with_failures() {
         let output = "\nrunning 3 tests\ntest a::ok_one ... ok\ntest a::bad_one ... FAILED\ntest a::skipped ... ignored\n\nfailures:\n\n---- a::bad_one stdout ----\nthread 'a::bad_one' panicked at part/tools/src/packages.rs:42:9:\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    a::bad_one\n\ntest result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
         let parsed = parse_cargo_tests(output);
@@ -881,6 +963,23 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .ends_with("app.test.ts"));
+    }
+
+    #[test]
+    fn parses_jest_suite_level_failures() {
+        let output = "{\"numTotalTests\":3,\"numPassedTests\":1,\"numFailedTests\":2,\"testResults\":[{\"name\":\"/work/web/src/ok.test.ts\",\"status\":\"passed\",\"assertionResults\":[{\"fullName\":\"ok passes\",\"status\":\"passed\"}]},{\"name\":\"/work/web/src/broken.test.ts\",\"status\":\"failed\",\"message\":\"Test suite failed to run\\n\\n  SyntaxError: Unexpected token (3:9) at /work/web/src/broken.test.ts:14:5\",\"assertionResults\":[]},{\"name\":\"/work/web/src/setup.test.ts\",\"status\":\"failed\",\"message\":\"\"}],\"numPendingTests\":0}";
+        let parsed = parse_js_json(output);
+        assert_eq!(parsed.passed, Some(1));
+        assert_eq!(parsed.failed, 2);
+        assert_eq!(parsed.failures.len(), 2);
+        assert_eq!(parsed.failures[0].name, "/work/web/src/broken.test.ts");
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("/work/web/src/broken.test.ts")
+        );
+        assert_eq!(parsed.failures[0].line, Some(14));
+        assert!(parsed.failures[0].message.contains("SyntaxError"));
+        assert_eq!(parsed.failures[1].message, "test suite failed to run");
     }
 
     #[test]
