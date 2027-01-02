@@ -11,6 +11,7 @@ copied as-is.
 | [tippletree/repos.toml](tippletree/repos.toml) | `.tippletree/repos.toml` | A multi-repository workspace manifest for `tipple multi` |
 | [serve-headless.md](serve-headless.md) | read as a walkthrough | Queue headless tasks through `tipple serve --web` and its `/tasks` HTTP routes |
 | [dashboard-serve.md](dashboard-serve.md) | read as a walkthrough | Run the token-authenticated `tipple dashboard serve` UI and query its `/api/*` and `/healthz` endpoints |
+| [multi-repo.md](multi-repo.md) | read as a walkthrough | Run one prompt across several repositories from `.tippletree/repos.toml` and review them in the combined dashboard |
 | [tippletree/agents/reviewer.md](tippletree/agents/reviewer.md) | `.tippletree/agents/reviewer.md` | A read-only review agent with a tool allowlist and denied shell |
 | [tippletree/agents/docs-writer.md](tippletree/agents/docs-writer.md) | `.tippletree/agents/docs-writer.md` | A subagent that updates docs and changelog entries |
 | [tippletree/commands/review.md](tippletree/commands/review.md) | `.tippletree/commands/review.md` | A slash command template with `$1` and `$ARGUMENTS` |

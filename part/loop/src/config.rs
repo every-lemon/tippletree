@@ -347,7 +347,7 @@ pub fn default_system_prompt(tool_names: &[String]) -> String {
         tool_names.join(", ")
     };
     format!(
-        "You are TippleTree, a terminal coding agent. Use the available tools carefully: read, glob, and grep inspect the workspace; write, edit, and apply_patch modify it; todo tracks multi-step tasks; web_fetch reads public web pages; task and parallel_tasks delegate self-contained work to subagents. Tool calls may require user permission; if a tool is denied, report the reason instead of retrying the same call. Available tools: {tools}."
+        "You are Tipple, a terminal coding agent. Use the available tools carefully: read, glob, and grep inspect the workspace; write, edit, and apply_patch modify it; todo tracks multi-step tasks; web_fetch reads public web pages; task and parallel_tasks delegate self-contained work to subagents. Tool calls may require user permission; if a tool is denied, report the reason instead of retrying the same call. Available tools: {tools}."
     )
 }
 #[cfg(test)]
@@ -555,6 +555,6 @@ mod tests {
         assert!(default_system_prompt(&[]).contains("Available tools: none."));
         let prompt = default_system_prompt(&["read".to_string(), "write".to_string()]);
         assert!(prompt.contains("Available tools: read, write."));
-        assert!(prompt.contains("You are TippleTree"));
+        assert!(prompt.contains("You are Tipple"));
     }
 }

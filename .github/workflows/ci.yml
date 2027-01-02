@@ -55,10 +55,14 @@ jobs:
         run: bash scripts/test-release-version.sh
       - name: Release workflow fixture test
         run: bash scripts/test-release-workflow.sh
+      - name: Exit code survey fixture test
+        run: bash scripts/test-exit-codes.sh
       - name: Package version fixture test
         run: bash scripts/test-package-version.sh
       - name: Compatibility matrix check
         run: python3 scripts/test-compatibility.py
+      - name: Install docs asset check
+        run: python3 scripts/test-install-docs.py
       - name: Build docs site
         run: bash scripts/build-docs-site.sh
       - name: Upload docs site artifact

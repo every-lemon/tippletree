@@ -578,6 +578,10 @@ async fn run_program(
     timeout_ms: u64,
 ) -> Result<(i32, String), String> {
     let mut command = tokio::process::Command::new(program);
+    command.env_clear();
+    for (key, value) in tipple_sandbox::scrubbed_env() {
+        command.env(key, value);
+    }
     crate::runtimes::apply_toolchain_env(&mut command, cwd);
     command
         .args(args)
@@ -627,7 +631,7 @@ fn restore(snapshots: &[Snapshot]) -> Vec<String> {
                 let changed = std::fs::read(&snapshot.path)
                     .map(|current| current != *bytes)
                     .unwrap_or(true);
-                if changed && std::fs::write(&snapshot.path, bytes).is_ok() {
+                if changed && tipple_sandbox::write_file_no_follow(&snapshot.path, bytes).is_ok() {
                     restored.push(snapshot.label.clone());
                 }
             }
@@ -891,6 +895,25 @@ dependencies = [
         assert_eq!(pip[0].spec, "==2.31.0");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rollback_restore_refuses_a_symlinked_manifest() {
+        let root = temp_dir("rollback-symlink");
+        let outside = root.join("outside.json");
+        std::fs::write(&outside, "keep").unwrap();
+        let link = root.join("package.json");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let snapshots = vec![Snapshot {
+            path: link,
+            label: "package.json".to_string(),
+            contents: Some(b"rollback".to_vec()),
+        }];
+        let restored = restore(&snapshots);
+        assert!(restored.is_empty());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn rolls_back_manifest_and_lockfile_when_install_fails() {
         let root = temp_dir("rollback");
@@ -1078,5 +1101,28 @@ dependencies = [
             vec!["web/package.json", "web/package-lock.json"]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn installers_do_not_see_scrubbed_environment_variables() {
+        let dir = temp_dir("env");
+        std::env::set_var("TIPPLE_TEST_PACKAGE_TOKEN", "super-secret-value");
+        let (code, output) = run_program(
+            "sh",
+            &[
+                "-c".to_string(),
+                "echo token=[$TIPPLE_TEST_PACKAGE_TOKEN] path=[${PATH:+set}]".to_string(),
+            ],
+            &dir,
+            10_000,
+        )
+        .await
+        .unwrap();
+        std::env::remove_var("TIPPLE_TEST_PACKAGE_TOKEN");
+        assert_eq!(code, 0, "{output}");
+        assert!(!output.contains("super-secret-value"), "{output}");
+        assert!(output.contains("token=[]"), "{output}");
+        assert!(output.contains("path=[set]"), "{output}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

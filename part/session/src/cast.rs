@@ -117,7 +117,7 @@ pub fn render_cast(contents: &str, session_id: &str) -> String {
     }
     let title = title
         .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| "TippleTree session".to_string());
+        .unwrap_or_else(|| "Tipple session".to_string());
     let mut out = String::new();
     let header = json!({
         "version": 2,
@@ -133,8 +133,7 @@ pub fn render_cast(contents: &str, session_id: &str) -> String {
     out.push_str(&header.to_string());
     out.push('\n');
     let mut timeline: Vec<(f64, String)> = Vec::new();
-    let mut intro =
-        format!("{BOLD}{GREEN} TippleTree session replay{RESET}\r\n{MUTED} {title}\r\n");
+    let mut intro = format!("{BOLD}{GREEN} Tipple session replay{RESET}\r\n{MUTED} {title}\r\n");
     if !model.is_empty() || !cwd.is_empty() {
         intro.push_str(&format!(" {model} · {cwd}\r\n"));
     }
@@ -287,7 +286,7 @@ mod tests {
         assert_eq!(header["width"], CAST_WIDTH);
         assert_eq!(header["height"], CAST_HEIGHT);
         assert_eq!(header["timestamp"], 1);
-        assert_eq!(header["title"], "TippleTree session");
+        assert_eq!(header["title"], "Tipple session");
         assert_eq!(header["env"]["TIPPLETREE_SESSION"], "abc");
         assert!(events.len() >= 5);
         let mut previous = -1.0;

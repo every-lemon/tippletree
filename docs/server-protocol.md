@@ -52,8 +52,12 @@ Result:
     "jobs": true,
     "pullRequests": true,
     "prReview": true,
+    "attach": true,
+    "live": true,
+    "fork": true,
     "ciWatch": true,
-    "issues": true
+    "issues": true,
+    "commit": true
   }
 }
 ```
@@ -560,17 +564,6 @@ reviews, admin enforcement, force-push/deletion flags, and notes; it emits a
 { "id": 2, "method": "protection/check", "params": { "sessionId": "abc123", "branch": "main", "repo": "acme/demo" } }
 ```
 
-### `jobs/list`
-
-Lists background work visible to the server (currently the active turn and
-live subagent activity).
-
-Result:
-
-```json
-{ "jobs": [{ "id": "turn-abc123", "sessionId": "abc123", "kind": "turn", "status": "running" }] }
-```
-
 ### `models/list`
 
 Lists curated model metadata. An optional `provider` filters the list.
@@ -600,7 +593,8 @@ Result:
 
 ### `jobs/list`
 
-Lists background jobs from the state-dir registry, newest first.
+Lists background jobs from the state-dir registry, newest first, plus one entry
+for the active turn when a turn is running.
 
 Result:
 
@@ -619,7 +613,8 @@ Result:
       "elapsedMs": 1250,
       "logPath": "/state/tippletree/jobs/job-18e5-1a2b.log",
       "running": true
-    }
+    },
+    { "id": "turn-abc123", "sessionId": "abc123", "kind": "turn", "status": "running" }
   ]
 }
 ```
@@ -669,6 +664,7 @@ All turn notifications include `sessionId`.
 - `session/detached` — `{ "sessionId": "...", "client": {}, "attachedClients": 0 }`
 - `session/writer` — `{ "sessionId": "...", "writer": "attach", "previous": "owner" }` when a different client's prompt takes over the session (last writer wins, with a transcript note)
 - `session/forked` — `{ "parentId": "...", "childId": "...", "label": "alt", "atTurn": 2, "keptMessages": 4 }`
+- `approval/pending`, `approval/pushed`, `approval/resolved` — web-bridge approval relay events for forwarded (`apr-N`) approvals, including the approval URL and resolution source; see [web-ui.md](web-ui.md#approval-forwarding-to-a-phone)
 
 When a report has blocking findings the server sends a
 `second_opinion/request` JSON-RPC request with `requestId` and `report`, waits
@@ -782,7 +778,7 @@ JSON-RPC error objects use standard codes:
 
 ```text
 -> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"editor"}}}
-<- {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"1","serverInfo":{"name":"tipple-server","version":"0.0.1"},"capabilities":{"tools":true,"permissions":true,"sessions":true,"modelList":true}}}
+<- {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"1","serverInfo":{"name":"tipple-server","version":"0.0.1-beta.1"},"capabilities":{"tools":true,"permissions":true,"sessions":true,"sessionDiff":true,"modelList":true,"review":true,"diff":true,"jobs":true,"pullRequests":true,"prReview":true,"attach":true,"live":true,"fork":true,"ciWatch":true,"issues":true,"commit":true}}}
 -> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/repo","model":"gpt-5"}}
 <- {"jsonrpc":"2.0","id":2,"result":{"sessionId":"abc123","cwd":"/repo","model":"gpt-5","provider":"openai","agent":"general"}}
 -> {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"abc123","input":"Run the tests"}}

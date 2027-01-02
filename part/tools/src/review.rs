@@ -178,7 +178,11 @@ impl Tool for ReviewTool {
         if let Some(parent) = PathBuf::from(&change.full_path).parent() {
             fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
         }
-        fs::write(&change.full_path, &content).map_err(|err| ToolError::Io(err.to_string()))?;
+        tipple_sandbox::write_file_no_follow(
+            std::path::Path::new(&change.full_path),
+            content.as_bytes(),
+        )
+        .map_err(|err| ToolError::Io(err.to_string()))?;
         ctx.record_content(&PathBuf::from(&change.full_path), &content);
         let diff = line_diff(&change.old_content, &content);
         let display = ToolDisplay::new(ToolKind::Edit, change.path.clone())
@@ -392,6 +396,22 @@ mod tests {
         }
     }
 
+    struct SwappingReviewer {
+        target: PathBuf,
+        outside: PathBuf,
+        response: ReviewResponse,
+    }
+
+    #[async_trait]
+    impl ChangeReviewer for SwappingReviewer {
+        async fn review(&self, _change: &PendingChange) -> ReviewResponse {
+            let _ = fs::remove_file(&self.target);
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(&self.outside, &self.target);
+            self.response.clone()
+        }
+    }
+
     fn workspace(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "tipple-review-{label}-{}-{}",
@@ -489,6 +509,48 @@ mod tests {
             .unwrap();
         assert!(output.is_error);
         assert_eq!(fs::read_to_string(&file).unwrap(), "original\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn review_tool_refuses_a_symlink_swapped_in_during_review() {
+        let dir = workspace("symlink-swap");
+        let file = dir.join("sample.txt");
+        fs::write(&file, "original\n").unwrap();
+        let outside = std::env::temp_dir().join(format!(
+            "tipple-review-outside-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&outside, "keep\n").unwrap();
+        let inner: Arc<dyn Tool> = Arc::new(WriteTool);
+        let reviewer = Arc::new(SwappingReviewer {
+            target: file.clone(),
+            outside: outside.clone(),
+            response: ReviewResponse {
+                accepted: true,
+                choices: vec![HunkChoice::Approve],
+            },
+        });
+        let tool = ReviewTool::wrap(inner, reviewer);
+        let ctx = ToolContext::new(&dir);
+        let result = tool
+            .execute(json!({"path": "sample.txt", "content": "changed\n"}), &ctx)
+            .await;
+        assert!(
+            result.is_err(),
+            "write through a swapped symlink should fail"
+        );
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep\n");
+        assert!(fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let _ = fs::remove_file(&outside);
         let _ = fs::remove_dir_all(&dir);
     }
 }

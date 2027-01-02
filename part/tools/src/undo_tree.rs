@@ -440,7 +440,8 @@ impl UndoTree {
                         fs::create_dir_all(parent)
                             .map_err(|err| UndoTreeError::Io(err.to_string()))?;
                     }
-                    fs::write(&full, bytes).map_err(|err| UndoTreeError::Io(err.to_string()))?;
+                    tipple_sandbox::write_file_no_follow(&full, &bytes)
+                        .map_err(|err| UndoTreeError::Io(err.to_string()))?;
                     report.restored.push(candidate);
                 }
                 None => {
@@ -851,6 +852,27 @@ mod tests {
             fs::read_to_string(workspace.join("z.txt")).unwrap(),
             "z-later\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_refuses_a_symlinked_target() {
+        let dir = temp_dir("symlink-target");
+        let workspace = dir.join("ws");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("a.txt"), "one\n").unwrap();
+        let store = UndoTree::new(dir.join("state"));
+        store.capture("session-s", &workspace, "one").unwrap();
+        fs::write(workspace.join("a.txt"), "two\n").unwrap();
+        store.capture("session-s", &workspace, "two").unwrap();
+        let outside = dir.join("outside.txt");
+        fs::write(&outside, "keep\n").unwrap();
+        fs::remove_file(workspace.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join("a.txt")).unwrap();
+        let error = store.restore("session-s", &workspace, 1, None, true);
+        assert!(error.is_err(), "restoring through a symlink should fail");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep\n");
         let _ = fs::remove_dir_all(&dir);
     }
 }

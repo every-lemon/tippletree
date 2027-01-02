@@ -397,7 +397,7 @@ impl Sandbox {
         }
         if let Some(config_file) = &self.config_file {
             if resolved == canonicalize_best(config_file) {
-                return Some("writes to the tippletree config file are forbidden".to_string());
+                return Some("writes to the tipple config file are forbidden".to_string());
             }
         }
         None
@@ -509,10 +509,31 @@ impl Sandbox {
     }
 
     fn safe_mode_write_denial(&self, tokens: &[String]) -> Option<String> {
-        let mut paths: Vec<String> = Vec::new();
+        let mut cwd = self.workspace_root.clone();
         let mut index = 0;
         while index < tokens.len() {
             let token = tokens[index].as_str();
+            let program = token.rsplit('/').next().unwrap_or(token);
+            if program == "cd" || program == "pushd" {
+                let mut next = index + 1;
+                while next < tokens.len() && tokens[next].starts_with('-') {
+                    next += 1;
+                }
+                if let Some(target) = tokens.get(next) {
+                    let Some(resolved) = self.resolve_directory_target(target, &cwd) else {
+                        return Some(format!("cannot resolve directory in safe mode: {target}"));
+                    };
+                    if !resolved.starts_with(&self.workspace_root) {
+                        return Some(format!(
+                            "changing directory outside the workspace is blocked in safe mode: {target}"
+                        ));
+                    }
+                    cwd = resolved;
+                }
+                index += 1;
+                continue;
+            }
+            let mut paths: Vec<String> = Vec::new();
             if let Some(rest) = token.strip_prefix(">>").or_else(|| token.strip_prefix('>')) {
                 if rest.is_empty() {
                     if let Some(next) = tokens.get(index + 1) {
@@ -527,7 +548,6 @@ impl Sandbox {
                     paths.push(rest.to_string());
                 }
             }
-            let program = token.rsplit('/').next().unwrap_or(token);
             if WRITE_PROGRAMS.contains(&program) {
                 for argument in tokens.iter().skip(index + 1) {
                     if argument.starts_with('-') {
@@ -536,17 +556,42 @@ impl Sandbox {
                     paths.push(argument.clone());
                 }
             }
-            index += 1;
-        }
-        for path in paths {
-            if let Some(reason) = self.outside_workspace_reason(&path) {
-                return Some(reason);
+            for path in paths {
+                if let Some(reason) = self.outside_workspace_reason(&path, &cwd) {
+                    return Some(reason);
+                }
             }
+            index += 1;
         }
         None
     }
 
-    fn outside_workspace_reason(&self, raw: &str) -> Option<String> {
+    fn resolve_directory_target(&self, target: &str, cwd: &Path) -> Option<PathBuf> {
+        let trimmed = target.trim_matches(|character: char| {
+            matches!(
+                character,
+                '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '`'
+            )
+        });
+        if trimmed.is_empty() || trimmed.contains('$') || trimmed.contains('`') {
+            return None;
+        }
+        let expanded = if trimmed == "~" {
+            self.home_dir.clone()?
+        } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            self.home_dir.as_ref()?.join(rest)
+        } else {
+            PathBuf::from(trimmed)
+        };
+        let candidate = if expanded.is_absolute() {
+            expanded
+        } else {
+            cwd.join(expanded)
+        };
+        Some(canonicalize_best(&normalize_lexical(&candidate)))
+    }
+
+    fn outside_workspace_reason(&self, raw: &str, cwd: &Path) -> Option<String> {
         let trimmed = raw.trim_matches(|character: char| {
             matches!(
                 character,
@@ -571,7 +616,7 @@ impl Sandbox {
         let candidate = if expanded.starts_with('/') {
             PathBuf::from(&expanded)
         } else {
-            self.workspace_root.join(&expanded)
+            cwd.join(&expanded)
         };
         let resolved = canonicalize_best(&normalize_lexical(&candidate));
         if resolved.starts_with(&self.workspace_root) {
@@ -1407,6 +1452,39 @@ mod tests {
             sandbox.resolve("shell", &json!({"command": "echo hi >> src/out.txt"})),
             Decision::Allow
         );
+    }
+
+    #[test]
+    fn safe_mode_blocks_cd_outside_workspace() {
+        let dir = TempDir::new("safe-mode-cd");
+        let workspace = dir.path.join("workspace");
+        fs::create_dir_all(workspace.join("src")).unwrap();
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &workspace);
+        for command in [
+            "cd /tmp && echo hi > out.txt",
+            "cd ..",
+            "cd ../outside && echo hi > out.txt",
+            "cd sub/../.. && touch escaped.txt",
+            "cd $HOME && touch pwned.txt",
+            "pushd /etc && touch hosts",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Deny,
+                "{command}"
+            );
+        }
+        for command in [
+            "cd src && cargo test",
+            "cd src && echo hi > out.txt",
+            "cd . && echo hi > src/out.txt",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Allow,
+                "{command}"
+            );
+        }
     }
 
     #[test]

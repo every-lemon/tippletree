@@ -7,6 +7,7 @@ use tipple_sandbox::{kill_process_group, Sandbox};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 pub const MAX_HOOK_OUTPUT_BYTES: usize = 64 * 1024;
+const HOOK_OUTPUT_TRUNCATION_MARKER: &str = "[hook output truncated after 64 KiB]";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookStatus {
@@ -287,8 +288,10 @@ async fn run_hook(
         })
         .await
     };
-    let (stdout_bytes, stderr_bytes, status) = match joined {
-        Ok(((out, _), (err, _), Ok(status))) => (out, err, status),
+    let (stdout_bytes, stdout_truncated, stderr_bytes, stderr_truncated, status) = match joined {
+        Ok(((out, out_truncated), (err, err_truncated), Ok(status))) => {
+            (out, out_truncated, err, err_truncated, status)
+        }
         Ok((_, _, Err(err))) => {
             return Err(HookFailure {
                 message: format!("wait failed: {err}"),
@@ -307,8 +310,8 @@ async fn run_hook(
             });
         }
     };
-    let stdout = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
-    let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
+    let stdout = decode_hook_output(&stdout_bytes, stdout_truncated);
+    let stderr = decode_hook_output(&stderr_bytes, stderr_truncated);
     match status.code() {
         Some(0) => parse_success(event, &stdout, &stderr),
         Some(2) => {
@@ -345,6 +348,19 @@ async fn run_hook(
             fail_closed: false,
         }),
     }
+}
+
+fn decode_hook_output(bytes: &[u8], truncated: bool) -> String {
+    let mut text = clean_hook_text(&String::from_utf8_lossy(bytes))
+        .trim()
+        .to_string();
+    if truncated {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(HOOK_OUTPUT_TRUNCATION_MARKER);
+    }
+    text
 }
 
 fn entry_applies(entry: &HookEntry, event: HookEvent, target: &str) -> bool {
@@ -427,6 +443,45 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
         .and_then(Value::as_str)
         .map(str::to_string);
     Ok(reply)
+}
+
+fn clean_hook_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\u{1b}' => match chars.peek() {
+                Some('[') => {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\u{7}' {
+                            break;
+                        }
+                        if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            },
+            '\n' | '\t' => out.push(ch),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 async fn read_capped<R: AsyncRead + Unpin>(reader: Option<R>, max_bytes: usize) -> (Vec<u8>, bool) {
@@ -937,6 +992,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oversized_hook_output_is_capped_with_a_marker() {
+        let dir = TempDir::new("output-cap");
+        let sandbox = sandbox(&dir);
+        let engine = HookEngine::new(vec![entry(
+            HookEvent::SessionStart,
+            "",
+            "printf 'a%.0s' {1..70000}",
+            5_000,
+        )]);
+        let outcome = engine
+            .run(
+                HookEvent::SessionStart,
+                None,
+                HookEvent::SessionStart.as_str(),
+                json!({"recent_context": []}),
+                &sandbox,
+            )
+            .await;
+        let context = outcome.context.join("\n");
+        assert!(context.ends_with(HOOK_OUTPUT_TRUNCATION_MARKER));
+        assert!(context.len() < MAX_HOOK_OUTPUT_BYTES + 200);
+
+        let engine = HookEngine::new(vec![entry(
+            HookEvent::PreToolUse,
+            "",
+            "printf 'e%.0s' {1..70000} >&2; exit 2",
+            5_000,
+        )]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        let denied = outcome.denied.unwrap_or_default();
+        assert!(denied.ends_with(HOOK_OUTPUT_TRUNCATION_MARKER));
+        assert!(denied.len() < MAX_HOOK_OUTPUT_BYTES + 200);
+    }
+
+    #[tokio::test]
     async fn session_start_plain_output_lands_in_context() {
         let dir = TempDir::new("session-start");
         let sandbox = sandbox(&dir);
@@ -962,6 +1060,51 @@ mod tests {
         );
         assert_eq!(outcome.reports[0].status, HookStatus::Pass);
         assert_eq!(outcome.reports[0].event, HookEvent::SessionStart);
+    }
+
+    #[tokio::test]
+    async fn hook_output_has_terminal_control_sequences_stripped() {
+        let dir = TempDir::new("control-strip");
+        let sandbox = sandbox(&dir);
+        let engine = HookEngine::new(vec![entry(
+            HookEvent::PreToolUse,
+            "",
+            "printf '\\033[2J\\033[Hblocked clear\\033]0;title\\007' >&2\nexit 2",
+            5_000,
+        )]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "write",
+                json!({"tool_name": "write"}),
+                &sandbox,
+            )
+            .await;
+        let reason = outcome.denied.expect("denied");
+        assert_eq!(reason, "blocked clear");
+        assert!(!outcome.reports[0]
+            .message
+            .clone()
+            .unwrap_or_default()
+            .contains('\u{1b}'));
+
+        let noisy = HookEngine::new(vec![entry(
+            HookEvent::SessionStart,
+            "",
+            "printf 'kept \\033[31mred\\033[0m text\\n'",
+            5_000,
+        )]);
+        let outcome = noisy
+            .run(
+                HookEvent::SessionStart,
+                None,
+                HookEvent::SessionStart.as_str(),
+                json!({"recent_context": []}),
+                &sandbox,
+            )
+            .await;
+        assert_eq!(outcome.context, vec!["kept red text".to_string()]);
     }
 
     #[tokio::test]
