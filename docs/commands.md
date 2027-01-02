@@ -2782,7 +2782,12 @@ OSC 777 notification sequence followed by a bell to stdout when stdout is a
 terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
 notification title (default `TippleTree`), `--no-bell` skips the bell, and
 `TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
-`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set.
+`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set; the title and body
+travel through the environment rather than the shell line, so a message with
+quotes, `;`, or `$(...)` is delivered verbatim. A notify command that exits
+non-zero is reported on stderr (`tipple notify: notify command ... exited with
+N`) and makes `tipple notify` exit 1, while the automatic notifications from
+the TUI and `jobs watch` stay silent.
 
 ```sh
 tipple notify "build finished"
