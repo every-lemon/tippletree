@@ -96,6 +96,13 @@ Tokens are accepted from `Authorization: Bearer <token>`,
 output, tool output, paths, and diffs are written with DOM text nodes; the
 client never injects model output through `innerHTML`.
 
+When the server is bound to a loopback address, a request must arrive with a
+loopback `Host` for the server's port (`127.0.0.1`, `localhost`, or `[::1]`)
+and, if it carries an `Origin` header, that origin must be the same loopback
+origin; anything else is refused with `403` `host not allowed` or
+`origin not allowed`, so a page served from another site cannot drive the API
+even though it can reach the local port.
+
 ### Headless tasks
 
 `POST /tasks` turns `tipple serve --web` into a small HTTP job service for
@@ -108,7 +115,10 @@ existing directory inside the server's working directory; paths outside the
 workspace are rejected with `400`. The same confinement applies to any `cwd`
 parameter sent through `POST /api/rpc` (for example `session/new`,
 `commit/scan`, `pr/create`, or `issue/list`), so web clients cannot open a
-session or run a repository operation in a directory outside the workspace. `DELETE /tasks/<id>` cancels a queued
+session or run a repository operation in a directory outside the workspace. If
+a queued task's `cwd` is deleted before the worker starts it, the task is marked
+`failed` with a "cwd is no longer available" error instead of running in a
+missing directory. `DELETE /tasks/<id>` cancels a queued
 task immediately (the worker skips it), or interrupts a running task by sending
 `session/cancel` to its session and marking it `canceled` once the turn stops;
 finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
