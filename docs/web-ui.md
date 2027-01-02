@@ -139,9 +139,12 @@ returns every event. The stream closes once the task reaches `completed`,
 `failed`, or `canceled` (promptly after `DELETE` on a running task); if no
 terminal app-server event was seen, it emits a final `task/complete` event with
 the task id, status, and error before closing. `GET /api/status`
-reports `tasks` counts by state. The server binds to `127.0.0.1` by default and
-every `/tasks` route requires a bearer token, so exposing it beyond localhost
-follows the same rules as the UI.
+reports `tasks` counts by state. Finished task records are pruned to the 128
+most recent terminal entries as new tasks arrive, so `GET /tasks` and memory
+stay bounded on a long-running server; waiting and running tasks are never
+pruned. The server binds to `127.0.0.1` by default and every `/tasks` route
+requires a bearer token, so exposing it beyond localhost follows the same rules
+as the UI.
 
 On `Ctrl-C` (or when the `WebHandle` shuts down), the server stops accepting
 connections and cancels all headless work: queued tasks are marked `canceled`,

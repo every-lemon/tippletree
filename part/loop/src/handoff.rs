@@ -37,12 +37,39 @@ fn preview(text: &str, limit: usize) -> String {
     format!("{cut}…")
 }
 
+fn is_compacted_summary(text: &str) -> bool {
+    text.trim_start()
+        .starts_with("Conversation summary (compacted):")
+}
+
+fn pinned_task(text: &str) -> Option<&str> {
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("Task: ").map(str::trim))
+        .filter(|task| !task.is_empty())
+}
+
 fn goal(messages: &[Message]) -> Option<String> {
-    messages
-        .iter()
-        .find(|message| message.role == Role::User)
-        .map(|message| preview(&message.text(), PREVIEW_CHARS))
-        .filter(|text| !text.is_empty())
+    let mut summary_goal = None;
+    for message in messages.iter().filter(|message| message.role == Role::User) {
+        let text = message.text();
+        if is_compacted_summary(&text) {
+            if let Some(task) = pinned_task(&text) {
+                let goal = preview(task, PREVIEW_CHARS);
+                if !goal.is_empty() {
+                    return Some(goal);
+                }
+            }
+            if summary_goal.is_none() {
+                summary_goal = Some(preview(&text, PREVIEW_CHARS)).filter(|goal| !goal.is_empty());
+            }
+            continue;
+        }
+        let goal = preview(&text, PREVIEW_CHARS);
+        if !goal.is_empty() {
+            return Some(goal);
+        }
+    }
+    summary_goal
 }
 
 fn tool_result_text(message: &Message) -> String {
@@ -230,6 +257,38 @@ mod tests {
         assert!(text.contains("Last step: assistant: edited part/loop/src/handoff.rs"));
         assert!(text.contains("Open todos: add loop tests"));
         assert!(!text.contains("wire the handoff note"));
+    }
+
+    #[test]
+    fn compacted_summary_uses_pinned_task_as_goal() {
+        let summary = Message::user(
+            "Conversation summary (compacted):\nPinned facts (kept verbatim):\nTask: port the handoff note\nOpen files: src/lib.rs\n\nSummary:\nlong history",
+        );
+        let text = handoff_text(
+            &HandoffReason::TurnLimit {
+                turns: 25,
+                max_turns: 25,
+            },
+            &[summary],
+            &[],
+        );
+        assert!(text.contains("Goal: port the handoff note"));
+        assert!(!text.contains("Conversation summary"));
+    }
+
+    #[test]
+    fn compacted_summary_without_task_skips_to_the_next_user_message() {
+        let summary = Message::user("Conversation summary (compacted):\nSummary:\nearlier work");
+        let messages = vec![summary, Message::user("finish the parser")];
+        let text = handoff_text(
+            &HandoffReason::TurnLimit {
+                turns: 2,
+                max_turns: 2,
+            },
+            &messages,
+            &[],
+        );
+        assert!(text.contains("Goal: finish the parser"));
     }
 
     #[test]

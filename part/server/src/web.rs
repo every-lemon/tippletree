@@ -185,6 +185,7 @@ pub async fn serve_web_with(
 const EVENT_HISTORY: usize = 512;
 const MAX_CONCURRENT_TASKS: usize = 1;
 const MAX_QUEUED_TASKS: usize = 32;
+const MAX_RETAINED_TASKS: usize = 128;
 const MAX_TASK_PROMPT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,8 +322,32 @@ impl TaskStore {
             created_at: now_millis(),
         };
         self.tasks.insert(id, record.clone());
+        self.prune_terminal();
         self.persist_pending();
         Some(record)
+    }
+
+    fn prune_terminal(&mut self) {
+        while self.tasks.len() > MAX_RETAINED_TASKS {
+            let oldest = self
+                .tasks
+                .values()
+                .filter(|task| !matches!(task.status, TaskStatus::Queued | TaskStatus::Running))
+                .min_by_key(|task| {
+                    (
+                        task.created_at,
+                        task.id
+                            .strip_prefix("task-")
+                            .and_then(|value| value.parse::<u64>().ok())
+                            .unwrap_or(u64::MAX),
+                    )
+                })
+                .map(|task| task.id.clone());
+            let Some(id) = oldest else {
+                break;
+            };
+            self.tasks.remove(&id);
+        }
     }
 
     fn cancel(&mut self, id: &str) -> CancelOutcome {
@@ -3965,6 +3990,23 @@ mod tests {
         assert_eq!(status, 202);
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn task_store_prunes_old_terminal_history() {
+        let mut store = TaskStore::default();
+        for index in 0..(MAX_RETAINED_TASKS + 10) {
+            let task = store
+                .enqueue(format!("task {index}"), None)
+                .expect("task should enqueue");
+            let entry = store.tasks.get_mut(&task.id).unwrap();
+            entry.status = TaskStatus::Completed;
+        }
+        assert_eq!(store.tasks.len(), MAX_RETAINED_TASKS);
+        assert!(!store.tasks.contains_key("task-1"));
+        assert!(store
+            .tasks
+            .contains_key(&format!("task-{}", MAX_RETAINED_TASKS + 10)));
     }
 
     #[test]

@@ -4,7 +4,13 @@
 
 First release of Tipple, a terminal coding agent.
 
+- Running a saved HTTP request with a run-time `body`, `json`, or `form` in the `http_request` tool now replaces the saved request's body kind instead of failing with `send only one of json, form, or body`.
 - Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
+`tui.toml` keeps a `notify_command` containing double quotes, backslashes, or
+newlines intact: the value is now escaped on save and unescaped on load, so
+saving the settings no longer strips the quoting from a command such as
+`notify-send "Build done"` or splits it across extra lines.
+
 - `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
@@ -985,4 +991,5 @@ legacy records.
 - `is_test_path` in the test-impact mapper compares path segments and file names byte-wise
   instead of allocating a lowercased copy of the path and a segment vector, which is about
   2.5x faster on the `test_path_classification` workload.
+- tipple multi runs each repository once: repeated --repo flags or two manifest names pointing at the same directory no longer run the prompt and open pull requests twice for that repository.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tipple process.
