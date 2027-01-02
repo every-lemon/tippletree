@@ -4,6 +4,12 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Partial text from a provider stream that fails mid-way is no longer left on
+  screen next to the retried answer: the agent emits `StreamReset` before
+  retrying or falling back, the TUI clears the partial assistant text and
+  reasoning, the web UI clears the streaming bubble, the `tipple serve`
+  protocol adds a `message/reset` notification, and the replay transcript
+  drops the abandoned text.
 - `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
 Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
@@ -65,6 +71,7 @@ approval gate.
   `members.toml` keep the owner-level local behaviour.
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket. It runs the same mock engine as `tipple http mock`; `[[route]]` and `[[routes]]` tables both work.
 - `tipple audit-log` reads the log as bytes line by line: a malformed or non-UTF-8 line is skipped on its own instead of making the whole audit log look empty.
+- Policy layers command and runtime wiring: `tipple policy layers` shows the org, project, and user layers with the merged rule set (each rule tagged by the layer it came from), `tipple policy diff` dry-runs what the org and project layers change, and `tipple policy check` plus the sandbox rule set now evaluate the merged policy, so an org policy pulled from the hub actually governs tool calls.
 - Policy presets no longer overwrite an explicit `[tools] default`: a
   `strict` preset leaves a user-set `allow` or `deny` default intact, and a
   `yolo` preset only raises the untouched default to `allow`, matching the
@@ -75,6 +82,7 @@ approval gate.
   host named instead of forwarding the bearer token, basic credential, or auth
   header; anonymous requests still follow up to five hops.
 
+- Layered policy scalars follow the documented order: the user's `[policy]` `preset`, `shell_allowlist_mode` and `shell_allowlist` now win over the org and project layers when set, and a default-valued `[policy]` no longer clobbers the layer values.
 - Layered policy documents: an org policy file, a project `.tippletree/policy.toml`, and the user's `[policy]` now merge as one policy set with org < project < user precedence, where a stronger layer overrides a rule with the same name (or action and pattern) and scalar settings take the strongest layer that sets them.
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
   `add_many`, and `remove` take a per-file lock (stale locks older than 30s
@@ -154,6 +162,7 @@ approval gate.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- `tipple doctor` probes the sessions and log directories: both are write-tested like the state directory and an unwritable one is reported `[fail]` with its path, failing the health check instead of only listing the log directory as information.
 - Log scrubbing covers sensitive environment values too: the file logger now uses the same wider secret list as crash reports (values of KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL/AUTH-named environment variables, at least 8 characters) so a bare secret in a log line is redacted before it reaches disk.
 - Crash report secret scrubbing covers sensitive environment values: values of environment variables whose name contains KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or AUTH (at least 8 characters) are redacted wherever they appear in a report or the panic note, not only when prefixed by `NAME=`.
 - Panic hook can no longer abort the process: the hook body runs inside `catch_unwind` and falls back to the previous (default) hook when the crash report cannot be written or anything in the hook fails, and it writes its note with a failure-tolerant `writeln!` so a closed stderr cannot turn a panic into a double-panic abort.
@@ -188,6 +197,7 @@ approval gate.
 
 ### CLI
 - `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
+- `tipple sessions import` with `--format auto` (the default) recognizes a native Tipple export and restores its cwd, model, title, usage, and cost; previously such a file was read as an OpenAI message list, which rooted the imported session at the current directory and dropped the rest.
 - `tipple sessions export` and `tipple sessions import` with an unknown `--format` now return a usage error (exit 2) instead of exit 1, matching the CLI exit-code convention for an invalid option value.
 - `tipple remote run --target <unknown>` now reports a usage error (exit 2) naming the expected targets instead of treating the invalid option value as a handled failure (exit 1).
 - `tipple container run` with an empty command now exits `2` (bad usage) like `tipple remote run` and the CLI exit-code convention in docs/commands.md, instead of `1`.
@@ -966,3 +976,4 @@ approval gate.
 - Archive extraction limits: updater and marketplace `.tar.gz` extraction refuses archives whose inflated size passes 256 MiB instead of unpacking them without a cap; documented in docs/hardening.md.
 - tipple multi now drives a workspace manifest: the run targets every manifest repository (or the ones named by --repo <name>), checks out each repository branch (creating it from workspace.base when missing), and opens the pull request against workspace.base; a repository whose branch cannot be checked out is reported and skipped.
 - The AST file walker (`part/tools/src/ast.rs`) skips symlinks the way the glob, grep and repo walkers already do, so `ast_search` and `ast_edit` no longer read or rewrite files reached through a symlinked directory or file link inside the workspace.
+- `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.

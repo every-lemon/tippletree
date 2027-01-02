@@ -933,7 +933,7 @@ requested version is not greater than the current one.
 | `tipple release --repo-url <url>` | base URL for PR and compare links |
 | `tipple release --notes-file <path>` | write the release notes to a file |
 | `tipple release --apply` | bump, update the changelog, commit, and tag |
-| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying |
+| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying (`--no-commit` needs `--no-tag`, since a tag cannot point at an uncommitted release) |
 | `tipple release --allow-dirty` | apply even with uncommitted changes |
 | `tipple release --json` | emit the plan or outcome as JSON |
 
@@ -1527,7 +1527,9 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 
 Import a session previously exported as JSON (`--format json`) or a message
 file in OpenAI or Anthropic format. `auto` (the default) detects the format
-from the JSON shape: a top-level `system`, `max_tokens`, or
+from the JSON shape: a top-level `version` with `exported_at` and `messages` is
+a native Tipple export and is restored in full (cwd, model, title, usage, and
+cost); otherwise a top-level `system`, `max_tokens`, or
 `tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
 `tool_calls` mean OpenAI. Thinking blocks round-trip in the Anthropic format
 with their `signature`; `error: `-prefixed tool results round-trip in the
@@ -1631,8 +1633,6 @@ read-only web dashboard on `127.0.0.1` with the same data (sessions, cost
 analytics, repo health, active tasks, recent activity). It prints a tokenised
 URL (`http://127.0.0.1:<port>/?token=<token>`), sets an HttpOnly cookie, and
 rejects non-loopback `Host`/`Origin` headers and unauthenticated requests.
-See [health.md](health.md).
-
 See [health.md](health.md).
 
 ## `tipple health`
@@ -2380,9 +2380,11 @@ tipple bisect --test "cargo test" --good HEAD~10
 
 ## `tipple doctor`
 
-Diagnose config, providers, state directory, sandbox, configured budget caps,
-update reachability, and terminal support. Exits non-zero when a required
-check fails.
+Diagnose config, providers, state directory, sessions and log directories,
+sandbox, configured budget caps, update reachability, and terminal support.
+The state, sessions, and log directories are each probe-written and reported
+as writable or not writable; any unwritable directory fails the check and the
+command exits non-zero.
 
 ## `tipple config`
 
@@ -2402,10 +2404,6 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
-| `tipple remote status\|run\|sync\|copy` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, sync the workspace over SSH, or copy files with `scp` |
-| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
-| `tipple container status\|run` | show the repository container environment and run a command in a task container defined by `.tippletree/environment.toml` |
-| `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate

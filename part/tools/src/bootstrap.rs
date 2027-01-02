@@ -146,6 +146,10 @@ async fn run_install(command: &str, cwd: &Path, timeout_ms: u64) -> Result<(i32,
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    process.env_clear();
+    for (key, value) in tipple_sandbox::scrubbed_env() {
+        process.env(key, value);
+    }
     let child = process
         .spawn()
         .map_err(|err| format!("could not start installer: {err}"))?;
@@ -332,6 +336,24 @@ mod tests {
             .unwrap();
         assert_eq!(report["needs_confirmation"], json!(true));
         assert!(report.get("results").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn installers_do_not_see_scrubbed_environment_variables() {
+        let root = temp_dir("env");
+        std::env::set_var("TIPPLE_TEST_BOOTSTRAP_TOKEN", "super-secret-value");
+        let (_, output) = run_install(
+            "echo token=[$TIPPLE_TEST_BOOTSTRAP_TOKEN] path=[${PATH:+set}]",
+            &root,
+            10_000,
+        )
+        .await
+        .unwrap();
+        std::env::remove_var("TIPPLE_TEST_BOOTSTRAP_TOKEN");
+        assert!(!output.contains("super-secret-value"), "{output}");
+        assert!(output.contains("token=[]"), "{output}");
+        assert!(output.contains("path=[set]"), "{output}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

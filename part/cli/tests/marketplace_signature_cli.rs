@@ -174,3 +174,34 @@ fn install_and_update_refuse_unsigned_indexes_when_a_key_is_configured() {
     assert_eq!(manifest.version, "1.2.0");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn refuses_remote_index_without_a_configured_public_key() {
+    let root = temp_root("remote-unverified");
+    for args in [
+        vec![
+            "plugins",
+            "install",
+            "demo",
+            "--index",
+            "https://example.test/index.json",
+        ],
+        vec![
+            "plugins",
+            "update",
+            "demo",
+            "--index",
+            "https://example.test/index.json",
+        ],
+    ] {
+        let output = run_tipple(&root, &args);
+        assert!(!output.status.success(), "{args:?} should be refused");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            stderr.contains("no marketplace public key is configured"),
+            "{stderr}"
+        );
+    }
+    assert!(!root.join("config/tippletree/plugins/demo").exists());
+    let _ = fs::remove_dir_all(&root);
+}

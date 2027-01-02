@@ -134,9 +134,9 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
     var bars = document.getElementById("spend-bars");
     clear(bars);
     var byDay = stats.by_day || [];
-    var max = 0;
-    byDay.forEach(function (day) { if ((day.cost_usd || 0) > max) max = day.cost_usd; });
     var shown = byDay.slice(-14);
+    var max = 0;
+    shown.forEach(function (day) { if ((day.cost_usd || 0) > max) max = day.cost_usd; });
     shown.forEach(function (day) {
       var row = el("div", null, "bar-row");
       row.appendChild(el("span", day.day));
