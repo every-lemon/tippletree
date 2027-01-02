@@ -60,6 +60,17 @@ impl Tool for GrepTool {
             .map(str::to_string)
             .unwrap_or_else(|| ctx.cwd.to_string_lossy().to_string());
         let target = ctx.check_path(&target_text, PathMode::Read)?;
+        match fs::metadata(&target) {
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ToolOutput::error(
+                    ToolKind::Grep,
+                    target_text.clone(),
+                    format!("path not found: {target_text}"),
+                ));
+            }
+            Err(err) => return Err(ToolError::Io(err.to_string())),
+        }
 
         let single_file = target.is_file();
         let mut files: Vec<PathBuf> = if single_file {
@@ -180,6 +191,26 @@ mod tests {
             .await
             .unwrap();
         assert!(skipped.content.is_empty(), "{}", skipped.content);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn missing_path_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("tipple-grep-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ctx = ToolContext::new(&dir);
+        let tool = GrepTool;
+        let missing = tool
+            .execute(json!({"pattern": "needle", "path": "src/missing"}), &ctx)
+            .await
+            .unwrap();
+        assert!(missing.is_error);
+        assert!(
+            missing.content.contains("path not found: src/missing"),
+            "{}",
+            missing.content
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

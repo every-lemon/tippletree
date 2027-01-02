@@ -51,6 +51,24 @@ impl Tool for GlobTool {
             .map(str::to_string)
             .unwrap_or_else(|| ctx.cwd.to_string_lossy().to_string());
         let root = ctx.check_path(&root_text, PathMode::Read)?;
+        match fs::metadata(&root) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return Ok(ToolOutput::error(
+                    ToolKind::Glob,
+                    root_text.clone(),
+                    format!("not a directory: {root_text}"),
+                ));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ToolOutput::error(
+                    ToolKind::Glob,
+                    root_text.clone(),
+                    format!("path not found: {root_text}"),
+                ));
+            }
+            Err(err) => return Err(ToolError::Io(err.to_string())),
+        }
         let mut matches = Vec::new();
         for relative in walk_search_files(&root) {
             if pattern.matches_path(&relative) {
@@ -98,6 +116,37 @@ mod tests {
         assert!(output.content.contains("src/lib.rs"));
         assert!(!output.content.contains("readme.md"));
         assert_eq!(output.display.kind, ToolKind::Glob);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn missing_and_non_directory_roots_are_errors() {
+        let dir = std::env::temp_dir().join(format!("tipple-glob-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("readme.md"), "text").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let tool = GlobTool;
+        let missing = tool
+            .execute(json!({"pattern": "**/*.rs", "path": "missing"}), &ctx)
+            .await
+            .unwrap();
+        assert!(missing.is_error);
+        assert!(
+            missing.content.contains("path not found: missing"),
+            "{}",
+            missing.content
+        );
+        let file_root = tool
+            .execute(json!({"pattern": "**/*.rs", "path": "readme.md"}), &ctx)
+            .await
+            .unwrap();
+        assert!(file_root.is_error);
+        assert!(
+            file_root.content.contains("not a directory: readme.md"),
+            "{}",
+            file_root.content
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
