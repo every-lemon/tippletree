@@ -61,6 +61,42 @@ fn watch_reruns_until_a_fix_command_makes_it_pass() {
 }
 
 #[test]
+fn watch_prints_what_the_fix_command_printed() {
+    let root = temp_root("fix-output");
+    let output = run_tipple(
+        &root,
+        &[
+            "watch",
+            "--max-attempts",
+            "2",
+            "--timeout-secs",
+            "30",
+            "--fix",
+            "echo reformatting the crate && touch fixed.txt",
+            "test -f fixed.txt",
+        ],
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "watch: {text}");
+    assert!(
+        text.contains(
+            "watch: fix: fix command `echo reformatting the crate && touch fixed.txt` succeeded"
+        ),
+        "watch: {text}"
+    );
+    assert!(text.contains("reformatting the crate"), "watch: {text}");
+    assert!(
+        text.contains("watch: green after 2 attempt(s)"),
+        "watch: {text}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn watch_gives_up_when_output_does_not_change_or_attempts_run_out() {
     let root = temp_root("red");
     let stuck = run_tipple(

@@ -181,6 +181,9 @@ fn image_overlay_rects(state: &TuiState, area: Rect) -> Option<(Rect, Rect)> {
 }
 
 fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
+    if state.error_card.is_some() {
+        return;
+    }
     let Some(info) = &state.info else {
         return;
     };
@@ -2921,6 +2924,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let item_rows = (height as usize).saturating_sub(5 + footer_rows);
     let width = area.width.saturating_sub(6).min(72);
+    let row_width = width.saturating_sub(2) as usize;
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
@@ -2985,15 +2989,18 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
                 None => result.session_id.clone(),
             };
             lines.push(Line::from(Span::styled(
-                format!(
-                    "{marker}{label}  turn #{}  {}",
-                    result.message_index + 1,
-                    format_timestamp(result.last_used)
+                truncate_display(
+                    &format!(
+                        "{marker}{label}  turn #{}  {}",
+                        result.message_index + 1,
+                        format_timestamp(result.last_used)
+                    ),
+                    row_width,
                 ),
                 style,
             )));
             lines.push(Line::from(Span::styled(
-                format!("    {}", result.snippet.trim()),
+                truncate_display(&format!("    {}", result.snippet.trim()), row_width),
                 Style::default().fg(theme.muted),
             )));
         }
@@ -3063,11 +3070,14 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             None => entry.id.clone(),
         };
         lines.push(Line::from(Span::styled(
-            format!(
-                "{marker}{pin}{label}  {} · {} msgs · {}",
-                entry.model,
-                entry.messages,
-                format_timestamp(entry.updated_at)
+            truncate_display(
+                &format!(
+                    "{marker}{pin}{label}  {} · {} msgs · {}",
+                    entry.model,
+                    entry.messages,
+                    format_timestamp(entry.updated_at)
+                ),
+                row_width,
             ),
             style,
         )));
@@ -3080,7 +3090,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         }
         if !meta.is_empty() {
             lines.push(Line::from(Span::styled(
-                format!("    {}", meta.join("  ")),
+                truncate_display(&format!("    {}", meta.join("  ")), row_width),
                 Style::default().fg(theme.muted),
             )));
         }
@@ -5568,6 +5578,34 @@ mod tests {
     }
 
     #[test]
+    fn session_picker_truncates_long_session_titles() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![
+            crate::state::SessionEntry {
+                id: "abc".to_string(),
+                title: Some(
+                    "a very long session title that should not spill past the picker border "
+                        .repeat(3),
+                ),
+                model: "claude-sonnet".to_string(),
+                messages: 3,
+                updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
+            },
+        ])));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains('…'), "{text}");
+        assert!(text.contains("claude-sonnet"), "{text}");
+    }
+
+    #[test]
     fn find_bar_highlights_and_reports_match_count() {
         let mut state = TuiState::new();
         state.had_user_message = true;
@@ -6485,6 +6523,23 @@ mod tests {
         }];
         let text = render(&mut state, 120, 30);
         assert_eq!(text.matches("tipple-demo.md").count(), 1);
+    }
+
+    #[test]
+    fn toast_does_not_cover_error_card() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.error_card = Some(crate::errors::classify_error(
+            "provider request failed: unauthorized",
+            Some("anthropic"),
+        ));
+        state.info = Some("copied 12 chars".to_string());
+        let text = render(&mut state, 100, 30);
+        assert!(!text.contains("copied 12 chars"), "{text}");
+        assert!(
+            text.contains("Authentication") || text.contains("auth"),
+            "{text}"
+        );
     }
 
     #[test]

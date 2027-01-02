@@ -33,11 +33,11 @@ parameter, `Authorization: Bearer`, `x-dashboard-token` header, or the
 of that, when the configured workspace has a `members.toml` (see
 [teams.md](teams.md)), each authenticated request resolves the caller's role:
 
-| Role | Reads (GET) | Write requests (non-GET) |
+| Role | Reads (GET) | Actions (POST) |
 | --- | --- | --- |
 | viewer | allowed | 403, `requires editor` |
-| editor | allowed | pass the role gate |
-| owner | allowed | pass the role gate |
+| editor | allowed | allowed |
+| owner | allowed | allowed |
 
 The caller is `TIPPLE_WORKSPACE_USER`, `[workspace] user`, or the login
 name, the same resolution the workspace commands use. A name that is not in
@@ -46,4 +46,14 @@ without `[workspace] path`) keeps the owner-level local behaviour, so the
 single-user dashboard is unchanged.
 
 `GET /api/whoami` returns the resolved user, role, and `can_act` flag, and
-the page appends the role to its header so viewers can see they cannot act.
+the page appends the role to its header and hides the Export button for
+viewers.
+
+### Actions
+
+`POST /api/actions/report` (editor or owner) renders the current dashboard as
+the self-contained HTML page and writes it to `dashboard-report.html` in the
+configured workspace folder (or the served working directory when no
+workspace is configured). It answers `{"path": ..., "bytes": ...}` and writes
+nothing for viewers, who get the 403 above. Other non-GET requests return
+405 once the role gate passes.
