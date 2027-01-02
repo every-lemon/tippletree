@@ -3409,6 +3409,8 @@ pub enum JobsAction {
         id: String,
         #[arg(long, default_value_t = 30, help = "Output lines to show")]
         tail: usize,
+        #[arg(long, help = "Emit the job and output tail as JSON")]
+        json: bool,
     },
     #[command(about = "Follow a job's output until it finishes")]
     Attach {
@@ -4230,10 +4232,19 @@ fn jobs_command(args: JobsArgs) -> Output {
             }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
-        JobsAction::Show { id, tail } => match registry.get(&id) {
+        JobsAction::Show { id, tail, json } => match registry.get(&id) {
             Ok(Some(record)) => {
                 let raw = registry.tail(&id, 512 * 1024).unwrap_or_default();
-                Output::ok(format_job_show(&record, &tail_job_lines(&raw, tail)))
+                let shown = tail_job_lines(&raw, tail);
+                if json {
+                    let mut payload = job_record_json(&record);
+                    if let Some(map) = payload.as_object_mut() {
+                        map.insert("output".to_string(), serde_json::Value::String(shown));
+                    }
+                    Output::ok(format!("{payload}\n"))
+                } else {
+                    Output::ok(format_job_show(&record, &shown))
+                }
             }
             Ok(None) => Output::error(format!("tipple jobs: no background job with id {id}")),
             Err(err) => Output::error(format!("tipple jobs: {err}")),

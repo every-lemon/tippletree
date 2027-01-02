@@ -2629,7 +2629,7 @@ Job records and output logs live under `<state dir>/jobs/`; see
 
 ```sh
 tipple jobs list [--json]
-tipple jobs show <id> [--tail N]
+tipple jobs show <id> [--tail N] [--json]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
 tipple jobs wait <id> [--timeout N] [--json]
@@ -2639,7 +2639,8 @@ tipple jobs watch [--once] [--notify] [--interval-ms N]
 `list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
 `status`, `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`, `logPath`,
 `running`), or `[]` when there are no jobs. `show` prints the job metadata and the last `--tail` lines of output
-(default 30). `attach` prints the last `--lines` lines (default 20) and
+(default 30, read from the last 512 KiB of the log); `--json` emits the job
+record plus an `output` string with those lines. `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
 `wait` blocks until the job ends or `--timeout` seconds pass (default 60),
 exiting 0 only for a clean exit and 1 when the job is still running at the
