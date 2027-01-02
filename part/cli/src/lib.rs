@@ -2350,7 +2350,10 @@ pub struct MigrateArgs {
 
 #[derive(Args, Debug)]
 pub struct DoctorArgs {
-    #[arg(long, help = "Repair safe config values and create missing state directories")]
+    #[arg(
+        long,
+        help = "Repair safe config values and create missing state directories"
+    )]
     pub fix: bool,
 }
 

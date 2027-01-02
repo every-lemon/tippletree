@@ -328,7 +328,12 @@ fn safe_config_fixes(config: &mut Config) -> Vec<String> {
         fixes.push(format!("general.theme = {}", config.general.theme));
     }
     if !matches!(
-        config.general.update_channel.trim().to_ascii_lowercase().as_str(),
+        config
+            .general
+            .update_channel
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
         "stable" | "beta" | "nightly"
     ) {
         config.general.update_channel = defaults.general.update_channel.clone();
@@ -337,9 +342,14 @@ fn safe_config_fixes(config: &mut Config) -> Vec<String> {
             config.general.update_channel
         ));
     }
-    if config.general.default_provider.as_deref().is_some_and(|provider| {
-        !provider.trim().is_empty() && !provider_valid(&providers, provider)
-    }) {
+    if config
+        .general
+        .default_provider
+        .as_deref()
+        .is_some_and(|provider| {
+            !provider.trim().is_empty() && !provider_valid(&providers, provider)
+        })
+    {
         config.general.default_provider = None;
         fixes.push("general.default_provider cleared".to_string());
     }
@@ -365,7 +375,13 @@ fn safe_config_fixes(config: &mut Config) -> Vec<String> {
         fixes.push(format!("safeguard.mode = {}", config.safeguard.mode));
     }
     if !matches!(
-        config.safeguard.egress.mode.trim().to_ascii_lowercase().as_str(),
+        config
+            .safeguard
+            .egress
+            .mode
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
         "strict" | "standard" | "off"
     ) {
         config.safeguard.egress.mode = defaults.safeguard.egress.mode.clone();
@@ -450,7 +466,10 @@ fn safe_config_fixes(config: &mut Config) -> Vec<String> {
     }
     if config.subagents.max_turns == 0 {
         config.subagents.max_turns = defaults.subagents.max_turns;
-        fixes.push(format!("subagents.max_turns = {}", config.subagents.max_turns));
+        fixes.push(format!(
+            "subagents.max_turns = {}",
+            config.subagents.max_turns
+        ));
     }
     if config.subagents.max_parallel == 0 {
         config.subagents.max_parallel = defaults.subagents.max_parallel;
@@ -476,10 +495,7 @@ fn safe_config_fixes(config: &mut Config) -> Vec<String> {
     for (index, hook) in config.hooks.entries.iter_mut().enumerate() {
         if hook.timeout == 0 {
             hook.timeout = tipple_config::hooks::default_hook_timeout();
-            fixes.push(format!(
-                "hooks.entries[{index}].timeout = {}",
-                hook.timeout
-            ));
+            fixes.push(format!("hooks.entries[{index}].timeout = {}", hook.timeout));
         }
     }
     for (name, server) in config.mcp.servers.iter_mut() {
@@ -773,8 +789,7 @@ mod tests {
         hook.command = "true".to_string();
         hook.timeout = 0;
         config.hooks.entries.push(hook);
-        config.second_opinion.blocking_severities =
-            vec!["bogus".to_string(), "high".to_string()];
+        config.second_opinion.blocking_severities = vec!["bogus".to_string(), "high".to_string()];
         config.remote.target = "cloud".to_string();
 
         let fixes = safe_config_fixes(&mut config);
@@ -782,7 +797,10 @@ mod tests {
         assert_eq!(config.general.theme, defaults.general.theme);
         assert_eq!(config.general.update_channel, "stable");
         assert!(config.general.default_provider.is_none());
-        assert_eq!(config.general.max_concurrent, defaults.general.max_concurrent);
+        assert_eq!(
+            config.general.max_concurrent,
+            defaults.general.max_concurrent
+        );
         assert_eq!(config.release.version_file, defaults.release.version_file);
         assert_eq!(config.safeguard.mode, defaults.safeguard.mode);
         assert_eq!(config.safeguard.egress.mode, defaults.safeguard.egress.mode);
@@ -799,8 +817,14 @@ mod tests {
         assert_eq!(config.budget.warn_at, vec![0.5]);
         assert_eq!(config.compaction.threshold, defaults.compaction.threshold);
         assert_eq!(config.subagents.max_turns, defaults.subagents.max_turns);
-        assert_eq!(config.subagents.max_parallel, defaults.subagents.max_parallel);
-        assert_eq!(config.subagents.timeout_secs, defaults.subagents.timeout_secs);
+        assert_eq!(
+            config.subagents.max_parallel,
+            defaults.subagents.max_parallel
+        );
+        assert_eq!(
+            config.subagents.timeout_secs,
+            defaults.subagents.timeout_secs
+        );
         assert_eq!(
             config.ci_watch.poll_interval_secs,
             defaults.ci_watch.poll_interval_secs
