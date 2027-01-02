@@ -57,6 +57,30 @@ when the item was queued with a `--task` id, marks that board task `done` with a
 item as `failed`, and stops
 the run so the queue head stays visible instead of burying later branches.
 
+## Queue status endpoint
+
+`tipple dashboard serve` answers `GET /api/swarm/queue` (with the dashboard's
+token, like its other `/api` routes) with the merge queue's current depth and
+each item's state:
+
+```json
+{
+  "depth": 2,
+  "total": 3,
+  "counts": {"queued": 2, "merged": 1, "failed": 0, "cancelled": 0},
+  "items": [
+    {"id": "Q-1", "branch": "agent/alice-parser", "task_id": "T-1",
+     "owner": "alice", "status": "queued", "error": null,
+     "enqueued_at_ms": 1767225600000, "updated_at_ms": 1767225600000}
+  ]
+}
+```
+
+`depth` counts the items still waiting to merge; `total` and `counts` cover
+every item in the queue file, and `items` carries each branch with its
+`queued`, `merged`, `failed`, or `cancelled` state, the task id and owner it
+was pushed with, and the merge error when one was recorded.
+
 ## Typical loop
 
 1. An orchestrator (see [teams.md](teams.md)) or a person adds tasks to the
