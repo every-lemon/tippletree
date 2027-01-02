@@ -15,7 +15,7 @@
     <path d="M 200 56 V 140"/>
     <circle cx="226" cy="82" r="26"/>
     <path d="M 286 22 V 108"/>
-    <path d="M 320 82 H 372"/>
-    <path d="M 372 82 A 26 26 0 1 0 362.71 101.92"/>
+    <path d="M 318 82 H 374" stroke-width="16"/>
+    <path d="M 374 82 A 28 28 0 1 0 370.25 96" stroke-width="16"/>
   </g>
 </svg>

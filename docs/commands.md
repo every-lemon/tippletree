@@ -1795,7 +1795,7 @@ When a workspace manifest is present it drives the run: `tipple multi` without
 `--repo` targets every manifest repository, and `--repo <name>` picks entries
 by name; a repository listed twice, by repeated flag or by two manifest names on one path, runs once. Before the prompt runs, each repository checks out its manifest
 branch (creating it from `workspace.base` when it does not exist yet), and the
-pull request targets that branch on top of `workspace.base`. A repository
+pull request targets that branch on top of `workspace.base`. A repository with no manifest branch gets a fresh `tipple/<title>` branch for its pull request. A repository
 whose branch cannot be checked out is reported and skipped.
 
 The command exits non-zero when any repository run or pull request failed, while still printing and writing the full report. After the run tipple multi prints one combined report table: repository,
@@ -2570,6 +2570,10 @@ system refuses (Windows locks the running `.exe`) is retried by moving the
 running binary to `tipple.old` beside the target first, clearing any leftover
 `tipple.old` from an earlier update before the swap and after a healthy
 verification, and restoring the previous binary if the install fails.
+
+The verification run is bounded: if the new binary does not finish within 60
+seconds it is killed, the backup is restored, and the update reports that the
+new binary did not verify in time.
 
 On the next start after an update that never finished, `tipple` looks for a
 `<binary>.backup` beside itself: a binary that answers `--version` drops the
