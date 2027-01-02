@@ -17,7 +17,20 @@ home=$(mktemp -d)
 work=$(mktemp -d)
 trap 'rm -rf "$home" "$work"' EXIT
 
-mapfile -t commands < <(HOME="$home" "$BIN" --help | awk '/^Commands:/{flag=1;next} flag&&/^  [a-z]/{print $1}')
+help_output=$(HOME="$home" "$BIN" --help 2>&1)
+help_status=$?
+if [ "$help_status" -ne 0 ]; then
+  echo "check-exit-codes: '$BIN --help' exited $help_status" >&2
+  printf '%s\n' "$help_output" | head -1 >&2
+  exit 2
+fi
+
+mapfile -t commands < <(printf '%s\n' "$help_output" | awk '/^Commands:/{flag=1;next} flag&&/^  [a-z]/{print $1}')
+
+if [ "${#commands[@]}" -eq 0 ]; then
+  echo "check-exit-codes: no commands found in the '$BIN --help' listing" >&2
+  exit 2
+fi
 
 failures=0
 checked=0
@@ -33,6 +46,11 @@ for command in "${commands[@]}"; do
     printf 'exit %s (want 2): %s :: %s\n' "$code" "$command" "$(printf '%s' "$output" | head -1)"
   fi
 done
+
+if [ "$checked" -eq 0 ]; then
+  echo "check-exit-codes: every command was skipped as passthrough, nothing was surveyed" >&2
+  exit 2
+fi
 
 printf 'checked %s commands, %s mismatches\n' "$checked" "$failures"
 [ "$failures" -eq 0 ]

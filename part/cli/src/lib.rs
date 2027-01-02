@@ -65,7 +65,7 @@ use crate::run::{
 #[derive(Parser, Debug)]
 #[command(
     name = "tipple",
-    about = "TippleTree coding agent",
+    about = "Tipple coding agent",
     disable_version_flag = true,
     arg_required_else_help = false
 )]
@@ -1667,7 +1667,10 @@ pub struct ConfigArgs {
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
     #[command(about = "List effective config keys with secret values masked")]
-    List,
+    List {
+        #[arg(long, help = "Emit machine-readable JSON")]
+        json: bool,
+    },
     #[command(about = "Print one effective config value")]
     Get {
         #[arg(help = "Config key, e.g. providers.openai.api_key")]
@@ -1676,7 +1679,10 @@ pub enum ConfigAction {
     #[command(about = "Print the effective config as redacted TOML")]
     Show,
     #[command(about = "Validate config values and print issues with key paths")]
-    Validate,
+    Validate {
+        #[arg(long, help = "Emit machine-readable JSON")]
+        json: bool,
+    },
     #[command(about = "Upgrade config to the current schema version")]
     Migrate,
     #[command(about = "Set a scalar config key with validation")]
@@ -1685,6 +1691,13 @@ pub enum ConfigAction {
         key: String,
         #[arg(help = "New value")]
         value: String,
+    },
+    #[command(about = "Remove one config key from config.toml")]
+    Unset {
+        #[arg(help = "Config key to remove, e.g. general.model")]
+        key: String,
+        #[arg(long, help = "Print the result as JSON")]
+        json: bool,
     },
     #[command(about = "Manage named config profiles")]
     Profile(ProfileArgs),
@@ -1831,6 +1844,20 @@ pub enum PolicyCheckAction {
         action: String,
         #[arg(help = "Path for read/write, or the command string for exec")]
         target: String,
+        #[arg(
+            long,
+            help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(
+        about = "Explain which policy rule or allowlist entry matches a shell command, or that it would ask"
+    )]
+    Explain {
+        #[arg(help = "Shell command line to explain")]
+        command: String,
         #[arg(
             long,
             help = "Workspace directory for path normalization (defaults to cwd)"
@@ -2327,7 +2354,7 @@ pub enum Command {
     Replay(ReplayArgs),
     #[command(about = "Inspect and resolve merge conflicts")]
     Conflicts(ConflictsArgs),
-    #[command(about = "Initialize project or global TippleTree files")]
+    #[command(about = "Initialize project or global Tipple files")]
     Init(InitArgs),
     #[command(
         about = "Import CLAUDE.md, Cursor, AGENTS.md, Codex, and Copilot files into TIPPLE.md and config"
@@ -2393,7 +2420,7 @@ pub enum Command {
     Knowledge(KnowledgeArgs),
     #[command(about = "Check for and apply updates")]
     Update(UpdateArgs),
-    #[command(about = "Show, validate, migrate, or set configuration")]
+    #[command(about = "Show, validate, migrate, set, or unset configuration")]
     Config(ConfigArgs),
     #[command(about = "List, add, remove, or test MCP servers")]
     Mcp(McpArgs),
@@ -2559,7 +2586,7 @@ pub struct NotifyArgs {
     #[arg(
         long,
         value_name = "TITLE",
-        help = "Notification title (default TippleTree)"
+        help = "Notification title (default Tipple)"
     )]
     pub title: Option<String>,
     #[arg(help = "Notification body")]
@@ -3382,6 +3409,8 @@ pub enum JobsAction {
         id: String,
         #[arg(long, default_value_t = 30, help = "Output lines to show")]
         tail: usize,
+        #[arg(long, help = "Emit the job and output tail as JSON")]
+        json: bool,
     },
     #[command(about = "Follow a job's output until it finishes")]
     Attach {
@@ -3454,7 +3483,7 @@ impl Output {
 
 pub fn splash() -> String {
     format!(
-        "{}\nTippleTree interactive terminal UI\nRun `tipple` in a terminal for the TUI, or `tipple --help` for available commands.",
+        "{}\nTipple interactive terminal UI\nRun `tipple` in a terminal for the TUI, or `tipple --help` for available commands.",
         tipple_tui::banner()
     )
 }
@@ -3987,7 +4016,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
     let mut stderr = io::stderr().lock();
     let _ = writeln!(
         stdout,
-        "TippleTree chat · session {session_label} · model {} · agent {}",
+        "Tipple chat · session {session_label} · model {} · agent {}",
         runtime.model, runtime.agent.name
     );
     let _ = writeln!(stdout, "Type /help for commands, Ctrl+D to exit.\n");
@@ -4203,10 +4232,19 @@ fn jobs_command(args: JobsArgs) -> Output {
             }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
-        JobsAction::Show { id, tail } => match registry.get(&id) {
+        JobsAction::Show { id, tail, json } => match registry.get(&id) {
             Ok(Some(record)) => {
                 let raw = registry.tail(&id, 512 * 1024).unwrap_or_default();
-                Output::ok(format_job_show(&record, &tail_job_lines(&raw, tail)))
+                let shown = tail_job_lines(&raw, tail);
+                if json {
+                    let mut payload = job_record_json(&record);
+                    if let Some(map) = payload.as_object_mut() {
+                        map.insert("output".to_string(), serde_json::Value::String(shown));
+                    }
+                    Output::ok(format!("{payload}\n"))
+                } else {
+                    Output::ok(format_job_show(&record, &shown))
+                }
             }
             Ok(None) => Output::error(format!("tipple jobs: no background job with id {id}")),
             Err(err) => Output::error(format!("tipple jobs: {err}")),
@@ -4292,11 +4330,7 @@ fn jobs_watch(
                 code = 1;
             }
             if notify {
-                out.push_str(&crate::notify::push_notification(
-                    "TippleTree job",
-                    &line,
-                    true,
-                ));
+                out.push_str(&crate::notify::push_notification("Tipple job", &line, true));
             }
         }
         let running: Vec<&tipple_jobs::JobRecord> = records
@@ -7646,6 +7680,65 @@ fn undo_command(args: UndoArgs) -> Output {
 fn policy_command(args: PolicyCheckArgs) -> Output {
     let config = load_config().unwrap_or_default();
     match args.action {
+        PolicyCheckAction::Explain { command, cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            let effective = match policy_effective(&config, &workspace) {
+                Ok(effective) => effective,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let rules = match tipple_sandbox::PolicyRuleSet::from_config(&effective.policy.rules) {
+                Ok(rules) => rules,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation = rules.evaluate_with_home(
+                tipple_sandbox::PolicyAction::Exec,
+                &command,
+                &workspace,
+                home.as_deref(),
+            );
+            if evaluation.decision.is_none() && effective.policy.shell_allowlist_mode {
+                let allowlist =
+                    tipple_sandbox::ShellAllowlist::new(true, &effective.policy.shell_allowlist);
+                evaluation = allowlist.evaluate(&command);
+            }
+            let decision = evaluation
+                .decision
+                .map(|decision| decision.label())
+                .unwrap_or("ask");
+            if json {
+                let body = serde_json::json!({
+                    "action": evaluation.action.label(),
+                    "target": evaluation.target,
+                    "decision": decision,
+                    "rule": evaluation.rule.as_ref().map(|rule| rule.label()),
+                    "pattern": evaluation.rule.as_ref().map(|rule| rule.pattern.clone()),
+                    "reason": evaluation.rule.as_ref().and_then(|rule| rule.reason.clone()),
+                    "matching": evaluation.matching,
+                    "allowlist_mode": effective.policy.shell_allowlist_mode,
+                    "explanation": evaluation.explanation,
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            let mut out = format!("decision: {decision}\n");
+            match &evaluation.rule {
+                Some(rule) => {
+                    out.push_str(&format!(
+                        "rule: {} ({} {})\n",
+                        rule.label(),
+                        rule.action.label(),
+                        rule.pattern
+                    ));
+                    if let Some(reason) = &rule.reason {
+                        out.push_str(&format!("reason: {reason}\n"));
+                    }
+                }
+                None => out.push_str("rule: no rule or allowlist entry matched\n"),
+            }
+            out.push_str(&format!("target: {}\n", evaluation.target));
+            out.push_str(&format!("{}\n", evaluation.explanation));
+            Output::ok(out)
+        }
         PolicyCheckAction::Layers { cwd, json } => {
             let workspace = policy_workspace(cwd);
             policy_layers_report(&config, &workspace, json)
@@ -8311,7 +8404,7 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
             Ok(handle) => handle,
             Err(err) => return Output::error(format!("tipple: serve --web failed: {err}")),
         };
-        eprintln!("TippleTree Web UI: {}", handle.url());
+        eprintln!("Tipple Web UI: {}", handle.url());
         return match handle.task.await {
             Ok(Ok(())) => Output::ok(String::new()),
             Ok(Err(err)) => Output::error(format!("tipple: serve --web failed: {err}")),
@@ -9190,7 +9283,7 @@ async fn dashboard_serve_command(args: DashboardServeArgs) -> Output {
         task.abort();
         return Output::ok(format!("{url}\n"));
     }
-    println!("TippleTree dashboard: {url}");
+    println!("Tipple dashboard: {url}");
     println!("Local only (127.0.0.1). Press Ctrl+C to stop.");
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let _ = tokio::signal::ctrl_c().await;
@@ -9366,7 +9459,14 @@ fn config_command(args: ConfigArgs) -> Output {
             Output::ok(report)
         }
         Some(ConfigAction::Profile(args)) => config_commands::profile_command(args.action),
-        Some(ConfigAction::List) => Output::ok(config_commands::format_config_list(&config)),
+        Some(ConfigAction::List { json }) => {
+            let report = if json {
+                config_commands::format_config_list_json(&config)
+            } else {
+                config_commands::format_config_list(&config)
+            };
+            Output::ok(report)
+        }
         Some(ConfigAction::Get { key }) => {
             match config_commands::config_value_for_key(&config, &key) {
                 Ok(value) => Output::ok(format!("{key} = {value}\n")),
@@ -9374,7 +9474,7 @@ fn config_command(args: ConfigArgs) -> Output {
             }
         }
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
-        Some(ConfigAction::Validate) => {
+        Some(ConfigAction::Validate { json }) => {
             let themes = tipple_tui::theme::theme_names();
             let mut issues = config_commands::validate_config(
                 &config,
@@ -9385,12 +9485,21 @@ fn config_command(args: ConfigArgs) -> Output {
             if let Ok(contents) = std::fs::read_to_string(&paths.config_file) {
                 issues.extend(config_commands::unknown_key_issues(&contents));
             }
-            let report = config_commands::format_validation_report(
-                &paths.config_file,
-                exists,
-                &config,
-                &issues,
-            );
+            let report = if json {
+                config_commands::format_validation_json(
+                    &paths.config_file,
+                    exists,
+                    &config,
+                    &issues,
+                )
+            } else {
+                config_commands::format_validation_report(
+                    &paths.config_file,
+                    exists,
+                    &config,
+                    &issues,
+                )
+            };
             Output {
                 stdout: report,
                 stderr: String::new(),
@@ -9467,6 +9576,9 @@ fn config_command(args: ConfigArgs) -> Output {
                 Ok(changed) => Output::ok(format!("{changed}\n")),
                 Err(err) => Output::error(format!("tipple config: {err}")),
             }
+        }
+        Some(ConfigAction::Unset { key, json }) => {
+            config_commands::unset_config_key(&paths.config_file, &key, json)
         }
     }
 }
@@ -10414,7 +10526,7 @@ mod tests {
     fn bare_invocation_prints_splash() {
         let output = run(["tipple"]);
         assert_eq!(output.code, 0);
-        assert!(output.stdout.contains("TippleTree"));
+        assert!(output.stdout.contains("Tipple"));
         assert!(output.stdout.contains("protocol v"));
         assert!(output.stdout.contains("tipple --help"));
         assert!(!output.stdout.contains("placeholder"));

@@ -82,6 +82,26 @@ fn route_fallback_eligible(error: &ProviderError) -> bool {
 }
 
 const MAX_PARALLEL_READ_CALLS: usize = 4;
+const REPEATED_TOOL_CALL_LIMIT: usize = 3;
+
+type ToolResultSignature = (String, String, String);
+
+fn record_tool_result(
+    signature: &mut Option<ToolResultSignature>,
+    count: &mut usize,
+    name: &str,
+    args: &Value,
+    result: &str,
+) -> bool {
+    let current = (name.to_string(), args.to_string(), result.to_string());
+    if signature.as_ref() == Some(&current) {
+        *count += 1;
+    } else {
+        *signature = Some(current);
+        *count = 1;
+    }
+    *count >= REPEATED_TOOL_CALL_LIMIT
+}
 
 pub struct AgentLoop {
     provider: Arc<dyn Provider>,
@@ -879,6 +899,9 @@ impl AgentLoop {
         let mut permission_required: Option<PermissionRequest> = None;
         let mut compaction_blocked = false;
         let mut last_todos: Vec<tipple_tools::TodoItem> = Vec::new();
+        let mut repeated_tool_signature: Option<ToolResultSignature> = None;
+        let mut repeated_tool_count = 0usize;
+        let mut repeated_tool_stop: Option<String> = None;
 
         if let Some(session) = &self.session {
             match session.state() {
@@ -2516,8 +2539,19 @@ impl AgentLoop {
                             id: call.id.clone(),
                             name: call.name.clone(),
                         });
+                        let repeated_ok = !output.is_error
+                            && record_tool_result(
+                                &mut repeated_tool_signature,
+                                &mut repeated_tool_count,
+                                &call.name,
+                                &call.arguments(),
+                                &content,
+                            );
                         let mut blocks =
                             vec![Content::tool_result(call.id, content, output.is_error)];
+                        if repeated_ok {
+                            repeated_tool_stop = Some(call.name.clone());
+                        }
                         for image in &output.images {
                             blocks.push(Content::Image(image.sanitize_for_session()));
                         }
@@ -2605,6 +2639,17 @@ impl AgentLoop {
             }
             if permission_required.is_some() {
                 break;
+            }
+            if let Some(name) = repeated_tool_stop.take() {
+                if turns < self.config.max_turns {
+                    let _ = sink.send(AgentEvent::Error {
+                        message: format!(
+                            "stopped repeated identical {name} call after {REPEATED_TOOL_CALL_LIMIT} attempts with the same result"
+                        ),
+                    });
+                    stop_reason = StopReason::Unknown;
+                    break 'turns;
+                }
             }
             if let Some(class) = turn_failure.take() {
                 let step = ladder.on_failure(class);
@@ -3345,6 +3390,49 @@ mod tests {
         assert_eq!(outcome.turns, 2);
         assert_eq!(outcome.stop_reason, StopReason::MaxTurns);
         assert!(events.iter().any(|event| matches!(event, AgentEvent::Error { message } if message.contains("maximum turns"))));
+    }
+
+    #[tokio::test]
+    async fn stops_repeated_identical_tool_calls() {
+        let same_call = || tool_events("call_1", "echo", json!({"text": "same"}));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![same_call(), same_call(), same_call(), same_call()],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("spin")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+        assert_eq!(outcome.turns, 3);
+        assert_eq!(provider.requests().len(), 3);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Error { message } if message.contains("stopped repeated identical echo call")
+        )));
+        let uses: Vec<String> = outcome
+            .messages
+            .iter()
+            .flat_map(|message| message.content.iter())
+            .filter_map(|block| match block {
+                Content::ToolUse { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let results: Vec<String> = outcome
+            .messages
+            .iter()
+            .flat_map(|message| message.content.iter())
+            .filter_map(|block| match block {
+                Content::ToolResult { tool_use_id, .. } => Some(tool_use_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(uses.len(), 3);
+        assert_eq!(results, uses);
     }
 
     #[tokio::test]

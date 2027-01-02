@@ -78,7 +78,7 @@ fn panic_hook_writes_report_and_prints_note() {
     );
     assert!(stderr.contains("crash report written to"));
     let report = fs::read_to_string(crash_path).unwrap();
-    assert!(report.contains("TippleTree crash report"));
+    assert!(report.contains("Tipple crash report"));
     assert!(report.contains("version: tippletree"));
     assert!(report.contains("platform:"));
     assert!(report.contains("location:"));
@@ -184,12 +184,12 @@ fn crash_report_command_shows_and_lists_reports() {
 
     fs::write(
         logs.join("crash-1000.log"),
-        "TippleTree crash report\nmessage: first crash\n",
+        "Tipple crash report\nmessage: first crash\n",
     )
     .unwrap();
     fs::write(
         logs.join("crash-2000.log"),
-        "TippleTree crash report\nmessage: second crash\n",
+        "Tipple crash report\nmessage: second crash\n",
     )
     .unwrap();
 

@@ -22,6 +22,8 @@ VARIANT = re.compile(r"^    ([A-Z][A-Za-z0-9]*)\b", re.M)
 SCRIPT_PATH = re.compile(r"scripts/[A-Za-z0-9_./-]+")
 INVOCATION = re.compile(r"tipple\s+([a-z][a-z0-9-]*)")
 MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)")
+HEADING = re.compile(r"^#{1,6}\s+(.*)$")
+ANCHOR_CACHE: dict[Path, set[str]] = {}
 
 
 def normalize(text: str) -> str:
@@ -75,6 +77,26 @@ def page_files() -> list[Path]:
     return sorted(DOCS.glob("**/*.md")) + [ROOT / "README.md"]
 
 
+def anchor_slug(text: str) -> str:
+    slug = re.sub(r"[^\w\s-]", "", text.strip().lower())
+    return slug.replace(" ", "-")
+
+
+def page_anchors(page: Path) -> set[str]:
+    if page not in ANCHOR_CACHE:
+        anchors = set()
+        in_fence = False
+        for line in page.read_text().splitlines():
+            if line.strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            match = None if in_fence else HEADING.match(line)
+            if match:
+                anchors.add(anchor_slug(match.group(1)))
+        ANCHOR_CACHE[page] = anchors
+    return ANCHOR_CACHE[page]
+
+
 def broken_links() -> list[str]:
     broken = []
     for page in page_files():
@@ -88,17 +110,21 @@ def broken_links() -> list[str]:
             if in_fence:
                 continue
             for target in MARKDOWN_LINK.findall(line):
-                if target.startswith(("http://", "https://", "mailto:", "#")):
+                if target.startswith(("http://", "https://", "mailto:")):
                     continue
-                path = target.split("#", 1)[0]
-                if not path:
-                    continue
+                path, _, fragment = target.partition("#")
                 if path.startswith("/"):
                     resolved = ROOT / path.lstrip("/")
-                else:
+                elif path:
                     resolved = page.parent / path
+                else:
+                    resolved = page
                 if not resolved.exists():
                     broken.append(f"{page.relative_to(ROOT)}:{number}: {target}")
+                    continue
+                if fragment and resolved.suffix == ".md":
+                    if anchor_slug(fragment) not in page_anchors(resolved):
+                        broken.append(f"{page.relative_to(ROOT)}:{number}: {target}")
     return broken
 
 
@@ -150,8 +176,8 @@ def main() -> int:
         return 1
     print(
         "repo truth check passed: every command is documented, every doc example runs a real "
-        "command, every code fence is closed, every relative link resolves, and every workflow "
-        "script exists"
+        "command, every code fence is closed, every relative link and anchor resolves, and every "
+        "workflow script exists"
     )
     return 0
 

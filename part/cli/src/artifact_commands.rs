@@ -227,13 +227,13 @@ pub fn render_architecture_svg(crates: &[String]) -> String {
     let height = margin * 2 + 56 + rows * box_h + (rows - 1) * gap;
     let mut svg = String::new();
     svg.push_str(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\" role=\"img\" aria-label=\"TippleTree workspace crates\">\n"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\" role=\"img\" aria-label=\"Tipple workspace crates\">\n"
     ));
     svg.push_str(&format!(
         "  <rect width=\"{width}\" height=\"{height}\" fill=\"{BRAND_BACKGROUND}\"/>\n"
     ));
     svg.push_str(&format!(
-        "  <text x=\"{margin}\" y=\"{}\" fill=\"{BRAND_TEXT}\" font-family=\"monospace\" font-size=\"20\">TippleTree workspace</text>\n",
+        "  <text x=\"{margin}\" y=\"{}\" fill=\"{BRAND_TEXT}\" font-family=\"monospace\" font-size=\"20\">Tipple workspace</text>\n",
         margin + 24
     ));
     svg.push_str(&format!(
@@ -289,7 +289,7 @@ pub fn render_report_html(
 ) -> String {
     let mut html = String::new();
     html.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
-    html.push_str("<title>TippleTree artifacts</title>\n<style>\n:root {\n");
+    html.push_str("<title>Tipple artifacts</title>\n<style>\n:root {\n");
     for (name, value) in tokens {
         html.push_str(&format!("  --{name}: {value};\n"));
     }
@@ -298,7 +298,7 @@ pub fn render_report_html(
     ));
     html.push_str("}\nbody { background: var(--brand-background); color: var(--brand-text); font-family: monospace; margin: 2rem; }\n");
     html.push_str("h1 { color: var(--accent); }\na { color: var(--brand-accent); }\n.card { background: var(--brand-card); padding: 1rem; margin: 1rem 0; border-radius: 8px; }\n");
-    html.push_str("</style>\n</head>\n<body>\n<h1>TippleTree artifacts</h1>\n");
+    html.push_str("</style>\n</head>\n<body>\n<h1>Tipple artifacts</h1>\n");
     html.push_str("<div class=\"card\"><h2>Artifacts</h2>\n<ul>\n");
     for name in artifacts {
         html.push_str(&format!("<li><a href=\"{name}\">{name}</a></li>\n"));

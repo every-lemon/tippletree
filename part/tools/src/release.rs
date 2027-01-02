@@ -405,7 +405,7 @@ pub fn render_release_notes(
         body.push('\n');
     }
     let body = body.trim();
-    let mut notes = format!("## TippleTree {next_version} ({date})\n");
+    let mut notes = format!("## Tipple {next_version} ({date})\n");
     if body.is_empty() {
         notes.push_str("\n_No changes._\n");
     } else {
@@ -724,13 +724,13 @@ mod tests {
             changelog,
             Some("v0.0.1"),
             "v0.1.0",
-            Some("https://github.com/every-lemon/tippletree"),
+            Some("https://github.com/tipplelabs/tippleagent"),
         );
         assert!(notes.starts_with(
-            "## TippleTree 0.1.0 (2027-01-01)\n\n### Added\n\n- Changelog generation (#150)\n"
+            "## Tipple 0.1.0 (2027-01-01)\n\n### Added\n\n- Changelog generation (#150)\n"
         ));
         assert!(notes.contains(
-            "**Full changelog**: https://github.com/every-lemon/tippletree/compare/v0.0.1...v0.1.0"
+            "**Full changelog**: https://github.com/tipplelabs/tippleagent/compare/v0.0.1...v0.1.0"
         ));
         let plain = render_release_notes(
             "0.1.0",
@@ -763,7 +763,7 @@ mod tests {
             bump: Some(VersionBump::Minor),
             date: Some("2027-01-01".into()),
             from: Some("v0.0.1".into()),
-            repo_url: Some("https://github.com/every-lemon/tippletree".into()),
+            repo_url: Some("https://github.com/tipplelabs/tippleagent".into()),
             ..ReleaseOptions::default()
         };
         let plan = plan_release(&dir, &options).unwrap();
@@ -773,7 +773,7 @@ mod tests {
         assert_eq!(plan.date, "2027-01-01");
         assert_eq!(plan.commits.len(), 2);
         assert!(plan.changelog.starts_with("## 0.1.0 (2027-01-01)"));
-        assert!(plan.notes.contains("## TippleTree 0.1.0 (2027-01-01)"));
+        assert!(plan.notes.contains("## Tipple 0.1.0 (2027-01-01)"));
         assert!(plan.notes.contains("compare/v0.0.1...v0.1.0"));
         assert_eq!(
             plan.files,
@@ -822,7 +822,7 @@ mod tests {
         assert!(changelog.starts_with("# Changelog\n\n## 0.0.2 (2027-01-01)"));
         assert!(changelog.contains("## 0.0.1"));
         let notes = std::fs::read_to_string(dir.join("dist/notes.md")).unwrap();
-        assert!(notes.contains("TippleTree 0.0.2"));
+        assert!(notes.contains("Tipple 0.0.2"));
         let tags = git_ops::run_git(&dir, &["tag", "--list"]).unwrap();
         assert!(tags.contains("v0.0.2"));
         let log = git_ops::run_git(&dir, &["log", "-1", "--pretty=%s"]).unwrap();

@@ -169,3 +169,42 @@ fn jobs_cli_list_json_reports_empty_and_records() {
     assert!(job["startedAtMs"].as_u64().is_some());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn jobs_cli_show_json_tails_and_caps_the_log() {
+    let root = temp_root("show-json");
+    let work = root.join("work");
+    let jobs_dir = root.join("state").join("tippletree").join("jobs");
+    let registry = JobRegistry::new(&jobs_dir);
+    let record = registry
+        .start("echo first; echo second; echo third", &work)
+        .unwrap();
+    registry.wait(&record.id, 10_000).unwrap();
+
+    let shown = run_tipple(
+        &root,
+        &["jobs", "show", &record.id, "--tail", "2", "--json"],
+    );
+    assert!(shown.status.success());
+    let payload: serde_json::Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(payload["id"], record.id);
+    assert_eq!(payload["status"], "exited");
+    assert_eq!(payload["exitCode"], 0);
+    let output = payload["output"].as_str().unwrap();
+    assert_eq!(output.lines().count(), 2, "output: {output}");
+    assert!(!output.contains("first"), "output: {output}");
+    assert!(output.ends_with("third"), "output: {output}");
+
+    let big = registry.start("sleep 0.1", &work).unwrap();
+    registry.wait(&big.id, 10_000).unwrap();
+    let mut log = String::new();
+    for index in 0..50_000 {
+        log.push_str(&format!("line {index}\n"));
+    }
+    fs::write(registry.log_path(&big.id), &log).unwrap();
+    let capped = run_tipple(&root, &["jobs", "show", &big.id, "--tail", "1", "--json"]);
+    assert!(capped.status.success());
+    let payload: serde_json::Value = serde_json::from_slice(&capped.stdout).unwrap();
+    assert_eq!(payload["output"].as_str().unwrap(), "line 49999");
+    let _ = fs::remove_dir_all(&root);
+}
