@@ -4475,6 +4475,9 @@ impl TuiState {
         if self.settings_open {
             return self.handle_settings_key(key);
         }
+        if self.model_picker.is_some() {
+            return self.handle_picker_key(key);
+        }
         if self.keymap.matches(Action::Settings, &key) {
             self.settings_open = true;
             self.settings_selected = 0;
@@ -4534,9 +4537,6 @@ impl TuiState {
         }
         if self.visual.is_some() {
             return self.handle_visual_key(key);
-        }
-        if self.model_picker.is_some() {
-            return self.handle_picker_key(key);
         }
         if self.help_open {
             self.help_open = false;
@@ -8325,6 +8325,18 @@ mod tests {
         state.apply(key(KeyCode::Esc));
         assert!(state.onboarding.is_none());
         assert!(!state.quit);
+    }
+
+    #[test]
+    fn settings_shortcut_does_not_fire_while_model_picker_is_open() {
+        let mut state = TuiState::new();
+        state.model_picker = Some(ModelPicker {
+            filter: String::new(),
+            selected: 0,
+        });
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.model_picker.is_some());
     }
 
     #[test]
