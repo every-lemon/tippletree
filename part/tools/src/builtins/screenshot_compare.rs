@@ -258,14 +258,14 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
         0 | 4 => 1,
         2 => 3,
         6 => 4,
-        _ => unreachable!(),
+        other => return Err(format!("unsupported PNG color type {other}")),
     };
     let bpp = match color_type {
         0 => 1,
         2 => 3,
         4 => 2,
         6 => 4,
-        _ => unreachable!(),
+        other => return Err(format!("unsupported PNG color type {other}")),
     };
     let stride = width
         .checked_mul(bpp)
@@ -314,7 +314,7 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedImage, String> {
             2 => rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]),
             4 => rgba.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]),
             6 => rgba.extend_from_slice(&pixel[..4]),
-            _ => unreachable!(),
+            other => return Err(format!("unsupported PNG color type {other}")),
         }
     }
     Ok(DecodedImage {
