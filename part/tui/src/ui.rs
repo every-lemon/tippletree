@@ -2112,7 +2112,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
         SideTab::Sessions => {
             if state.sessions.is_empty() {
                 lines.push(Line::from(Span::styled(
-                    "  no sessions yet — send a prompt to start one",
+                    "  no sessions yet — type a prompt",
                     Style::default().fg(theme.muted),
                 )));
             }
@@ -5640,7 +5640,7 @@ mod tests {
         state.sidebar_open = true;
         let text = render(&mut state, 120, 30);
         assert!(text.contains("no sessions yet"), "{text}");
-        assert!(text.contains("start one"), "{text}");
+        assert!(text.contains("type a prompt"), "{text}");
         state.session_picker = Some(crate::state::SessionPicker {
             selected: 0,
             confirm_delete: false,
