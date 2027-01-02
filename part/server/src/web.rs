@@ -1218,7 +1218,8 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
     }
     if path == "/api/login" && req.method == "POST" {
         let now = Instant::now();
-        if let Some(retry) = bridge.login.lock().unwrap().retry_after(now) {
+        let retry = bridge.login.lock().unwrap().retry_after(now);
+        if let Some(retry) = retry {
             let seconds = retry.as_secs().max(1).to_string();
             return write_response(
                 &mut writer,
