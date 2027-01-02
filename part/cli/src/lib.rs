@@ -10504,7 +10504,7 @@ mod tests {
         assert_eq!(output.code, 0);
         assert_eq!(
             output.stdout,
-            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+            format!("tipple {}", env!("CARGO_PKG_VERSION"))
         );
     }
 
@@ -10512,7 +10512,7 @@ mod tests {
     fn short_version_flag_matches_long() {
         assert_eq!(
             run(["tipple", "-V"]).stdout,
-            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+            format!("tipple {}", env!("CARGO_PKG_VERSION"))
         );
     }
 
@@ -10522,7 +10522,7 @@ mod tests {
         assert_eq!(output.code, 0);
         assert_eq!(
             output.stdout,
-            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+            format!("tipple {}", env!("CARGO_PKG_VERSION"))
         );
     }
 

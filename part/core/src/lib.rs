@@ -3,7 +3,7 @@ pub mod protocol;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn version_string() -> String {
-    format!("tippletree {VERSION}")
+    format!("tipple {VERSION}")
 }
 
 #[cfg(test)]
@@ -12,6 +12,6 @@ mod tests {
 
     #[test]
     fn version_is_reported() {
-        assert!(version_string().starts_with("tippletree "));
+        assert!(version_string().starts_with("tipple "));
     }
 }
