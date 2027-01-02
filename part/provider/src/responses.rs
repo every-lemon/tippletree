@@ -622,7 +622,8 @@ mod tests {
                 r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"item_1","call_id":"call_1","name":"shell","arguments":"{\"cmd\":\"ls\"}"}}"#,
             ],
         );
-        let events: Vec<StreamEvent> = events.into_iter().map(Result::unwrap).collect();
+        let mut events: Vec<StreamEvent> = events.into_iter().map(Result::unwrap).collect();
+        events.extend(decoder.finish().into_iter().map(Result::unwrap));
         assert!(events
             .iter()
             .any(|event| matches!(event, StreamEvent::ToolCallStart { id, .. } if id == "call_1")));
