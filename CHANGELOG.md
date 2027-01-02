@@ -6,6 +6,10 @@ First release of TippleTree, a terminal coding agent.
 
 - `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
 Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+- File write tools open the checked path with `O_NOFOLLOW` on Unix
+  (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
+  path check makes the write fail instead of landing outside the workspace.
+
 Shell allowlist mode now looks through wrapper programs (`env`, `nice`,
 `nohup`, `timeout`, `stdbuf`, `time`, `command`, `exec`) and requires the wrapped
 command to match an entry, so listing `env` or `timeout` no longer allows any
