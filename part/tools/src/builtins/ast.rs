@@ -415,6 +415,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ast_edit_reports_a_parse_error_instead_of_editing() {
+        let root = temp_dir("ast-broken");
+        let file = root.join("broken.rs");
+        let broken = "fn alpha() {\n    let value = 1;\n";
+        std::fs::write(&file, broken).unwrap();
+        let sandbox = Arc::new(tipple_sandbox::Sandbox::new(&root));
+        let ctx = ToolContext::new(root.clone()).with_sandbox(sandbox);
+        let output = AstEditTool
+            .execute(
+                json!({
+                    "action": "replace",
+                    "path": "broken.rs",
+                    "query": "(function_item name: (identifier) @name)",
+                    "capture": "name",
+                    "replacement": "beta"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("broken.rs"), "{}", output.content);
+        assert!(
+            output.content.contains("parse error at line"),
+            "{}",
+            output.content
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
     async fn ast_edit_replace_keeps_writes_inside_the_workspace() {
         let root = temp_dir("ast-replace");
         let file = root.join("lib.rs");

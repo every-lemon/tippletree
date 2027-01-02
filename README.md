@@ -19,14 +19,26 @@ configuration, interactive TUI, one-shot CLI, and in-place self-updater.
 curl -fsSL https://raw.githubusercontent.com/every-lemon/tippletree/main/scripts/install.sh | sh
 ```
 
-The installer picks the release archive for the machine it runs on (Linux or
-macOS, x86_64 or aarch64), verifies it against the published SHA256 file,
-installs `tipple` into `~/.local/bin` (use `--prefix DIR` to change that),
-and links `tt` beside it. `--version vX.Y.Z` pins a release. Releases also
-ship aarch64 Linux, macOS (Apple silicon and Intel), and Windows x86_64
-builds, and every archive carries the man pages, shell completions, and docs
-beside the binary; see [docs/install.md](docs/install.md) for manual install,
-portable mode, and update details.
+The installer picks the release archive for the machine it runs on, verifies
+it against the published SHA256 file, installs `tipple` into `~/.local/bin`
+(use `--prefix DIR` to change that), and links `tt` beside it. `--version
+vX.Y.Z` pins a release, and every release also carries a combined
+`SHA256SUMS`.
+
+| Platform | Release assets |
+| --- | --- |
+| Linux x86_64 | `tipple-linux-x86_64.tar.gz` |
+| Linux aarch64 | `tipple-linux-aarch64.tar.gz` |
+| Linux x86_64, musl libc (Alpine) | `tipple-linux-x86_64-musl.tar.gz` |
+| macOS Intel and Apple silicon | `tipple-macos-universal.tar.gz` |
+| Windows x86_64 | `tipple-windows-x86_64.zip`, `tipple-windows-x86_64-setup.exe` |
+| Windows aarch64 | `tipple-windows-aarch64.zip` |
+| Debian, Ubuntu | `tipple_<version>_amd64.deb`, `tipple_<version>_arm64.deb` |
+| Fedora, RHEL, openSUSE | `tipple-<version>.x86_64.rpm`, `tipple-<version>.aarch64.rpm` |
+
+Every archive carries the man pages, shell completions, and docs beside the
+binary; see [docs/install.md](docs/install.md) for manual install, package
+install, portable mode, and update details.
 
 ## Quick start
 

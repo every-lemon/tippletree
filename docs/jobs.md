@@ -44,7 +44,7 @@ on it in a later turn.
 ## CLI: `tipple jobs`
 
 ```sh
-tipple jobs list
+tipple jobs list [--json]
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
@@ -52,7 +52,10 @@ tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
-- `list` prints id, status, elapsed time, pid, and command.
+- `list` prints id, status, elapsed time, pid, and command. `--json` prints
+  an array with one record per job (`id`, `command`, `cwd`, `pid`, `status`,
+  `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`, `logPath`, `running`),
+  and `[]` when there are no jobs.
 - `show` prints the metadata plus the last `--tail` lines (default 30).
 - `attach` prints the last `--lines` lines (default 20) and then follows the
   log until the job finishes.

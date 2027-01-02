@@ -287,7 +287,17 @@ of being silently skipped, and `tipple policy check <action> <target>`
 evaluates against the same merged rule set, as does the sandbox that gates
 every tool call.
 
-At runtime a layer that does not parse never blocks the session: the sandbox
-skips it and prints `warning: ignoring org policy <path>: <error>` (or
-`ignoring project policy`) on stderr, so the rest of the merged policy still
-applies while the broken file is visible.
+At runtime a layer that does not parse never blocks the session and never
+silently loosens the policy:
+
+- The org policy is remembered after every successful parse in
+  `<state_dir>/policy/org.last-good.toml`. If the org file goes missing,
+  becomes corrupt, or stops parsing, that last good copy keeps being enforced
+  and a named warning goes to stderr (`org policy <path> is missing; keeping
+  the last good org policy …`, or `… is not usable; keeping the last good org
+  policy …`). Deleting the last good copy as well is what actually drops the
+  org policy.
+- A broken project layer (`.tippletree/policy.toml`) is reported as
+  `warning: ignoring project policy <path>: <error>`; there is no cached copy
+  because the file is in the repository and reviewed there.
+- With no org policy at all (never fetched), there is nothing to warn about.

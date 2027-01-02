@@ -90,12 +90,13 @@ The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what com
 `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
-`/help`, `/quit`), `@` file mentions (including image attachments such as
+`/status`, `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
 `/explain [text]`, or `e` in visual mode) sends the selected transcript blocks,
 the composer draft, or the last tool command to the agent as an "Explain this"
-prompt. Image chips show filename,
+prompt. `/status` prints a compact summary of the current session id, model,
+token totals, cwd, and queued approval count. Image chips show filename,
 dimensions, and size; `Alt+Backspace` removes the last chip before sending, and
 text-only models warn and drop attachments cleanly. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -353,11 +354,14 @@ log directory and the last crash file if present.
 
 Lists every available theme with its source: `built-in`, `user`
 (`$XDG_CONFIG_HOME/tippletree/themes/<name>.toml`), or `project`
-(`.tippletree/themes/<name>.toml`). Malformed theme files are skipped and
-reported on stderr.
+(`.tippletree/themes/<name>.toml`), and marks the theme selected by
+`general.theme` with a leading `*`. Malformed theme files are skipped and
+reported on stderr. `--json` prints the active theme plus one object per theme
+with `name`, `source`, `path`, and `active` fields.
 
 ```sh
 tipple themes list
+tipple themes list --json
 ```
 
 The first run writes a starter template to
@@ -2611,7 +2615,7 @@ Job records and output logs live under `<state dir>/jobs/`; see
 `background_jobs` tool.
 
 ```sh
-tipple jobs list
+tipple jobs list [--json]
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
@@ -2619,7 +2623,9 @@ tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
-`show` prints the job metadata and the last `--tail` lines of output
+`list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
+`status`, `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`, `logPath`,
+`running`), or `[]` when there are no jobs. `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
 `wait` blocks until the job ends or `--timeout` seconds pass (default 60),

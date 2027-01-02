@@ -72,6 +72,36 @@ fn audit_log_prints_entries_and_filters_by_tool() {
 }
 
 #[test]
+fn audit_log_verify_json_reports_intact_and_broken_chains() {
+    let root = temp_root("verify-json");
+    let log = root.join("audit.jsonl");
+    write_config(&root, &format!("[audit]\npath = \"{}\"\n", log.display()));
+
+    let intact = run_tipple(&root, &["audit-log", "--verify", "--json"]);
+    assert!(intact.status.success());
+    assert!(intact.stderr.is_empty());
+    let payload: serde_json::Value =
+        serde_json::from_slice(&intact.stdout).expect("verify json parses");
+    assert_eq!(payload["intact"], true);
+    assert_eq!(payload["entries"], 0);
+
+    fs::write(&log, "not json\n").unwrap();
+    let broken = run_tipple(&root, &["audit-log", "--verify", "--json"]);
+    assert_eq!(broken.status.code(), Some(1));
+    assert!(broken.stderr.is_empty());
+    let payload: serde_json::Value =
+        serde_json::from_slice(&broken.stdout).expect("verify failure json parses");
+    assert!(
+        payload["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("audit chain broken"),
+        "{payload}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn config_set_preserves_sparse_user_config() {
     let root = temp_root("sparse-set");
     write_config(&root, "[general]\ntheme = \"forest\"\n");

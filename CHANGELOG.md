@@ -8,11 +8,16 @@ First release of TippleTree, a terminal coding agent.
   concurrent agents sharing one audit log no longer read the same tail hash
   and append two records claiming the same predecessor, which made
   `tipple audit-log --verify` report a broken chain.
+`tipple policy explain "<command>"` shows which policy rule or shell allowlist
+entry matches a shell command line, or that it would ask; `--json` emits the
+same report as JSON.
+
 ### CLI and commands
 The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
 `documented_allowlist_guarantees_hold` test pins every documented guarantee.
 
+- The org policy is never silently dropped: a good parse is cached in `<state_dir>/policy/org.last-good.toml`, and a missing, corrupt, or unparsable org policy file keeps enforcing that last good copy with a named warning on stderr instead of falling back to the user's looser rules.
 Shell allowlist mode now asks for commands that use variable expansion
 (`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
 the entries matched, and it looks through `busybox` applet prefixes.
@@ -228,6 +233,7 @@ legacy records.
 
 ### Configuration, providers, and local models
 ### CLI
+- `tipple audit-log --verify --json` now emits JSON instead of human text: an intact chain returns `{"intact": true, ...}` and a broken chain returns a single `{"error": "..."}` object with exit 1.
 - README command table now lists `tipple crash-report` and `tipple mock`, and a test checks every top-level command is named in the README.
 - `tipple sessions compact --write` drops bookmarks whose message index falls past the compacted transcript, so a compacted session no longer reports bookmarks pointing at messages the snapshot removed.
 - `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
@@ -431,6 +437,9 @@ legacy records.
   renaming or replacing and writes through `write_file_no_follow`, so read-only
   and sensitive paths stay off limits and a symlink swapped in after the check
   is not followed.
+- `ast_edit` refuses a source that does not parse: a file with a syntax error is reported
+  as `cannot edit <path>: parse error at line N, column M` and left untouched instead of
+  applying edits to the partial tree.
 - Remote execution backends: `[remote]` config with `local`, `docker`, `devcontainer`, and `ssh` targets; the `shell` tool routes commands through the configured target; devcontainer discovery (`image`, `build`, `workspaceFolder`, env, mounts), one-off `docker run` or `docker exec` into an existing container, SSH with optional `rsync` workspace sync, and `tipple remote status|run|sync` CLI commands.
 - Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
@@ -941,6 +950,7 @@ legacy records.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - tipple multi exits non-zero when any repository run or pull request failed, instead of reporting success for the whole workspace, and still prints and writes the combined report.
 - The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
+- `tipple themes list` now marks the theme selected by `general.theme` with a leading `*` and accepts `--json`, which reports the active theme and each theme's `name`, `source`, `path`, and `active` fields.
 
 ### Late additions
 

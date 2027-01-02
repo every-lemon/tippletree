@@ -278,6 +278,14 @@ Compare two forks side by side
 
 Rebuild the session search index
 
+### `tipple sessions rm`
+
+Delete a saved session along with its index entry
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+
 ### `tipple sessions prune`
 
 Delete sessions older than a number of days
@@ -1126,6 +1134,16 @@ Evaluate the configured policy rules for one action and target
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
+### `tipple policy explain`
+
+Explain which policy rule or allowlist entry matches a shell command, or that it would ask
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Shell command line to explain |  |
+| `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
 ### `tipple policy layers`
 
 Show the org, project, and user policy layers and the merged rule set
@@ -1626,7 +1644,11 @@ List built-in and custom themes
 
 ### `tipple themes list`
 
-List built-in and custom themes
+List built-in and custom themes and mark the active one
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print themes as JSON |  |
 
 ## `tipple git`
 
@@ -1643,6 +1665,10 @@ List, show, attach to, wait for, or kill background jobs
 ### `tipple jobs list`
 
 List background jobs
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the jobs as JSON |  |
 
 ### `tipple jobs show`
 

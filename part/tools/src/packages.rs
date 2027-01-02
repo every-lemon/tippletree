@@ -627,7 +627,7 @@ fn restore(snapshots: &[Snapshot]) -> Vec<String> {
                 let changed = std::fs::read(&snapshot.path)
                     .map(|current| current != *bytes)
                     .unwrap_or(true);
-                if changed && std::fs::write(&snapshot.path, bytes).is_ok() {
+                if changed && tipple_sandbox::write_file_no_follow(&snapshot.path, bytes).is_ok() {
                     restored.push(snapshot.label.clone());
                 }
             }
@@ -889,6 +889,25 @@ dependencies = [
         assert_eq!(pip.len(), 1);
         assert_eq!(pip[0].name, "requests");
         assert_eq!(pip[0].spec, "==2.31.0");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rollback_restore_refuses_a_symlinked_manifest() {
+        let root = temp_dir("rollback-symlink");
+        let outside = root.join("outside.json");
+        std::fs::write(&outside, "keep").unwrap();
+        let link = root.join("package.json");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let snapshots = vec![Snapshot {
+            path: link,
+            label: "package.json".to_string(),
+            contents: Some(b"rollback".to_vec()),
+        }];
+        let restored = restore(&snapshots);
+        assert!(restored.is_empty());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

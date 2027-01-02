@@ -484,6 +484,31 @@ fn parse_anthropic_blocks(blocks: &[Value]) -> (Vec<Content>, Vec<Content>) {
                     }
                 }
             }
+            "image" => {
+                let source = block.get("source");
+                let kind = source
+                    .and_then(|source| source.get("type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let media_type = source
+                    .and_then(|source| source.get("media_type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let data = source
+                    .and_then(|source| source.get("data"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if kind == "base64" && !media_type.is_empty() && !data.is_empty() {
+                    regular.push(Content::Image(tipple_provider::image::ImageContent {
+                        media_type: media_type.to_string(),
+                        source: tipple_provider::image::ImageSource::Base64 {
+                            data: data.to_string(),
+                        },
+                        hash: None,
+                        size_bytes: None,
+                    }));
+                }
+            }
             "thinking" => {
                 if let Some(thinking) = block.get("thinking").and_then(Value::as_str) {
                     if !thinking.trim().is_empty() {
@@ -959,5 +984,46 @@ mod tests {
         assert_eq!(state.model, "claude-sonnet-4");
         assert_eq!(state.title.as_deref(), Some("Demo session"));
         assert_eq!(state.messages.len(), 1);
+    }
+
+    #[test]
+    fn anthropic_round_trip_keeps_user_images() {
+        use tipple_provider::image::{ImageContent, ImageSource};
+        let dir = TempDir::new("anthropic-image");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "claude-sonnet-4").unwrap();
+        session
+            .append_message(&Message::new(
+                Role::User,
+                vec![
+                    Content::text("what is this"),
+                    Content::Image(ImageContent {
+                        media_type: "image/png".to_string(),
+                        source: ImageSource::Base64 {
+                            data: "aGVsbG8=".to_string(),
+                        },
+                        hash: None,
+                        size_bytes: None,
+                    }),
+                ],
+            ))
+            .unwrap();
+        let exported = store.export_anthropic(session.id()).unwrap();
+        let value: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(value["messages"][0]["content"][1]["type"], "image");
+        let imported = store.import_messages(&exported, "anthropic").unwrap();
+        let state = store.load(imported.id()).unwrap();
+        let blocks = &state.messages[0].content;
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        match &blocks[1] {
+            Content::Image(image) => {
+                assert_eq!(image.media_type, "image/png");
+                assert!(
+                    matches!(&image.source, ImageSource::Base64 { data } if data == "aGVsbG8="),
+                    "{image:?}"
+                );
+            }
+            other => panic!("unexpected block: {other:?}"),
+        }
     }
 }

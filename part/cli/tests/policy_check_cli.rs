@@ -118,3 +118,52 @@ decision = "deny"
     let combined = format!("{}{}", stdout(&output), stderr(&output));
     assert!(combined.contains("policy.rules[0]"), "{combined}");
 }
+
+#[test]
+fn policy_explain_reports_matching_rule_and_allowlist_entries() {
+    let root = temp_root("explain");
+    write_config(
+        &root,
+        r#"
+[[policy.rules]]
+action = "exec"
+pattern = "git push*"
+decision = "deny"
+reason = "pushes go through review"
+
+[policy]
+shell_allowlist_mode = true
+shell_allowlist = ["cargo test"]
+"#,
+    );
+
+    let output = run_tipple(&root, &["policy", "explain", "git push origin main"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("decision: deny"), "{text}");
+    assert!(text.contains("git push*"), "{text}");
+    assert!(text.contains("pushes go through review"), "{text}");
+
+    let output = run_tipple(&root, &["policy", "explain", "cargo test --workspace"]);
+    let text = stdout(&output);
+    assert!(text.contains("decision: allow"), "{text}");
+    assert!(text.contains("shell allowlist `cargo test`"), "{text}");
+
+    let output = run_tipple(&root, &["policy", "explain", "rm -rf /tmp/x"]);
+    let text = stdout(&output);
+    assert!(text.contains("decision: ask"), "{text}");
+    assert!(
+        text.contains("no rule or allowlist entry matched"),
+        "{text}"
+    );
+
+    let output = run_tipple(
+        &root,
+        &["policy", "explain", "cargo test --workspace", "--json"],
+    );
+    let body: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(body["decision"], "allow");
+    assert_eq!(body["action"], "exec");
+    assert_eq!(body["allowlist_mode"], true);
+    assert_eq!(body["pattern"], "cargo test");
+}
