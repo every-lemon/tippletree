@@ -1431,6 +1431,7 @@ pub struct RoutingConfig {
     pub tiers: BTreeMap<String, RoutingTierConfig>,
     pub role_tiers: BTreeMap<String, String>,
     pub tool_tiers: BTreeMap<String, String>,
+    pub task_types: BTreeMap<String, ModelRoleConfig>,
 }
 
 impl Default for RoutingConfig {
@@ -1441,6 +1442,7 @@ impl Default for RoutingConfig {
             tiers: BTreeMap::new(),
             role_tiers: BTreeMap::new(),
             tool_tiers: BTreeMap::new(),
+            task_types: BTreeMap::new(),
         }
     }
 }
@@ -2868,6 +2870,9 @@ model = "gpt-5"
 [routing.role_tiers]
 summariser = "budget"
 
+[routing.task_types.coding]
+model = "gpt-5"
+
 [routing.tool_tiers]
 task = "quality"
 
@@ -2887,6 +2892,10 @@ tier = "quality"
         assert_eq!(tier.max_input_cost_per_million, Some(5.0));
         assert_eq!(tier.fallback.len(), 1);
         assert_eq!(config.routing.role_tiers["summariser"], "budget");
+        assert_eq!(
+            config.routing.task_types["coding"].model.as_deref(),
+            Some("gpt-5")
+        );
         assert_eq!(config.routing.tool_tiers["task"], "quality");
         assert_eq!(config.roles.coder.tier.as_deref(), Some("quality"));
         let defaults = Config::default().routing;

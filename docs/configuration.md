@@ -563,6 +563,7 @@ fallback chains.
 | `routing.tiers.<name>.require_images` | bool | `false` | require a model that accepts image input |
 | `routing.role_tiers` | table | `{}` | map role name (`planner`, `coder`, `summariser`, `subagent`, `reviewer`) to a tier |
 | `routing.tool_tiers` | table | `{}` | map tool name to a tier |
+| `routing.task_types` | table | `{}` | per-task route overrides keyed by `coding`, `planning`, `summarising`, `reviewing`, or `subagent`; each accepts `model`, `provider`, `reasoning_effort`, `tier`, and `fallback` like a role |
 
 ```toml
 [routing]
@@ -586,9 +587,25 @@ model = "claude-haiku-4-5"
 [routing.role_tiers]
 summariser = "budget"
 
+[routing.task_types.coding]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+reasoning_effort = "high"
+
+[routing.task_types.summarising]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+reasoning_effort = "low"
+
 [routing.tool_tiers]
 task = "quality"
 ```
+
+Task types are the workloads Tipple runs: `coding` for ordinary agent turns,
+`planning` for plan mode, `summarising` for compaction and history summaries,
+`reviewing` for second-opinion review, and `subagent` for delegated work. A
+configured task type overrides its role route (and works even when role routing
+is disabled); unconfigured task types keep using their role.
 
 `tipple models routes` prints the resolved route chain per role and tool with
 the reason each route was chosen, including skipped capability mismatches.

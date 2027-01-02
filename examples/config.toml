@@ -406,6 +406,10 @@
 # model = "gpt-4.1"
 # [routing.role_tiers]
 # planner = "quality"
+# [routing.task_types.coding]  # explicit task-type override
+# model = "claude-sonnet-4-5"
+# [routing.task_types.summarising]
+# model = "claude-haiku-4-5"
 # [routing.tool_tiers]
 # task = "quality"
 

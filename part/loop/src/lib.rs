@@ -50,7 +50,8 @@ pub use review_bots::{
     run_review_bots, MergedFinding, ReviewBotRun, ReviewBotsReport,
 };
 pub use routing::{
-    explain_role_routes, reasoning_budget, resolve_role_routes, resolve_role_routes_with_policy,
+    explain_role_routes, explain_task_type_routes, reasoning_budget, resolve_role_routes,
+    resolve_role_routes_with_policy, resolve_task_type_routes,
     ModelRole, Route, RouteDecision,
 };
 pub use second_opinion::{
