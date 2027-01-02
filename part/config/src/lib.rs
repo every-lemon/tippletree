@@ -115,9 +115,9 @@ pub use knowledge::{
 pub use marketplace::{
     canonical_entry_bytes, canonical_index_bytes, compare_versions, find_entry, is_newer_version,
     is_remote_source, load_index_file, local_index_path, parse_index, parse_index_lenient,
-    search_index, validate_entry, validate_index, validate_public_key, verify_ed25519_signature,
-    verify_index_signature, LenientIndex, MarketplaceConfig, MarketplaceEntry, MarketplaceIndex,
-    MARKETPLACE_INDEX_VERSION, MARKETPLACE_KINDS,
+    record_verified_index, search_index, validate_entry, validate_index, validate_public_key,
+    verify_ed25519_signature, verify_index_signature, LenientIndex, MarketplaceConfig,
+    MarketplaceEntry, MarketplaceIndex, MARKETPLACE_INDEX_VERSION, MARKETPLACE_KINDS,
 };
 pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
