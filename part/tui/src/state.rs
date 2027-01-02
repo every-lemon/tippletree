@@ -1403,6 +1403,7 @@ pub struct TuiState {
     pub reduced_motion: bool,
     pub prefs_dirty: bool,
     pub pane_rects: Option<PaneRects>,
+    pub terminal_size: (u16, u16),
     pub hits: Vec<Hit>,
     pub drag: Option<DragState>,
     pub overlay_since: Option<u64>,
@@ -1575,6 +1576,7 @@ impl TuiState {
             reduced_motion: false,
             prefs_dirty: false,
             pane_rects: None,
+            terminal_size: (0, 0),
             hits: Vec::new(),
             drag: None,
             overlay_since: None,
@@ -3255,7 +3257,15 @@ impl TuiState {
                 }
                 Vec::new()
             }
-            Event::Resize(_, _) => Vec::new(),
+            Event::Resize(width, height) => {
+                let width = width.max(1);
+                let height = height.max(1);
+                self.terminal_size = (width, height);
+                if self.pane_rects.is_some() {
+                    self.update_layout(Rect::new(0, 0, width, height));
+                }
+                Vec::new()
+            }
             Event::Focus(focused) => {
                 self.focused = focused;
                 if focused {
@@ -8057,6 +8067,24 @@ mod tests {
         assert_eq!(state.output_tokens, 300);
         assert_eq!(state.tokens(), 1500);
         assert_eq!(state.cost_micros, 30000);
+    }
+
+    #[test]
+    fn resize_event_stores_size_and_relayouts_panes() {
+        let mut state = TuiState::new();
+        assert_eq!(state.terminal_size, (0, 0));
+        state.apply(Event::Resize(120, 40));
+        assert_eq!(state.terminal_size, (120, 40));
+        assert!(state.pane_rects.is_none());
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        state.apply(Event::Resize(70, 20));
+        assert_eq!(state.terminal_size, (70, 20));
+        let rects = state.pane_rects.unwrap();
+        assert_eq!(rects.status_bar.y, 19);
+        assert_eq!(rects.status_bar.height, 1);
+        assert_eq!(rects.transcript.width, 70);
+        state.apply(Event::Resize(0, 0));
+        assert_eq!(state.terminal_size, (1, 1));
     }
 
     #[test]
