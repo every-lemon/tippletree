@@ -1,4 +1,5 @@
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 
 use serde_json::json;
 use tipple_safeguard::{load_audit_log, status_json, Decision, Safeguard, Surface};
@@ -180,40 +181,8 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
             }
         }
         SafeguardAction::Log { tail, json } => {
-            let mut entries = load_audit_log(safeguard.audit_path());
-            if entries.is_empty() {
-                return Output::ok(format!(
-                    "no safeguard audit entries at {}",
-                    safeguard.audit_path().display()
-                ));
-            }
-            let skip = entries.len().saturating_sub(tail.max(1));
-            entries.drain(0..skip);
-            if json {
-                return Output::ok(
-                    entries
-                        .iter()
-                        .filter_map(|entry| serde_json::to_string(entry).ok())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                );
-            }
-            let lines: Vec<String> = entries
-                .iter()
-                .map(|entry| {
-                    format!(
-                        "{}  {:<8} rule={} category={} surface={} tool={} summary={}",
-                        entry.ts_ms,
-                        entry.decision,
-                        entry.rule.clone().unwrap_or_else(|| "-".to_string()),
-                        entry.category.clone().unwrap_or_else(|| "-".to_string()),
-                        entry.surface,
-                        entry.tool.clone().unwrap_or_else(|| "-".to_string()),
-                        entry.summary
-                    )
-                })
-                .collect();
-            Output::ok(lines.join("\n"))
+            let entries = load_audit_log(safeguard.audit_path());
+            log_output(entries, tail, json, safeguard.audit_path())
         }
         SafeguardAction::Egress { action } => match action {
             EgressAction::Check { command, url, json } => {
@@ -221,6 +190,47 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
             }
         },
     }
+}
+
+fn log_output(
+    mut entries: Vec<tipple_safeguard::AuditEntry>,
+    tail: usize,
+    json: bool,
+    path: &Path,
+) -> Output {
+    if entries.is_empty() {
+        if json {
+            return Output::ok(String::new());
+        }
+        return Output::ok(format!("no safeguard audit entries at {}", path.display()));
+    }
+    let skip = entries.len().saturating_sub(tail.max(1));
+    entries.drain(0..skip);
+    if json {
+        return Output::ok(
+            entries
+                .iter()
+                .filter_map(|entry| serde_json::to_string(entry).ok())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    let lines: Vec<String> = entries
+        .iter()
+        .map(|entry| {
+            format!(
+                "{}  {:<8} rule={} category={} surface={} tool={} summary={}",
+                entry.ts_ms,
+                entry.decision,
+                entry.rule.clone().unwrap_or_else(|| "-".to_string()),
+                entry.category.clone().unwrap_or_else(|| "-".to_string()),
+                entry.surface,
+                entry.tool.clone().unwrap_or_else(|| "-".to_string()),
+                entry.summary
+            )
+        })
+        .collect();
+    Output::ok(lines.join("\n"))
 }
 
 fn egress_check(
@@ -433,5 +443,19 @@ mod tests {
         assert!(output.stderr.is_empty());
         assert!(output.stdout.contains("mode: "), "{}", output.stdout);
         assert!(output.stdout.contains("egress: mode="), "{}", output.stdout);
+    }
+
+    #[test]
+    fn empty_log_json_output_has_no_plain_text() {
+        let path = Path::new("/tmp/missing-safeguard-audit.jsonl");
+        let json = log_output(Vec::new(), 20, true, path);
+        assert_eq!(json.code, 0);
+        assert!(json.stdout.is_empty());
+        assert!(json.stderr.is_empty());
+        let text = log_output(Vec::new(), 20, false, path);
+        assert_eq!(
+            text.stdout,
+            "no safeguard audit entries at /tmp/missing-safeguard-audit.jsonl"
+        );
     }
 }
