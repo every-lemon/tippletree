@@ -239,7 +239,18 @@ fn init(paths: &Paths, name: &str, dir: Option<PathBuf>) -> Output {
         Ok(user) => user,
         Err(err) => return Output::error(format!("tipple workspace: {err}")),
     };
-    let root = dir.unwrap_or_else(|| paths.state_dir.join("workspaces").join(slug(name)));
+    let root = match dir {
+        Some(dir) => match std::path::absolute(&dir) {
+            Ok(path) => path,
+            Err(err) => {
+                return Output::error(format!(
+                    "tipple workspace: cannot resolve {}: {err}",
+                    dir.display()
+                ))
+            }
+        },
+        None => paths.state_dir.join("workspaces").join(slug(name)),
+    };
     if root.join(MEMBERS_FILE).is_file() {
         let role = match role_for(&root, &user) {
             Ok(role) => role,
@@ -915,6 +926,26 @@ mod tests {
             config.workspace.path.as_deref(),
             Some(root.display().to_string().as_str())
         );
+    }
+
+    #[test]
+    fn init_stores_a_relative_dir_as_an_absolute_path() {
+        let paths = temp_paths("init-relative");
+        let mut config = tipple_config::Config::default();
+        config.workspace.user = Some("alice".to_string());
+        tipple_config::save_to(&config, &paths.config_file).unwrap();
+        let relative = PathBuf::from("target")
+            .join(format!("tipple-workspace-relative-{}", std::process::id()));
+        let absolute = std::env::current_dir().unwrap().join(&relative);
+        let _ = fs::remove_dir_all(&absolute);
+        let output = init(&paths, "Relative Team", Some(relative));
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let config = tipple_config::load_from(&paths.config_file).unwrap();
+        let configured = config.workspace.path.unwrap();
+        assert!(Path::new(&configured).is_absolute(), "{configured}");
+        assert_eq!(PathBuf::from(configured), absolute);
+        assert!(absolute.join(MANIFEST).is_file());
+        let _ = fs::remove_dir_all(&absolute);
     }
 
     #[test]
