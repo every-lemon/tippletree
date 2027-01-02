@@ -160,7 +160,7 @@ pub fn detect_in_tool(name: &str, summary: &str, output: &str, cwd: &Path) -> Ve
         return refs;
     }
     for source in [summary, output] {
-        let cleaned = source.replace(['{', '}', '[', ']', ',', '"', ':'], " ");
+        let cleaned = source.replace(['{', '}', '[', ']', ',', '"'], " ");
         for reference in detect_in_text(&cleaned, cwd) {
             if !refs.iter().any(|existing: &FileRef| {
                 existing.path == reference.path && existing.line == reference.line
@@ -237,6 +237,9 @@ mod tests {
         assert_eq!(refs[0].path, "src/lib.rs");
         let refs = detect_in_tool("read", r#"{"path":"README.md"}"#, "", &dir);
         assert_eq!(refs[0].path, "README.md");
+        let refs = detect_in_tool("read", "", "src/lib.rs:42", &dir);
+        assert_eq!(refs[0].path, "src/lib.rs");
+        assert_eq!(refs[0].line, Some(42));
         assert!(detect_in_tool("shell", r#"{"command":"cat src/lib.rs"}"#, "", &dir).is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
