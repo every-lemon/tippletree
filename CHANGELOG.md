@@ -4,6 +4,7 @@
 
 First release of Tipple, a terminal coding agent.
 
+- The `patch` tool now checks a delete section's hunks against the file content, so a delete diff whose removed lines do not match the file is refused as `hunk context not found` instead of deleting it.
 - Running a saved HTTP request with a run-time `body`, `json`, or `form` in the `http_request` tool now replaces the saved request's body kind instead of failing with `send only one of json, form, or body`.
 - Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
 `tui.toml` keeps a `notify_command` containing double quotes, backslashes, or
