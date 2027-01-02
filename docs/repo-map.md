@@ -1,6 +1,6 @@
 # Repository map
 
-TippleTree builds a repository map of the workspace: every supported source
+Tipple builds a repository map of the workspace: every supported source
 file, the symbols it defines, and the workspace files it depends on. Files are
 ranked by dependency centrality so the most connected code surfaces first. The
 map is available to the agent as the `repo_map` tool, to scripts as `tipple

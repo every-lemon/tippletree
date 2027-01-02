@@ -1,6 +1,6 @@
 # Lint and coverage loops
 
-TippleTree ships `lint` and `coverage` tools that run the project's own lint
+Tipple ships `lint` and `coverage` tools that run the project's own lint
 and coverage tooling and return structured results, so the agent can fix
 issues and re-run until clean.
 

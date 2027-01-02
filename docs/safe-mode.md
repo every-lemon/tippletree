@@ -62,7 +62,7 @@ The end-to-end test `part/cli/tests/safe_mode_e2e.rs` runs the binary in safe mo
 Safe mode is a policy layer, not a kernel sandbox. The shell blocklists are
 heuristics, so obfuscated commands (encoded payloads, unusual interpreters,
 scripts that make network calls themselves) can evade the command checks. For
-stronger isolation run TippleTree under an OS sandbox (Landlock/seccomp,
+stronger isolation run Tipple under an OS sandbox (Landlock/seccomp,
 container, or a network-less VM). See [security.md](security.md).
 
 ## Related docs

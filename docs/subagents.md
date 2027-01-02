@@ -1,6 +1,6 @@
 # Subagents
 
-TippleTree can delegate a self-contained task to a child agent run. The parent
+Tipple can delegate a self-contained task to a child agent run. The parent
 model calls the `task` tool (or `parallel_tasks` for up to
 `subagents.max_parallel` concurrent children), and only the child's concise
 final answer plus usage/cost flows back into the parent's context.

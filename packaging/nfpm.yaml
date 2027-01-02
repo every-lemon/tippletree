@@ -4,8 +4,8 @@ platform: linux
 version: ${NFPM_VERSION}
 section: utils
 priority: optional
-maintainer: Every Lemon
-vendor: Every Lemon
+maintainer: Tipple Labs
+vendor: Tipple Labs
 homepage: https://github.com/tipplelabs/tippleagent
 license: MIT
 description: |

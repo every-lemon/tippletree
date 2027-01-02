@@ -72,7 +72,7 @@ fallback = []               # optional [[second_opinion.fallback]] routes
 ```
 
 - The reviewer route is built through the same role routing/fallback chain as
-  the rest of Tippletree (`[roles.reviewer]` and
+  the rest of Tipple (`[roles.reviewer]` and
   `[general].fallback_models`), and the writer's own provider/model is
   skipped so the reviewer uses a different route. If no different route is
   available, or every reviewer route times out/fails, the gate degrades to a

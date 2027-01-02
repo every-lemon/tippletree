@@ -1,6 +1,6 @@
 # Architecture
 
-TippleTree is a pure-Rust workspace under `part/` with a strict dependency
+Tipple is a pure-Rust workspace under `part/` with a strict dependency
 direction: lower layers never depend on higher ones. Surface crates
 (`cli`, `tui`, `updater`) sit on top of the core engine and are not required
 by any core crate.
@@ -46,7 +46,7 @@ updater (standalone)
   apply/re-exec flow.
 - **`part/cli`** — `tipple` command (non-interactive runs, session commands,
   auth/config commands, JSON event output).
-- **`part/term`** — TippleTree's terminal layer: cell buffers, diff rendering,
+- **`part/term`** — Tipple's terminal layer: cell buffers, diff rendering,
   layout splitter, styles, input parsing, widgets, and terminal enter/restore.
   It owns terminal output and the render lifecycle for the TUI.
 - **`part/tui`** — interactive terminal interface built on the loop events and
@@ -176,7 +176,9 @@ last usage line, and the reloaded state matches before and after.
 
 The store supports create, load/resume, delete, list summaries, child sessions
 for subagents, image reference persistence with bounded inline data, and title
-updates. File
+updates. Writers (append, compact, rewind, truncate, and the header migration on
+load) serialize on an advisory lock held on `<session>.jsonl.lock`, so a rewrite
+cannot overwrite an append that lands while it runs. File
 checkpoints are stored per session under the checkpoints state directory and
 undo operations append a `checkpoint_revert` session event. Rewinding to an
 earlier turn truncates the transcript to that turn, reverts every checkpoint
