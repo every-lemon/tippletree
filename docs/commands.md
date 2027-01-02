@@ -2380,9 +2380,11 @@ tipple bisect --test "cargo test" --good HEAD~10
 
 ## `tipple doctor`
 
-Diagnose config, providers, state directory, sandbox, configured budget caps,
-update reachability, and terminal support. Exits non-zero when a required
-check fails.
+Diagnose config, providers, state directory, sessions and log directories,
+sandbox, configured budget caps, update reachability, and terminal support.
+The state, sessions, and log directories are each probe-written and reported
+as writable or not writable; any unwritable directory fails the check and the
+command exits non-zero.
 
 ## `tipple config`
 
