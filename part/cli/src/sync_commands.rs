@@ -332,7 +332,8 @@ fn hub_status(paths: &Paths, config: &tipple_config::Config, json: bool) -> Outp
         Ok(client) => client,
         Err(err) => return Output::error(format!("tipple sync status: {err}")),
     };
-    let local = match collect_local(&hub_context(paths, config)) {
+    let ctx = hub_context(paths, config);
+    let local = match collect_local(&ctx) {
         Ok(local) => local,
         Err(err) => return Output::error(format!("tipple sync status: {err}")),
     };
@@ -353,12 +354,22 @@ fn hub_status(paths: &Paths, config: &tipple_config::Config, json: bool) -> Outp
                 pending_upload.push(rel.clone());
             }
         }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let (project_rel, project_file) = project_memory_record(&cwd);
         let mut pending_download = Vec::new();
         for record in &remote {
-            let same = local
-                .get(&record.path)
-                .map(|bytes| String::from_utf8_lossy(bytes).into_owned() == record.content)
-                .unwrap_or(false);
+            let same = if record.path == project_rel {
+                fs::read_to_string(&project_file)
+                    .map(|text| text == record.content)
+                    .unwrap_or(false)
+            } else if local_target(&ctx.paths, &record.path).is_none() {
+                continue;
+            } else {
+                local
+                    .get(&record.path)
+                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned() == record.content)
+                    .unwrap_or(false)
+            };
             if !same {
                 pending_download.push(record.path.clone());
             }
