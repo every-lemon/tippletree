@@ -24,7 +24,7 @@ struct Step {
     label: String,
     path: PathBuf,
     op: StepOp,
-    previous: Option<String>,
+    previous: Option<Vec<u8>>,
 }
 
 struct FileChange {
@@ -144,7 +144,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
                     label: old_path.clone(),
                     path: resolved,
                     op: StepOp::Remove,
-                    previous: existing,
+                    previous: existing.map(String::into_bytes),
                 }],
                 conflicts,
             })
@@ -183,7 +183,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
                 (Ok(content), Some(original)) => {
                     let renamed = old_resolved != new_resolved;
                     let overwritten = if renamed {
-                        read_existing(&new_resolved).unwrap_or(None)
+                        fs::read(&new_resolved).ok()
                     } else {
                         None
                     };
@@ -194,7 +194,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
                         previous: if renamed {
                             overwritten
                         } else {
-                            Some(original.clone())
+                            Some(original.clone().into_bytes())
                         },
                     }];
                     if renamed {
@@ -202,7 +202,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
                             label: old_path.clone(),
                             path: old_resolved.clone(),
                             op: StepOp::Remove,
-                            previous: Some(original.clone()),
+                            previous: Some(original.clone().into_bytes()),
                         });
                     }
                     Ok(FileChange {
@@ -399,13 +399,13 @@ fn rollback_refs(applied: &[&Step]) {
     for step in applied.iter().rev() {
         match (&step.op, &step.previous) {
             (StepOp::Write(_), Some(previous)) => {
-                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_bytes());
+                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_slice());
             }
             (StepOp::Write(_), None) => {
                 let _ = fs::remove_file(&step.path);
             }
             (StepOp::Remove, Some(previous)) => {
-                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_bytes());
+                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_slice());
             }
             (StepOp::Remove, None) => {}
         }
@@ -653,6 +653,31 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("new.txt")).unwrap(),
             "already here\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_later_section_keeps_a_binary_rename_target() {
+        let dir = temp_dir("rename-rollback-binary");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.bin"), [0xff, 0x00, 0xfe, 0x01]).unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.bin\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("rolled back"));
+        assert_eq!(
+            fs::read(dir.join("new.bin")).unwrap(),
+            vec![0xff, 0x00, 0xfe, 0x01]
         );
         assert_eq!(
             fs::read_to_string(dir.join("old.txt")).unwrap(),
