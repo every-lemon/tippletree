@@ -282,12 +282,14 @@ enum PlannedFile {
     Delete {
         resolved: PathBuf,
         label: String,
+        original: String,
     },
     Update {
         old_resolved: PathBuf,
         new_resolved: PathBuf,
         label: String,
         content: String,
+        original: String,
     },
 }
 
@@ -304,12 +306,17 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolErr
         }
         (Some(old_path), None) => {
             let resolved = ctx.check_path(old_path, PathMode::Write)?;
-            if !resolved.exists() {
-                return Err(ToolError::NotFound(format!("file not found: {old_path}")));
-            }
+            let original = fs::read_to_string(&resolved).map_err(|err| {
+                if err.kind() == std::io::ErrorKind::NotFound {
+                    ToolError::NotFound(format!("file not found: {old_path}"))
+                } else {
+                    ToolError::Io(err.to_string())
+                }
+            })?;
             Ok(PlannedFile::Delete {
                 resolved,
                 label: old_path.clone(),
+                original,
             })
         }
         (Some(old_path), Some(new_path)) => {
@@ -329,6 +336,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolErr
                 new_resolved,
                 label: new_path.clone(),
                 content,
+                original,
             })
         }
         (None, None) => Err(ToolError::InvalidArgs(
@@ -349,7 +357,7 @@ fn create_parent_directory(parent: Option<&Path>) -> Result<(), ToolError> {
     })
 }
 
-fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, String), ToolError> {
+fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, String), ToolError> {
     match planned {
         PlannedFile::Add {
             resolved,
@@ -357,15 +365,17 @@ fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, Str
             content,
         } => {
             create_parent_directory(resolved.parent())?;
-            tipple_sandbox::write_file_no_follow(&resolved, content.as_bytes())
+            tipple_sandbox::write_file_no_follow(resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
-            ctx.record_content(&resolved, &content);
-            Ok(("added".to_string(), label))
+            ctx.record_content(resolved, content);
+            Ok(("added".to_string(), label.clone()))
         }
-        PlannedFile::Delete { resolved, label } => match fs::remove_file(&resolved) {
+        PlannedFile::Delete {
+            resolved, label, ..
+        } => match fs::remove_file(resolved) {
             Ok(()) => {
-                ctx.forget_content(&resolved);
-                Ok(("deleted".to_string(), label))
+                ctx.forget_content(resolved);
+                Ok(("deleted".to_string(), label.clone()))
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 Err(ToolError::NotFound(format!("file not found: {label}")))
@@ -377,14 +387,15 @@ fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, Str
             new_resolved,
             label,
             content,
+            ..
         } => {
             create_parent_directory(new_resolved.parent())?;
-            tipple_sandbox::write_file_no_follow(&new_resolved, content.as_bytes())
+            tipple_sandbox::write_file_no_follow(new_resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
-            ctx.record_content(&new_resolved, &content);
+            ctx.record_content(new_resolved, content);
             if old_resolved != new_resolved {
-                let _ = fs::remove_file(&old_resolved);
-                ctx.forget_content(&old_resolved);
+                let _ = fs::remove_file(old_resolved);
+                ctx.forget_content(old_resolved);
             }
             Ok((
                 if old_resolved == new_resolved {
@@ -392,8 +403,41 @@ fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, Str
                 } else {
                     "renamed".to_string()
                 },
-                label,
+                label.clone(),
             ))
+        }
+    }
+}
+
+fn rollback_planned(applied: &[&PlannedFile], ctx: &ToolContext) {
+    for item in applied.iter().rev() {
+        match item {
+            PlannedFile::Add { resolved, .. } => {
+                let _ = fs::remove_file(resolved);
+                ctx.forget_content(resolved);
+            }
+            PlannedFile::Delete {
+                resolved, original, ..
+            } => {
+                let _ = tipple_sandbox::write_file_no_follow(resolved, original.as_bytes());
+                ctx.record_content(resolved, original);
+            }
+            PlannedFile::Update {
+                old_resolved,
+                new_resolved,
+                original,
+                ..
+            } => {
+                if old_resolved == new_resolved {
+                    let _ = tipple_sandbox::write_file_no_follow(new_resolved, original.as_bytes());
+                    ctx.record_content(new_resolved, original);
+                } else {
+                    let _ = fs::remove_file(new_resolved);
+                    ctx.forget_content(new_resolved);
+                    let _ = tipple_sandbox::write_file_no_follow(old_resolved, original.as_bytes());
+                    ctx.record_content(old_resolved, original);
+                }
+            }
         }
     }
 }
@@ -448,9 +492,18 @@ impl Tool for ApplyPatchTool {
             planned.push(plan_file(file, ctx)?);
         }
         let mut summary = Vec::new();
-        for item in planned {
-            let (action, path) = apply_planned(item, ctx)?;
-            summary.push(format!("{action} {path}"));
+        let mut applied: Vec<&PlannedFile> = Vec::new();
+        for item in &planned {
+            match apply_planned(item, ctx) {
+                Ok((action, path)) => {
+                    summary.push(format!("{action} {path}"));
+                    applied.push(item);
+                }
+                Err(err) => {
+                    rollback_planned(&applied, ctx);
+                    return Err(err);
+                }
+            }
         }
         let content = summary.join("\n");
         let display = ToolDisplay::new(ToolKind::Edit, "apply_patch")
@@ -730,6 +783,29 @@ mod tests {
             fs::read_to_string(dir.join("three.txt")).unwrap(),
             "other\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_write_failure_rolls_back_earlier_files() {
+        let dir = temp_dir("rollback");
+        fs::write(dir.join("one.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("gone.txt"), "bye\n").unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/one.txt\n+++ b/one.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool
+            .execute(json!({"patch": patch}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Is a directory"), "{error}");
+        assert_eq!(
+            fs::read_to_string(dir.join("one.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        assert_eq!(fs::read_to_string(dir.join("gone.txt")).unwrap(), "bye\n");
+        assert!(dir.join("blocked.txt").is_dir());
         let _ = fs::remove_dir_all(&dir);
     }
 
