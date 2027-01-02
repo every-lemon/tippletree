@@ -250,6 +250,21 @@ impl InstallRegistry {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
+    pub fn load_checked(config_dir: &Path) -> Result<Self, String> {
+        let path = Self::path(config_dir);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) => return Err(format!("cannot read {}: {err}", path.display())),
+        };
+        serde_json::from_str(&text).map_err(|err| {
+            format!(
+                "cannot parse {}: {err}; fix or delete the registry file to continue",
+                path.display()
+            )
+        })
+    }
+
     pub fn save(&self, config_dir: &Path) -> Result<(), String> {
         fs::create_dir_all(config_dir)
             .map_err(|err| format!("cannot create {}: {err}", config_dir.display()))?;
@@ -435,6 +450,29 @@ mod tests {
         disabled.plugins.get_mut("kit").unwrap().enabled = false;
         disabled.save(&cfg).unwrap();
         assert!(plugin_hooks(&cfg).is_empty());
+    }
+
+    #[test]
+    fn checked_registry_load_reports_a_corrupt_file() {
+        let dir = TempDir::new("registry-corrupt");
+        let cfg = dir.path.join("config");
+        assert!(InstallRegistry::load_checked(&cfg)
+            .unwrap()
+            .plugins
+            .is_empty());
+
+        fs::create_dir_all(&cfg).unwrap();
+        fs::write(InstallRegistry::path(&cfg), "{\"plugins\": {").unwrap();
+        let error = InstallRegistry::load_checked(&cfg).err().unwrap();
+        assert!(error.contains("cannot parse"), "{error}");
+        assert!(error.contains("installed.json"), "{error}");
+        assert!(InstallRegistry::load(&cfg).plugins.is_empty());
+
+        InstallRegistry::default().save(&cfg).unwrap();
+        assert!(InstallRegistry::load_checked(&cfg)
+            .unwrap()
+            .plugins
+            .is_empty());
     }
 
     #[test]

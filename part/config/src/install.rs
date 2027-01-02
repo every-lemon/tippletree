@@ -292,7 +292,7 @@ pub fn install_skill_repo(
 ) -> Result<Vec<InstalledSkillOutcome>, String> {
     let (clone, commit) = clone_repo(url, git_ref, "skill-clone")?;
     let discovered = discover_skills(&clone.path)?;
-    let mut registry = InstallRegistry::load(config_dir);
+    let mut registry = InstallRegistry::load_checked(config_dir)?;
     let mut seen: Vec<String> = Vec::new();
     for skill in &discovered {
         let name = validate_extension_name("skill", &skill.definition.name)?;
@@ -347,7 +347,10 @@ pub fn update_skill(
     config_dir: &Path,
     name: Option<&str>,
 ) -> Vec<Result<InstalledSkillOutcome, String>> {
-    let registry = InstallRegistry::load(config_dir);
+    let registry = match InstallRegistry::load_checked(config_dir) {
+        Ok(registry) => registry,
+        Err(err) => return vec![Err(err)],
+    };
     let targets: Vec<(String, InstalledSkill)> = match name {
         Some(name) => match validate_extension_name("skill", name) {
             Ok(name) => {
@@ -406,7 +409,7 @@ fn update_one_skill(
             &dest,
         )?;
     }
-    let mut registry = InstallRegistry::load(config_dir);
+    let mut registry = InstallRegistry::load_checked(config_dir)?;
     if updated_name != name {
         registry.skills.remove(name);
     }
@@ -430,7 +433,7 @@ fn update_one_skill(
 
 pub fn remove_skill(config_dir: &Path, name: &str) -> Result<String, String> {
     let name = validate_extension_name("skill", name)?;
-    let mut registry = InstallRegistry::load(config_dir);
+    let mut registry = InstallRegistry::load_checked(config_dir)?;
     let tracked = canonical_key(&registry.skills, &name).cloned();
     let installed = tracked.clone().unwrap_or_else(|| name.clone());
     let dest = skills_root(config_dir).join(&installed);
@@ -498,7 +501,7 @@ pub fn install_plugin_tree(
     git_ref: Option<&str>,
     force: bool,
 ) -> Result<InstalledPluginOutcome, String> {
-    let mut registry = InstallRegistry::load(config_dir);
+    let mut registry = InstallRegistry::load_checked(config_dir)?;
     let dest = plugins_root(config_dir).join(&manifest.name);
     let existing = canonical_key(&registry.plugins, &manifest.name).cloned();
     let managed = existing.is_some();
@@ -545,7 +548,7 @@ pub fn install_plugin_tree(
 
 pub fn remove_plugin(config_dir: &Path, name: &str) -> Result<String, String> {
     let name = validate_extension_name("plugin", name)?;
-    let mut registry = InstallRegistry::load(config_dir);
+    let mut registry = InstallRegistry::load_checked(config_dir)?;
     let tracked = canonical_key(&registry.plugins, &name).cloned();
     let installed = tracked.clone().unwrap_or_else(|| name.clone());
     let dest = plugins_root(config_dir).join(&installed);
@@ -567,7 +570,7 @@ pub fn remove_plugin(config_dir: &Path, name: &str) -> Result<String, String> {
 
 pub fn set_plugin_enabled(config_dir: &Path, name: &str, enabled: bool) -> Result<String, String> {
     let name = validate_extension_name("plugin", name)?;
-    let mut registry = InstallRegistry::load(config_dir);
+    let mut registry = InstallRegistry::load_checked(config_dir)?;
     let Some(key) = canonical_key(&registry.plugins, &name).cloned() else {
         return Err(format!("no plugin named `{name}` is installed"));
     };
@@ -580,8 +583,8 @@ pub fn set_plugin_enabled(config_dir: &Path, name: &str, enabled: bool) -> Resul
     Ok(format!("{state} plugin {key}"))
 }
 
-pub fn list_plugins(config_dir: &Path) -> Vec<PluginSummary> {
-    let registry = InstallRegistry::load(config_dir);
+pub fn list_plugins(config_dir: &Path) -> Result<Vec<PluginSummary>, String> {
+    let registry = InstallRegistry::load_checked(config_dir)?;
     let mut summaries = Vec::new();
     for (name, record) in &registry.plugins {
         let plugin_dir = plugins_root(config_dir).join(name);
@@ -742,17 +745,17 @@ mod tests {
         assert_eq!(outcome.name, "demo");
         assert!(outcome.installed_dir.join(MANIFEST_FILE).is_file());
 
-        let listed = list_plugins(&config);
+        let listed = list_plugins(&config).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "demo");
         assert!(listed[0].enabled);
         assert_eq!(listed[0].commit, "abc123");
 
         set_plugin_enabled(&config, "demo", false).unwrap();
-        assert!(!list_plugins(&config)[0].enabled);
+        assert!(!list_plugins(&config).unwrap()[0].enabled);
 
         remove_plugin(&config, "demo").unwrap();
-        assert!(list_plugins(&config).is_empty());
+        assert!(list_plugins(&config).unwrap().is_empty());
         assert!(!outcome.installed_dir.exists());
         let _ = fs::remove_dir_all(&root);
     }
@@ -774,7 +777,7 @@ mod tests {
         assert_eq!(outcome.name, "Rust-Review");
 
         set_plugin_enabled(&config, "rust-review", false).unwrap();
-        assert!(!list_plugins(&config)[0].enabled);
+        assert!(!list_plugins(&config).unwrap()[0].enabled);
 
         let removed = remove_plugin(&config, "rust-review").unwrap();
         assert_eq!(removed, "removed plugin Rust-Review");
@@ -783,7 +786,7 @@ mod tests {
             !plugins_root(&config).exists(),
             "empty plugins directory was left behind"
         );
-        assert!(list_plugins(&config).is_empty());
+        assert!(list_plugins(&config).unwrap().is_empty());
         assert!(remove_plugin(&config, "rust-review").is_err());
         let _ = fs::remove_dir_all(&root);
     }
@@ -806,7 +809,7 @@ mod tests {
 
         remove_plugin(&config, "alpha").unwrap();
         assert!(plugins_root(&config).join("beta").is_dir());
-        let listed = list_plugins(&config);
+        let listed = list_plugins(&config).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "beta");
         let _ = fs::remove_dir_all(&root);
@@ -874,7 +877,7 @@ mod tests {
             "old plugin directory survived the update"
         );
         assert!(updated.installed_dir.join(MANIFEST_FILE).is_file());
-        let listed = list_plugins(&config);
+        let listed = list_plugins(&config).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "Rust-Review");
         assert_eq!(listed[0].version, "1.2.0");
@@ -924,7 +927,7 @@ mod tests {
         install_plugin_tree(&config, &source, &manifest, "local", "abc", None, false).unwrap();
         set_plugin_enabled(&config, "demo", false).unwrap();
         install_plugin_tree(&config, &source, &manifest, "local", "def", None, true).unwrap();
-        let listed = list_plugins(&config);
+        let listed = list_plugins(&config).unwrap();
         assert_eq!(listed.len(), 1);
         assert!(
             !listed[0].enabled,
