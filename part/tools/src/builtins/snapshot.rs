@@ -174,6 +174,7 @@ impl Tool for SnapshotTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
 
     fn temp_workspace(label: &str) -> PathBuf {
         let root =
@@ -185,7 +186,7 @@ mod tests {
         root
     }
 
-    fn tool_for(root: &PathBuf) -> SnapshotTool {
+    fn tool_for(root: &Path) -> SnapshotTool {
         SnapshotTool::new(
             SnapshotStore::new(root.join("state")),
             SnapshotLimits::default(),
