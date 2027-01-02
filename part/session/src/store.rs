@@ -282,6 +282,21 @@ pub struct RewindOutcome {
     pub cutoff_ts: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMessage {
+    pub index: usize,
+    pub ts: u64,
+    pub role: Role,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevertOutcome {
+    pub kept_messages: usize,
+    pub removed_messages: usize,
+    pub cutoff_ts: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionInspection {
     pub id: String,
@@ -1887,6 +1902,80 @@ impl Session {
         })
     }
 
+    pub fn messages(&self) -> Result<Vec<SessionMessage>, SessionError> {
+        let contents =
+            fs::read_to_string(self.path()).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut messages: Vec<SessionMessage> = Vec::new();
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(RawLine::Message { ts, message }) = serde_json::from_str::<RawLine>(line) else {
+                continue;
+            };
+            messages.push(SessionMessage {
+                index: messages.len() + 1,
+                ts,
+                role: message.role,
+                preview: turn_preview(&message.text()),
+            });
+        }
+        Ok(messages)
+    }
+
+    pub fn revert_to_message(&self, keep_messages: usize) -> Result<RevertOutcome, SessionError> {
+        let path = self.path();
+        let _lock = lock_session(&path)?;
+        let contents =
+            fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut kept: Vec<String> = Vec::new();
+        let mut message_index = 0usize;
+        let mut removed_messages = 0usize;
+        let mut last_kept_ts: Option<u64> = None;
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(RawLine::Message { ts, .. }) = serde_json::from_str::<RawLine>(line) else {
+                kept.push(line.to_string());
+                continue;
+            };
+            message_index += 1;
+            if message_index > keep_messages {
+                removed_messages += 1;
+                continue;
+            }
+            last_kept_ts = Some(ts);
+            kept.push(line.to_string());
+        }
+        let kept_messages = message_index - removed_messages;
+        if removed_messages == 0 {
+            return Ok(RevertOutcome {
+                kept_messages,
+                removed_messages: 0,
+                cutoff_ts: None,
+            });
+        }
+        let cutoff_ts = Some(last_kept_ts.unwrap_or(0));
+        let mut rewritten = drop_stale_bookmarks(kept, kept_messages).join("\n");
+        rewritten.push('\n');
+        replace_contents(&path, &rewritten)?;
+        self.append_event(&SessionEvent::custom(
+            "session_revert",
+            serde_json::json!({
+                "kept_messages": kept_messages,
+                "removed_messages": removed_messages,
+                "cutoff_ts": cutoff_ts,
+            }),
+        ))?;
+        self.store.refresh_index_session(&self.meta.id);
+        Ok(RevertOutcome {
+            kept_messages,
+            removed_messages,
+            cutoff_ts,
+        })
+    }
+
     pub fn set_todos(&self, items: &[SessionTodo]) -> Result<(), SessionError> {
         self.append_event(&SessionEvent::todos(items.to_vec()))
     }
@@ -2787,6 +2876,69 @@ mod tests {
         let outcome = session.rewind_to_turn(0).unwrap();
         assert_eq!(outcome.kept_turns, 0);
         assert_eq!(outcome.removed_messages, 2);
+        assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn messages_list_and_revert_to_message_keeps_prefix() {
+        let dir = TestDir::new("revert-message");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        let base = 1_700_000_000_000u64;
+        session
+            .append_event(&SessionEvent::message(Message::user("first task")).with_ts(base + 1_000))
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("first reply")],
+                ))
+                .with_ts(base + 2_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::user("second task")).with_ts(base + 3_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("second reply")],
+                ))
+                .with_ts(base + 4_000),
+            )
+            .unwrap();
+        let messages = session.messages().unwrap();
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[0].index, 1);
+        assert_eq!(messages[0].role, Role::User);
+        assert_eq!(messages[0].preview, "first task");
+        assert_eq!(messages[2].index, 3);
+        assert_eq!(messages[2].ts, base + 3_000);
+        assert_eq!(messages[3].role, Role::Assistant);
+        let outcome = session.revert_to_message(2).unwrap();
+        assert_eq!(outcome.kept_messages, 2);
+        assert_eq!(outcome.removed_messages, 2);
+        assert_eq!(outcome.cutoff_ts, Some(base + 2_000));
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[0].text(), "first task");
+        assert_eq!(state.messages[1].text(), "first reply");
+        let contents = fs::read_to_string(session.path()).unwrap();
+        assert!(contents.contains("session_revert"));
+        assert_eq!(session.messages().unwrap().len(), 2);
+        let outcome = session.revert_to_message(9).unwrap();
+        assert_eq!(outcome.kept_messages, 2);
+        assert_eq!(outcome.removed_messages, 0);
+        assert!(outcome.cutoff_ts.is_none());
+        let outcome = session.revert_to_message(0).unwrap();
+        assert_eq!(outcome.kept_messages, 0);
+        assert_eq!(outcome.removed_messages, 2);
+        assert_eq!(outcome.cutoff_ts, Some(0));
         assert!(store.load(&id).unwrap().messages.is_empty());
     }
 
