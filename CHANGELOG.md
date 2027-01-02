@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+Shell allowlist mode now asks for commands that use variable expansion
+(`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
+the entries matched, and it looks through `busybox` applet prefixes.
+
 Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
 hex, octal and short host forms such as `http://2130706433/` or
 `http://127.1/` are recognised as the loopback or private address they resolve
