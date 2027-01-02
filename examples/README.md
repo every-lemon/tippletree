@@ -8,6 +8,7 @@ copied as-is.
 | --- | --- | --- |
 | [TIPPLE.md](TIPPLE.md) | `TIPPLE.md` | Project instructions: overview, commands, conventions, commit style, and the `tipple conventions` block |
 | [tippletree/env.md](tippletree/env.md) | `.tippletree/env.md` | Environment recipes for setup, test, lint, and dev servers (`tipple env run <name>`) |
+| [tippletree/repos.toml](tippletree/repos.toml) | `.tippletree/repos.toml` | A multi-repository workspace manifest for `tipple multi` |
 | [tippletree/agents/reviewer.md](tippletree/agents/reviewer.md) | `.tippletree/agents/reviewer.md` | A read-only review agent with a tool allowlist and denied shell |
 | [tippletree/agents/docs-writer.md](tippletree/agents/docs-writer.md) | `.tippletree/agents/docs-writer.md` | A subagent that updates docs and changelog entries |
 | [tippletree/commands/review.md](tippletree/commands/review.md) | `.tippletree/commands/review.md` | A slash command template with `$1` and `$ARGUMENTS` |

@@ -15,6 +15,12 @@ copied as-is.
   recipes for setup, test, lint, and dev servers, copied to
   `.tippletree/env.md`. Run them with `tipple env run <name>`; see
   [env.md](env.md).
+- [examples/tippletree/repos.toml](../examples/tippletree/repos.toml) — a
+  multi-repository workspace manifest, copied to `.tippletree/repos.toml`. It
+  names each repository and its path relative to the workspace, plus the branch
+  `tipple multi` checks out before running a prompt. `tipple multi --list`
+  prints the resolved entries; see
+  [commands.md](commands.md#workspace-manifest) for every manifest key.
 - [examples/.tipple/review.md](../examples/.tipple/review.md) — a repository
   review checklist. Checkbox, bullet, and numbered lines become numbered
   review items, one per line; `tipple checklist` prints the active items. See
