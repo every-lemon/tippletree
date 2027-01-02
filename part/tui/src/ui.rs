@@ -1417,19 +1417,59 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
     let scroll = state.scroll_from_bottom.min(max_scroll);
     if state.find.is_some() && !state.find_matches.is_empty() {
         let selected = state.find_selected_line();
+        let query = state
+            .find
+            .as_ref()
+            .map(|find| find.query.to_ascii_lowercase())
+            .unwrap_or_default();
         for line_index in &state.find_matches {
-            if *line_index < body.len() {
-                let is_selected = selected == Some(*line_index);
-                let style = if is_selected {
-                    Style::default()
-                        .fg(theme.selected_fg)
-                        .bg(theme.selected_bg)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().bg(theme.warning).fg(theme.selected_fg)
+            let Some(index) = line_index.checked_sub(body_offset) else {
+                continue;
+            };
+            let Some(line) = body.get_mut(index) else {
+                continue;
+            };
+            let is_selected = selected == Some(*line_index);
+            let base = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.selected_bg)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            let highlight = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().bg(theme.warning).fg(theme.selected_fg)
+            };
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_str())
+                .collect();
+            let lower = text.to_ascii_lowercase();
+            let mut spans: Vec<Span> = Vec::new();
+            let mut cursor = 0;
+            while !query.is_empty() {
+                let Some(offset) = lower[cursor..].find(&query) else {
+                    break;
                 };
-                body[*line_index] = Line::from(body[*line_index].spans.to_vec()).style(style);
+                let start = cursor + offset;
+                let end = start + query.len();
+                if start > cursor {
+                    spans.push(Span::styled(text[cursor..start].to_string(), base));
+                }
+                spans.push(Span::styled(text[start..end].to_string(), highlight));
+                cursor = end;
             }
+            if cursor < text.len() || spans.is_empty() {
+                spans.push(Span::styled(text[cursor..].to_string(), base));
+            }
+            *line = Line::from(spans).style(base);
         }
     }
     lines.extend(body);
@@ -5735,6 +5775,37 @@ mod tests {
         assert!(text.contains("Find: needle"));
         assert!(text.contains("1/2"));
         assert_eq!(state.find_matches.len(), 2);
+    }
+
+    #[test]
+    fn find_bar_highlights_only_the_matched_text() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.messages.push(Message::new(
+            Role::Assistant,
+            "plain needle tail".to_string(),
+        ));
+        state.find = Some(crate::state::FindState {
+            query: "needle".to_string(),
+            index: 0,
+            active: false,
+        });
+        let mut buffer = Buffer::new(80, 24);
+        let mut frame = Frame::new(&mut buffer);
+        draw(&mut frame, &mut state);
+        let text = buffer_text(&buffer);
+        let lines: Vec<&str> = text.lines().collect();
+        let row = lines
+            .iter()
+            .position(|line| line.contains("plain needle tail"))
+            .expect("transcript line");
+        let col = lines[row].find("needle").expect("needle column");
+        let plain_col = lines[row].find("plain").expect("plain column");
+        let matched = buffer.cell(col, row).expect("matched cell");
+        let plain = buffer.cell(plain_col, row).expect("plain cell");
+        assert_ne!(matched.bg, plain.bg);
+        let tail = buffer.cell(col + "needle".len(), row).expect("tail cell");
+        assert_eq!(tail.bg, plain.bg);
     }
 
     #[test]
