@@ -7889,11 +7889,7 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         jobs: tipple_jobs::JobRegistry::from_env(),
         live: Default::default(),
         on_config_reload: Some(on_config_reload),
-        task_store: Some(
-            tipple_config::paths()
-                .state_dir
-                .join("headless-tasks.json"),
-        ),
+        task_store: Some(tipple_config::paths().state_dir.join("headless-tasks.json")),
     };
     if args.web {
         let token = args
