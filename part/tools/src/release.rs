@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -133,10 +134,69 @@ pub fn bump_version(current: &str, bump: VersionBump) -> Result<String, String> 
 }
 
 pub fn normalize_version(value: &str) -> Result<String, String> {
-    let trimmed = value.trim();
+    let trimmed = value.trim().trim_start_matches('v');
     let (major, minor, patch) = parse_version(trimmed)
         .ok_or_else(|| format!("`{trimmed}` is not a major.minor.patch version"))?;
-    Ok(format!("{major}.{minor}.{patch}"))
+    let suffix = match trimmed.find(['-', '+']) {
+        Some(index) => &trimmed[index..],
+        None => "",
+    };
+    if suffix.chars().any(|ch| ch.is_whitespace()) {
+        return Err(format!("`{trimmed}` is not a major.minor.patch version"));
+    }
+    Ok(format!("{major}.{minor}.{patch}{suffix}"))
+}
+
+fn split_prerelease(value: &str) -> (&str, Option<&str>) {
+    let trimmed = value.trim().trim_start_matches('v');
+    let core = match trimmed.find('+') {
+        Some(index) => &trimmed[..index],
+        None => trimmed,
+    };
+    match core.find('-') {
+        Some(index) => (&core[..index], Some(&core[index + 1..])),
+        None => (core, None),
+    }
+}
+
+fn compare_prerelease(left: &str, right: &str) -> Ordering {
+    let mut left_parts = left.split('.');
+    let mut right_parts = right.split('.');
+    loop {
+        match (left_parts.next(), right_parts.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(a), Some(b)) => {
+                let ordering = match (a.parse::<u64>(), b.parse::<u64>()) {
+                    (Ok(a), Ok(b)) => a.cmp(&b),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => a.cmp(b),
+                };
+                if ordering != Ordering::Equal {
+                    return ordering;
+                }
+            }
+        }
+    }
+}
+
+pub fn compare_versions(left: &str, right: &str) -> Option<Ordering> {
+    let (left_core, left_pre) = split_prerelease(left);
+    let (right_core, right_pre) = split_prerelease(right);
+    let left_parts = parse_version(left_core)?;
+    let right_parts = parse_version(right_core)?;
+    match left_parts.cmp(&right_parts) {
+        Ordering::Equal => {}
+        other => return Some(other),
+    }
+    Some(match (left_pre, right_pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(a), Some(b)) => compare_prerelease(a, b),
+    })
 }
 
 pub fn read_version(dir: &Path, version_file: &str) -> Result<String, String> {
@@ -374,10 +434,8 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
         Some(version) if !version.is_empty() => normalize_version(version)?,
         _ => bump_version(&current, options.bump.unwrap_or(VersionBump::Patch))?,
     };
-    if let (Some(current_parsed), Some(next_parsed)) =
-        (parse_version(&current), parse_version(&next))
-    {
-        if next_parsed <= current_parsed {
+    if let Some(ordering) = compare_versions(&next, &current) {
+        if ordering != Ordering::Greater {
             return Err(format!(
                 "next version {next} must be greater than the current version {current}"
             ));
@@ -607,7 +665,24 @@ mod tests {
         );
         assert!(bump_version("nope", VersionBump::Patch).is_err());
         assert_eq!(normalize_version(" v0.2.0 ").unwrap(), "0.2.0");
+        assert_eq!(normalize_version("v0.0.1-beta.1").unwrap(), "0.0.1-beta.1");
         assert!(normalize_version("0.2").is_err());
+        assert_eq!(
+            compare_versions("0.0.1-beta.2", "0.0.1-beta.1"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_versions("0.0.1", "0.0.1-beta.1"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_versions("0.0.1-beta.1", "0.0.1"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions("0.0.1-beta.1", "0.0.1-beta.1"),
+            Some(Ordering::Equal)
+        );
         assert_eq!(VersionBump::parse("minor"), Some(VersionBump::Minor));
         assert_eq!(VersionBump::parse("patch"), Some(VersionBump::Patch));
         assert_eq!(VersionBump::parse("huge"), None);

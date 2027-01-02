@@ -53,7 +53,7 @@ fn apply_update_replaces_binary_verifies_and_cleans_up() {
     let staging = root.join("state").join("tippletree").join("update");
     let staged = staged_binary(&staging, &new_bytes);
     let sha = tipple_updater::sha256_hex(&new_bytes);
-    write_manifest(&staging, "0.0.1", &sha);
+    write_manifest(&staging, env!("CARGO_PKG_VERSION"), &sha);
     let backup = bin.join("tipple.backup");
 
     let output = Command::new(&built)
@@ -133,7 +133,7 @@ fn apply_update_accepts_only_staged_path_with_defaults() {
     let staging = root.join("update");
     let staged = staged_binary(&staging, &new_bytes);
     let sha = tipple_updater::sha256_hex(&new_bytes);
-    write_manifest(&staging, "0.0.1", &sha);
+    write_manifest(&staging, env!("CARGO_PKG_VERSION"), &sha);
 
     let output = Command::new(env!("CARGO_BIN_EXE_tipple"))
         .args([

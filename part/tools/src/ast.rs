@@ -370,6 +370,12 @@ fn render_template(template: &str, captures: &[(String, String)]) -> String {
 }
 
 pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Result<Value, String> {
+    if from.trim().is_empty() {
+        return Err("rename needs a non-empty identifier to replace".to_string());
+    }
+    if to.trim().is_empty() {
+        return Err("rename needs a non-empty replacement identifier".to_string());
+    }
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
     let query_text = language.identifier_query();
@@ -479,6 +485,22 @@ mod tests {
             replace_capture(&file, query, "target", "yyyyyyyyyyyyyyyyyyyy", false).unwrap_err();
         assert!(error.contains("overlapping captures"), "{error}");
         assert_eq!(fs::read_to_string(&file).unwrap(), "fn alpha() {}\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_rejects_blank_identifiers_without_touching_the_file() {
+        let dir = temp_dir("blank-rename");
+        let file = dir.join("demo.rs");
+        fs::write(&file, "fn alpha() -> i32 { 1 }\n").unwrap();
+        let empty_to = rename_identifier(&file, "alpha", "   ", true).unwrap_err();
+        assert!(empty_to.contains("non-empty replacement"), "{empty_to}");
+        let empty_from = rename_identifier(&file, "", "beta", true).unwrap_err();
+        assert!(empty_from.contains("non-empty identifier"), "{empty_from}");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "fn alpha() -> i32 { 1 }\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

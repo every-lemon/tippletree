@@ -177,6 +177,11 @@ shell_allowlist = [
   and do not change the decision.
 - `sudo` is not stripped: `sudo cargo test` does not match a `cargo test` entry;
   allowlist `sudo apt-get update` explicitly when needed.
+- Wrapper programs (`env`, `nice`, `nohup`, `timeout`, `stdbuf`, `time`, `command`,
+  `exec`) are stripped before matching, so the wrapped command is what has to
+  match: `env cargo test` is allowed by a `cargo test` entry, while `env rm -rf /`
+  and `timeout 5 sh -c '...'` ask even when `env` or `timeout` is itself listed.
+  `xargs` always asks because its arguments come from standard input.
 - With the mode on, a shell command with no matching entry asks even when
   `tools.permissions.shell` is `allow`.
 
