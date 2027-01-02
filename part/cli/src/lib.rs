@@ -296,6 +296,8 @@ pub enum TestAction {
     Affected(TestAffectedArgs),
     #[command(about = "Report uncovered branches in the edited files and loop until covered")]
     Loop(TestLoopArgs),
+    #[command(about = "Rerun only the failing tests whenever workspace files change")]
+    Watch(TestWatchArgs),
 }
 
 #[derive(Args, Debug)]
@@ -349,6 +351,30 @@ pub struct TestLoopArgs {
     pub model: Option<String>,
     #[arg(long, help = "Provider to use for the test agent")]
     pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestWatchArgs {
+    #[arg(
+        long,
+        default_value_t = 0,
+        help = "Stop after this many test runs (0 = watch until interrupted)"
+    )]
+    pub max_runs: usize,
+    #[arg(
+        long,
+        default_value_t = 250,
+        help = "Filesystem poll interval in milliseconds"
+    )]
+    pub poll_ms: u64,
+    #[arg(
+        long,
+        default_value_t = 300,
+        help = "Debounce window in milliseconds before rerunning"
+    )]
+    pub debounce_ms: u64,
+    #[arg(long, default_value_t = 300, help = "Per-run timeout in seconds")]
+    pub timeout_secs: u64,
 }
 
 #[derive(Args, Debug)]

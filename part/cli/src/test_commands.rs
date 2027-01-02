@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tipple_tools::quality;
@@ -9,7 +10,9 @@ use tipple_tools::test_runner;
 use tipple_tools::test_selection::{self, TargetKind, TestSelection};
 
 use crate::testgen_commands::run_testgen_agent;
-use crate::{load_config, Output, TestAction, TestAffectedArgs, TestArgs, TestLoopArgs};
+use crate::{
+    load_config, Output, TestAction, TestAffectedArgs, TestArgs, TestLoopArgs, TestWatchArgs,
+};
 
 const TEST_TIMEOUT_MS: u64 = 300_000;
 
@@ -17,6 +20,7 @@ pub async fn test_command(args: TestArgs) -> Output {
     match args.action {
         TestAction::Affected(affected) => affected_command(affected).await,
         TestAction::Loop(loop_args) => loop_command(loop_args).await,
+        TestAction::Watch(watch_args) => test_watch_command(watch_args).await,
     }
 }
 
@@ -219,6 +223,112 @@ async fn affected_command(args: TestAffectedArgs) -> Output {
         stdout: text,
         stderr: String::new(),
         code: if all_ok { 0 } else { 1 },
+    }
+}
+
+fn failing_names(report: &Value) -> Vec<String> {
+    report
+        .get("failures")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("name").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn await_change(
+    cwd: &std::path::Path,
+    snapshot: &mut std::collections::BTreeMap<String, (u64, u64, u64)>,
+    poll: Duration,
+    debounce: Duration,
+) {
+    loop {
+        tokio::time::sleep(poll).await;
+        let current = crate::watch_commands::snapshot_tree(cwd);
+        if current == *snapshot {
+            continue;
+        }
+        let mut stable = current;
+        let window = debounce.saturating_mul(10).max(Duration::from_millis(200));
+        let started = Instant::now();
+        loop {
+            tokio::time::sleep(debounce).await;
+            let again = crate::watch_commands::snapshot_tree(cwd);
+            if again == stable || started.elapsed() >= window {
+                stable = again;
+                break;
+            }
+            stable = again;
+        }
+        *snapshot = stable;
+        return;
+    }
+}
+
+async fn test_watch_command(args: TestWatchArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if test_runner::detect_test_command(&cwd, None, None).is_none() {
+        return Output::error("tipple test watch: no test runner detected".to_string());
+    }
+    let timeout_ms = args.timeout_secs.max(1).saturating_mul(1000);
+    let poll = Duration::from_millis(args.poll_ms.max(10));
+    let debounce = Duration::from_millis(args.debounce_ms.max(1));
+    let mut snapshot = crate::watch_commands::snapshot_tree(&cwd);
+    let mut failing: Vec<String> = Vec::new();
+    let mut transcript = String::new();
+    let mut runs = 0usize;
+    let mut last_green = true;
+    loop {
+        runs += 1;
+        let narrowed = if failing.is_empty() {
+            None
+        } else {
+            test_runner::failing_test_command(&cwd, None, &failing)
+        };
+        let outcome = match &narrowed {
+            Some(command) => {
+                transcript.push_str(&format!(
+                    "test watch: run {runs} reruns {} failing test(s): {command}\n",
+                    failing.len()
+                ));
+                test_runner::run_tests(&cwd, None, Some(command.as_str()), timeout_ms).await
+            }
+            None => test_runner::run_tests(&cwd, None, None, timeout_ms).await,
+        };
+        match outcome {
+            Ok(report) => {
+                let ok = report["ok"].as_bool().unwrap_or(false);
+                let passed = report["passed"].as_u64().unwrap_or(0);
+                let failed = report["failed"].as_u64().unwrap_or(0);
+                last_green = ok;
+                failing = failing_names(&report);
+                transcript.push_str(&format!(
+                    "test watch: run {runs} {} ({passed} passed, {failed} failed)\n",
+                    if ok { "pass" } else { "fail" }
+                ));
+                for failure in &failing {
+                    transcript.push_str(&format!("  failing: {failure}\n"));
+                }
+            }
+            Err(message) => {
+                last_green = false;
+                transcript.push_str(&format!("test watch: run {runs} error: {message}\n"));
+            }
+        }
+        if args.max_runs > 0 && runs >= args.max_runs {
+            break;
+        }
+        snapshot = crate::watch_commands::snapshot_tree(&cwd);
+        await_change(&cwd, &mut snapshot, poll, debounce).await;
+    }
+    Output {
+        stdout: transcript,
+        stderr: String::new(),
+        code: if last_green { 0 } else { 1 },
     }
 }
 

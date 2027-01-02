@@ -1245,6 +1245,31 @@ tipple test loop --no-agent             # report uncovered ranges without callin
 | `--json` | print iterations, gaps, and the stop reason as JSON |
 | `--model`, `--provider` | override the model or provider for the test agent |
 
+## `tipple test watch`
+
+Watch the workspace and rerun only the tests that were failing. The first run
+is the normal suite; after that, every file change reruns just the failing
+names through the runner's own filter (`cargo test --no-fail-fast -- <names>`,
+`go test ./... -run`, `pytest -q -k`, `vitest -t`, `jest -t`) and falls back to
+the full suite once the previous run was green or the runner has no name
+filter (custom commands).
+
+```sh
+tipple test watch                                   # rerun the failing set on every change
+tipple test watch --max-runs 5 --poll-ms 250        # bound the loop for scripts
+tipple test watch --debounce-ms 500 --timeout-secs 600
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--max-runs <n>` | stop after this many runs (0 = watch until interrupted) |
+| `--poll-ms <ms>` | filesystem poll interval (default 250) |
+| `--debounce-ms <ms>` | debounce window before rerunning (default 300) |
+| `--timeout-secs <s>` | per-run timeout in seconds (default 300) |
+
+Each run prints `test watch: run N pass|fail (X passed, Y failed)` and the
+failing test names; the command exits non-zero when the last run was not green.
+
 ## `tipple approvals`
 
 Summarize recorded approval decisions and suggest policy rules from what you
