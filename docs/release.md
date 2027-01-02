@@ -72,8 +72,9 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
    and writes completions for bash, zsh, fish, PowerShell, and elvish into
    `dist/completions/`.
 2. **build** (one job per target: Linux x86_64, x86_64 static-musl and
-   aarch64, macOS aarch64 and x86_64, Windows x86_64) downloads that
-   artifact, builds the release binary, and packs the archive:
+   aarch64, Windows x86_64) downloads that artifact, builds the release
+   binary, and packs the archive; **universal** builds both macOS arches and
+   `lipo -create`s them into a single `tipple-macos-universal.tar.gz`:
 
    | Path | Contents |
    | --- | --- |
@@ -114,8 +115,8 @@ Check the assets and a download:
 
 ```sh
 gh release view v0.0.1 --json assets --jq '.assets[].name'
-# tipple-linux-x86_64.tar.gz, .sha256, tipple-linux-aarch64.tar.gz, ...
-# tipple-macos-aarch64.tar.gz, tipple-macos-x86_64.tar.gz,
+# tipple-linux-x86_64.tar.gz, .sha256, tipple-linux-aarch64.tar.gz,
+# tipple-linux-x86_64-musl.tar.gz, tipple-macos-universal.tar.gz,
 # tipple-windows-x86_64.zip, SHA256SUMS
 
 curl -fLO https://github.com/every-lemon/tippletree/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz
