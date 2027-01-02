@@ -7,6 +7,8 @@ First release of TippleTree, a terminal coding agent.
 - File write tools open the checked path with `O_NOFOLLOW` on Unix
   (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
   path check makes the write fail instead of landing outside the workspace.
+- The `csv` tool rejects an invalid `regex` filter: a malformed pattern is an
+  argument error naming the pattern instead of silently matching no rows.
 
 Shell allowlist mode now looks through wrapper programs (`env`, `nice`,
 `nohup`, `timeout`, `stdbuf`, `time`, `command`, `exec`) and requires the wrapped

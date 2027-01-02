@@ -657,6 +657,14 @@ impl Tool for CsvTool {
                     if !valid_op(op) {
                         return Err(ToolError::InvalidArgs(format!("unknown filter op: {op}")));
                     }
+                    if matches!(op.as_str(), "regex" | "matches") {
+                        let pattern = value.trim();
+                        if let Err(err) = regex::Regex::new(pattern) {
+                            return Err(ToolError::InvalidArgs(format!(
+                                "invalid filter regex `{pattern}`: {err}"
+                            )));
+                        }
+                    }
                     resolved.push((index, op.clone(), value.clone()));
                 }
                 let mut rows: Vec<Vec<String>> = dataset
@@ -793,6 +801,44 @@ mod tests {
         assert!(output.content.contains("score (float)"));
         assert!(output.content.contains("nulls=1"));
         assert!(output.content.contains("team (string)"));
+    }
+
+    #[tokio::test]
+    async fn invalid_filter_regex_is_an_argument_error() {
+        let root = temp_dir("bad-regex");
+        std::fs::write(root.join("people.csv"), SAMPLE).unwrap();
+        let tool = CsvTool;
+        let ctx = ToolContext::new(&root);
+        let error = tool
+            .execute(
+                json!({
+                    "path": "people.csv",
+                    "action": "filter",
+                    "filters": [{"column": "team", "op": "regex", "value": "("}]
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("invalid filter regex"), "{message}");
+        assert!(message.contains('('), "{message}");
+
+        let ok = tool
+            .execute(
+                json!({
+                    "path": "people.csv",
+                    "action": "filter",
+                    "filters": [{"column": "team", "op": "regex", "value": "^co"}],
+                    "format": "json"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!ok.is_error, "{}", ok.content);
+        assert!(ok.content.contains("\"Ada\""));
+        assert!(!ok.content.contains("Linus"));
     }
 
     #[tokio::test]
