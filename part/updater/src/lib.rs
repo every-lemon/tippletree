@@ -167,7 +167,7 @@ pub async fn prepare_update_for_channel<C: ReleaseClient + ?Sized + Sync>(
     let candidate = match evaluate_release(&release, current_version)? {
         Some(candidate) => candidate,
         None => {
-            let _ = writeln!(out, "tippletree {} is up to date", current_version);
+            let _ = writeln!(out, "tipple {} is up to date", current_version);
             return Ok(PrepareOutcome::UpToDate {
                 current: current_version.to_string(),
             });

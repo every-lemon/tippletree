@@ -189,7 +189,8 @@ pub fn multi_command(args: MultiArgs) -> Output {
     }
     let report = write_report(&outcomes, &tipple_config::paths().state_dir.join("multi"));
     if args.json {
-        match serde_json::to_string_pretty(&outcomes) {
+        let report_path = report.as_ref().ok().map(PathBuf::as_path);
+        match json_output(&outcomes, report_path) {
             Ok(text) => return report_output(&outcomes, format!("{text}\n")),
             Err(err) => return Output::error(format!("tipple multi: {err}")),
         }
@@ -404,6 +405,18 @@ fn pr_body(prompt: &str, links: &[(String, String)]) -> String {
         body.push_str(&format!("- {}: {url}\n", repo));
     }
     body
+}
+
+fn json_output(outcomes: &[RepoOutcome], report: Option<&Path>) -> Result<String, String> {
+    let failed = outcomes
+        .iter()
+        .any(|outcome| outcome.run_exit != 0 || outcome.error.is_some());
+    let value = serde_json::json!({
+        "failed": failed,
+        "report": report.map(|path| path.display().to_string()),
+        "repos": outcomes,
+    });
+    serde_json::to_string_pretty(&value).map_err(|err| err.to_string())
 }
 
 fn report_output(outcomes: &[RepoOutcome], text: String) -> Output {
@@ -794,5 +807,48 @@ mod tests {
             report_output(&failed, "failed\n".to_string()).stdout,
             "failed\n"
         );
+    }
+
+    #[test]
+    fn json_output_reports_the_failure_flag_and_repository_fields() {
+        let outcomes = vec![
+            RepoOutcome {
+                repo: "/repos/a".to_string(),
+                branch: Some("feature/retry".to_string()),
+                base: Some("main".to_string()),
+                commit: Some("abc1234".to_string()),
+                run_exit: 0,
+                pr_url: Some("https://example/pr/1".to_string()),
+                error: None,
+            },
+            RepoOutcome {
+                repo: "/repos/b".to_string(),
+                branch: None,
+                base: None,
+                commit: None,
+                run_exit: 1,
+                pr_url: None,
+                error: Some("boom".to_string()),
+            },
+        ];
+        let text = json_output(&outcomes, Some(Path::new("/tmp/multi-report.md"))).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["failed"], serde_json::json!(true));
+        assert_eq!(value["report"], serde_json::json!("/tmp/multi-report.md"));
+        assert_eq!(
+            value["repos"][0]["branch"],
+            serde_json::json!("feature/retry")
+        );
+        assert_eq!(value["repos"][0]["base"], serde_json::json!("main"));
+        assert_eq!(value["repos"][0]["commit"], serde_json::json!("abc1234"));
+        assert_eq!(
+            value["repos"][0]["pr_url"],
+            serde_json::json!("https://example/pr/1")
+        );
+        assert_eq!(value["repos"][1]["run_exit"], serde_json::json!(1));
+        let ok = json_output(&outcomes[..1], None).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&ok).unwrap();
+        assert_eq!(value["failed"], serde_json::json!(false));
+        assert_eq!(value["report"], serde_json::Value::Null);
     }
 }
