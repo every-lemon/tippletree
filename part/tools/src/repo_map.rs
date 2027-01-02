@@ -377,18 +377,21 @@ fn collect_source_files(root: &Path, current: &Path, collected: &mut Vec<String>
         return;
     };
     for entry in entries.filter_map(|entry| entry.ok()) {
-        let path = entry.path();
-        let Ok(metadata) = fs::metadata(&path) else {
+        let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        if metadata.is_dir() {
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if SKIPPED_DIRS.contains(&name.as_ref()) {
                 continue;
             }
             collect_source_files(root, &path, collected);
-        } else if metadata.is_file() {
+        } else if file_type.is_file() {
             let supported = path
                 .extension()
                 .and_then(|value| value.to_str())
@@ -1201,5 +1204,31 @@ mod tests {
         let parsed: RepoMap = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, map);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn map_skips_symlinks_out_of_the_workspace() {
+        let base = temp_dir("symlink");
+        let workspace = base.join("workspace");
+        let outside = base.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        write(&workspace, "lib.rs", "pub fn inside() {}\n");
+        write(&outside, "secret.rs", "pub fn outside_only() {}\n");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, workspace.join("extra")).unwrap();
+            std::os::unix::fs::symlink(outside.join("secret.rs"), workspace.join("alias.rs"))
+                .unwrap();
+        }
+        let map = build_repo_map(&workspace);
+        assert_eq!(
+            map.files
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["lib.rs"]
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

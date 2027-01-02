@@ -2437,7 +2437,7 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
-    #[command(about = "List, show, attach to, or kill background jobs")]
+    #[command(about = "List, show, attach to, wait for, or kill background jobs")]
     Jobs(JobsArgs),
     #[command(about = "Map the repository: ranked files with their symbols and dependencies")]
     Map(MapArgs),
@@ -3378,6 +3378,15 @@ pub enum JobsAction {
         #[arg(help = "Job id")]
         id: String,
     },
+    #[command(about = "Wait for a background job to finish")]
+    Wait {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 60, help = "Seconds to wait before giving up")]
+        timeout: u64,
+        #[arg(long, help = "Emit the job as JSON")]
+        json: bool,
+    },
     #[command(about = "Wait for running jobs to finish and report each completion")]
     Watch {
         #[arg(long, default_value_t = 1000, help = "Poll interval in milliseconds")]
@@ -3469,6 +3478,8 @@ pub fn format_models(
     if !matched {
         if let Some(filter) = filter {
             out.push_str(&format!("no models known for provider: {filter}\n"));
+        } else {
+            out.push_str("no models available — add a provider key with `tipple auth set <provider> <key>`\n");
         }
     }
     out
@@ -4099,6 +4110,63 @@ fn attach_job(registry: &tipple_jobs::JobRegistry, id: &str, lines: usize) -> Ou
     Output::ok(String::new())
 }
 
+fn job_status_text(record: &tipple_jobs::JobRecord) -> String {
+    match record.exit_code {
+        Some(code) => format!("{} (code {code})", record.status.label()),
+        None => record.status.label().to_string(),
+    }
+}
+
+fn job_record_json(record: &tipple_jobs::JobRecord) -> serde_json::Value {
+    serde_json::json!({
+        "id": record.id,
+        "command": record.command,
+        "cwd": record.cwd,
+        "pid": record.pid,
+        "status": record.status.label(),
+        "exitCode": record.exit_code,
+        "startedAtMs": record.started_at_ms,
+        "endedAtMs": record.ended_at_ms,
+        "elapsedMs": record.elapsed_ms(tipple_jobs::now_ms()),
+        "logPath": record.log_path,
+        "running": record.status.is_running(),
+    })
+}
+
+fn jobs_wait(registry: &tipple_jobs::JobRegistry, id: &str, timeout: u64, json: bool) -> Output {
+    match registry.wait(id, timeout.saturating_mul(1000)) {
+        Ok(record) => {
+            let finished = !record.status.is_running();
+            let success =
+                record.status == tipple_jobs::JobStatus::Exited && record.exit_code == Some(0);
+            let stdout = if json {
+                format!("{}\n", job_record_json(&record))
+            } else if finished {
+                format!("job {} {}\n", record.id, job_status_text(&record))
+            } else {
+                format!("job {} still running after {timeout}s\n", record.id)
+            };
+            let stderr = if finished || json {
+                String::new()
+            } else {
+                format!(
+                    "tipple jobs: job {} did not finish within {timeout}s\n",
+                    record.id
+                )
+            };
+            Output {
+                stdout,
+                stderr,
+                code: if success { 0 } else { 1 },
+            }
+        }
+        Err(tipple_jobs::JobError::NotFound(_)) => {
+            Output::error(format!("tipple jobs: no background job with id {id}"))
+        }
+        Err(err) => Output::error(format!("tipple jobs: {err}")),
+    }
+}
+
 fn jobs_command(args: JobsArgs) -> Output {
     let registry = tipple_jobs::JobRegistry::from_env();
     match args.action.unwrap_or(JobsAction::List) {
@@ -4129,6 +4197,7 @@ fn jobs_command(args: JobsArgs) -> Output {
             }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
+        JobsAction::Wait { id, timeout, json } => jobs_wait(&registry, &id, timeout, json),
         JobsAction::Watch {
             interval_ms,
             notify,
@@ -5808,12 +5877,18 @@ fn models_command(args: ModelsArgs) -> Output {
         }
     }
     let catalogs = static_catalog();
-    Output::ok(format_models(
+    let mut text = format_models(
         &catalogs,
         Some(&default_provider),
         Some(&default_model),
         filter,
-    ))
+    );
+    if provider_names.is_empty() && filter.is_none() {
+        text.push_str(
+            "\nno providers configured — add a key with `tipple auth set <provider> <key>` (see `tipple auth status`)\n",
+        );
+    }
+    Output::ok(text)
 }
 
 fn auth_status_command() -> Output {
@@ -6077,7 +6152,8 @@ async fn update_command(args: UpdateArgs) -> Output {
 
 pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
     if summaries.is_empty() {
-        return "no saved sessions\n".to_string();
+        return "no saved sessions yet — start one with `tipple chat` or `tipple run \"<prompt>\"`\n"
+            .to_string();
     }
     let mut out = String::new();
     for summary in summaries {
@@ -6462,6 +6538,18 @@ fn session_search_filter(
     }
 }
 
+fn skipped_session_warnings(skipped: &[tipple_session::SkippedSession]) -> String {
+    skipped
+        .iter()
+        .map(|session| {
+            format!(
+                "warning: skipped unreadable session {}: {}\n",
+                session.id, session.reason
+            )
+        })
+        .collect()
+}
+
 fn sessions_error(message: impl std::fmt::Display) -> Output {
     let text = message.to_string();
     if text.starts_with("session not found: ") {
@@ -6486,13 +6574,17 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 if live {
                     Output::ok(format_live_sessions(&tipple_server::live::list()))
                 } else {
-                    match store.list() {
-                        Ok(summaries) => Output::ok(format_sessions(&filter_sessions(
-                            summaries,
-                            &tags,
-                            folder.as_deref(),
-                            pinned,
-                        ))),
+                    match store.list_with_skipped() {
+                        Ok((summaries, skipped)) => {
+                            let mut output = Output::ok(format_sessions(&filter_sessions(
+                                summaries,
+                                &tags,
+                                folder.as_deref(),
+                                pinned,
+                            )));
+                            output.stderr = skipped_session_warnings(&skipped);
+                            output
+                        }
                         Err(err) => sessions_error(err),
                     }
                 }
@@ -10709,7 +10801,32 @@ mod tests {
         assert!(text.contains("claude-sonnet-4-5"));
         assert!(text.contains("4 msgs"));
         assert!(text.contains("/tmp/project"));
-        assert!(format_sessions(&[]).contains("no saved sessions"));
+        let empty = format_sessions(&[]);
+        assert!(empty.contains("no saved sessions"));
+        assert!(empty.contains("tipple chat"));
+        assert!(empty.contains("tipple run"));
+    }
+
+    #[test]
+    fn empty_model_catalog_points_at_auth_set() {
+        let text = format_models(&[], None, None, None);
+        assert!(text.contains("no models available"));
+        assert!(text.contains("tipple auth set"));
+        let filtered = format_models(&[], None, None, Some("missing"));
+        assert!(filtered.contains("no models known for provider: missing"));
+    }
+
+    #[test]
+    fn skipped_sessions_warn_with_the_session_id() {
+        let skipped = vec![tipple_session::SkippedSession {
+            id: "brokenmeta".to_string(),
+            reason: "session brokenmeta is missing metadata".to_string(),
+        }];
+        let warning = skipped_session_warnings(&skipped);
+        assert!(warning.starts_with("warning: skipped unreadable session brokenmeta: "));
+        assert!(warning.contains("missing metadata"));
+        assert!(warning.ends_with('\n'));
+        assert!(skipped_session_warnings(&[]).is_empty());
     }
 
     #[test]

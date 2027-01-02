@@ -59,6 +59,8 @@ see [docs/migrate.md](migrate.md).
 tipple migrate
 tipple migrate --apply
 tipple migrate --global --apply
+```
+
 ## `tipple conventions`
 
 Scan the repository for build, test, lint, format, and commit conventions and
@@ -1140,6 +1142,8 @@ tipple explain
 tipple explain --json
 tipple explain ./path/to/repo
 tipple explain --ask "how do I run the tests and where is the CLI wired?"
+```
+
 ## `tipple testgen`
 
 Write tests for the least-covered code. The command runs the project coverage
@@ -1579,9 +1583,10 @@ Delete sessions not updated in the given number of days; prints the pruned ids.
 
 Rewrite one session file losslessly: messages superseded by the latest
 compaction snapshot are replaced by that snapshot's messages, earlier
-compaction events are dropped, and only the last usage line is kept. All other
-records (metadata, custom events, titles) stay as they are, and the session
-still loads with the same messages, usage, and cost.
+compaction events are dropped, and only the last usage line is kept. Bookmarks
+whose message index no longer exists in the compacted transcript are dropped,
+like a rewind does. All other records (metadata, custom events, titles) stay as
+they are, and the session still loads with the same messages, usage, and cost.
 
 | Flag | Meaning |
 | --- | --- |
@@ -1692,6 +1697,8 @@ per-model and per-provider shares over a rolling window.
 ```sh
 tipple stats
 tipple stats --days 14 --json
+```
+
 ## `tipple worklog`
 
 Track time per session and task; entries are stored under the state
@@ -2606,12 +2613,16 @@ tipple jobs list
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
+tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
 `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
+`wait` blocks until the job ends or `--timeout` seconds pass (default 60),
+exiting 0 only for a clean exit and 1 when the job is still running at the
+timeout or ended failed, killed, or lost; `--json` emits the job record.
 `watch` waits for the running jobs to finish and prints one line per
 completion (exiting 1 if any failed); `--once` reports the current state and
 returns, `--notify` also sends the terminal notification for each finished
@@ -2797,7 +2808,8 @@ as the `docs-site` artifact. Serve a build locally with
 Send a terminal notification from a script, hook, or shell prompt: writes the
 OSC 777 notification sequence followed by a bell to stdout when stdout is a
 terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
-notification title (default `TippleTree`), `--no-bell` skips the bell, and
+notification title (default `TippleTree`, as is an empty or blank title or
+message), `--no-bell` skips the bell, and
 `TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
 `TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set; the title and body
 travel through the environment rather than the shell line, so a message with
