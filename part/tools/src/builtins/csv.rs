@@ -601,17 +601,26 @@ impl Tool for CsvTool {
             .get("action")
             .and_then(Value::as_str)
             .unwrap_or("summary");
-        let delimiter = input
-            .get("delimiter")
-            .and_then(Value::as_str)
-            .and_then(|text| {
-                let mut chars = text.chars();
-                match (chars.next(), chars.next()) {
-                    (Some(ch), None) => Some(ch),
-                    _ => None,
+        let delimiter = match input.get("delimiter") {
+            None | Some(Value::Null) => ',',
+            Some(value) => {
+                let parsed = value.as_str().and_then(|text| {
+                    let mut chars = text.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(ch), None) => Some(ch),
+                        _ => None,
+                    }
+                });
+                match parsed {
+                    Some(ch) => ch,
+                    None => {
+                        return Err(ToolError::InvalidArgs(
+                            "delimiter must be a single character".to_string(),
+                        ));
+                    }
                 }
-            })
-            .unwrap_or(',');
+            }
+        };
         let has_header = input
             .get("has_header")
             .and_then(Value::as_bool)
@@ -864,6 +873,27 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("invalid filter regex"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_delimiter() {
+        let root = temp_dir("bad-delimiter");
+        std::fs::write(root.join("people.csv"), SAMPLE).unwrap();
+        let tool = CsvTool;
+        let ctx = ToolContext::new(&root);
+        for delimiter in ["", "ab", "\t\t"] {
+            let error = tool
+                .execute(json!({"path": "people.csv", "delimiter": delimiter}), &ctx)
+                .await
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("delimiter must be a single character"),
+                "{error}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
