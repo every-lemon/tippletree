@@ -23,6 +23,7 @@ pub mod extension_commands;
 pub mod fix_last_commands;
 pub mod http_commands;
 pub mod init_commands;
+pub mod init_wizard;
 pub mod local_commands;
 pub mod logging;
 pub mod man;
@@ -2317,6 +2318,11 @@ pub struct InitArgs {
     pub global: bool,
     #[arg(long, help = "Overwrite existing template files")]
     pub force: bool,
+    #[arg(
+        long,
+        help = "Ask for provider, model, policy preset, and workspace, then write the config"
+    )]
+    pub wizard: bool,
 }
 
 #[derive(Args, Debug)]

@@ -36,6 +36,15 @@ tipple init --global
 tipple init --force
 ```
 
+`tipple init --wizard` is the onboarding flow: it asks four questions — provider,
+model, policy preset (`strict`, `balanced`, `yolo`), and the workspace to
+initialize — accepting either the listed number or the name, with the first
+entry as the default on Enter. It writes the answers into the global
+`config.toml` (`general.default_provider`, `general.default_model`,
+`policy.preset`), keeping every other setting already in the file, then runs the
+usual project scaffold for the chosen workspace and prints the API key variable
+to set before the first run.
+
 Ready-made templates covering the same files, plus agents, commands, snippets,
 and a fully commented `config.toml`, live in `examples/` of the repository;
 see [examples.md](examples.md).
