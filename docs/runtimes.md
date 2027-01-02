@@ -1,6 +1,6 @@
 # Runtime detection and toolchain wiring
 
-TippleTree detects which language runtimes are installed on the machine, which
+Tipple detects which language runtimes are installed on the machine, which
 versions the project asks for, and which installed runtime satisfies each
 request. Command-running tools then prepend the resolved toolchain to `PATH` so
 `cargo test`, `npm install`, `pytest`, and `go build` use the project's

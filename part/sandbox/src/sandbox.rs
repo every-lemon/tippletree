@@ -549,11 +549,25 @@ impl Sandbox {
                 }
             }
             if WRITE_PROGRAMS.contains(&program) {
-                for argument in tokens.iter().skip(index + 1) {
-                    if argument.starts_with('-') {
+                let mut arg_index = index + 1;
+                while arg_index < tokens.len() {
+                    let argument = tokens[arg_index].as_str();
+                    if let Some(rest) = argument.strip_prefix("--target-directory=") {
+                        paths.push(rest.to_string());
+                    } else if argument == "-t" || argument == "--target-directory" {
+                        if let Some(next) = tokens.get(arg_index + 1) {
+                            paths.push(next.clone());
+                        }
+                        arg_index += 2;
                         continue;
+                    } else if let Some(rest) = argument.strip_prefix("-t") {
+                        if !rest.is_empty() {
+                            paths.push(rest.to_string());
+                        }
+                    } else if !argument.starts_with('-') {
+                        paths.push(argument.to_string());
                     }
-                    paths.push(argument.clone());
+                    arg_index += 1;
                 }
             }
             for path in paths {
@@ -1417,6 +1431,11 @@ mod tests {
             "echo hi > ../outside.txt",
             "echo hi > sub/../../outside.txt",
             "cp file ../escaped.txt",
+            "cp -t/tmp file",
+            "cp --target-directory=/tmp file",
+            "mv --target-directory=/tmp file",
+            "mv -t /tmp file",
+            "cp -t ~/ file",
             "dd if=/dev/zero of=/dev/sda",
         ] {
             assert_eq!(

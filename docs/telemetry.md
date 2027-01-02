@@ -1,6 +1,6 @@
 # Telemetry and bug bundles
 
-TippleTree keeps lightweight **local telemetry** to help diagnose usage
+Tipple keeps lightweight **local telemetry** to help diagnose usage
 patterns and failures. Events are appended as JSON lines to
 `$XDG_STATE_HOME/tippletree/telemetry/events.jsonl` (portable mode:
 `tippletree-data/state/telemetry/events.jsonl`) and never leave the machine.

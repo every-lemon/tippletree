@@ -798,6 +798,20 @@ pub fn validate_config(
             "container working directory must not be empty",
         ));
     }
+    if config.remote.ssh.port == Some(0) {
+        issues.push(ConfigIssue::error(
+            "remote.ssh.port",
+            "ssh port must be between 1 and 65535, got 0",
+        ));
+    }
+    for (name, profile) in &config.remote.ssh_profiles {
+        if profile.port == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("remote.ssh_profiles.{name}.port"),
+                "ssh port must be between 1 and 65535, got 0",
+            ));
+        }
+    }
 
     let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
     if !matches!(backend.as_str(), "auto" | "fallback" | "ollama" | "openai") {
@@ -1886,7 +1900,8 @@ pub fn project_policy_preset_path(cwd: &Path) -> Option<std::path::PathBuf> {
 }
 
 pub fn set_project_policy_preset(path: &Path, preset: &str) -> Result<(), String> {
-    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let contents = std::fs::read_to_string(path)
+        .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     let mut document: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
     let Some(root) = document.as_table_mut() else {
         return Err("project policy must be a TOML table".to_string());
@@ -1905,7 +1920,7 @@ pub fn set_project_policy_preset(path: &Path, preset: &str) -> Result<(), String
         toml::Value::String(preset.to_string()),
     );
     let rendered = toml::to_string_pretty(&document).map_err(|err| err.to_string())?;
-    std::fs::write(path, rendered).map_err(|err| err.to_string())
+    std::fs::write(path, rendered).map_err(|err| format!("cannot write {}: {err}", path.display()))
 }
 
 fn profile_error(message: String) -> Output {
@@ -2055,7 +2070,7 @@ fn update_sparse_config(
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(err.to_string()),
+        Err(err) => return Err(format!("cannot read {}: {err}", path.display())),
     };
     let mut overlay: toml::Value = if contents.trim().is_empty() {
         toml::Value::Table(toml::Table::new())
@@ -2083,7 +2098,8 @@ fn update_sparse_config(
         }
     }
     let rendered = toml::to_string_pretty(&overlay).map_err(|err| err.to_string())?;
-    std::fs::write(path, rendered).map_err(|err| err.to_string())?;
+    std::fs::write(path, rendered)
+        .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     Ok(changed)
 }
 
@@ -2586,6 +2602,49 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_ssh_ports() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key.contains(".port") && issue.key.contains("ssh"))
+        );
+
+        config.remote.ssh.port = Some(0);
+        config.remote.ssh_profiles.insert(
+            "prod".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(0),
+                ..Default::default()
+            },
+        );
+        config.remote.ssh_profiles.insert(
+            "good".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(2222),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: remote.ssh.port: ssh port must be between 1 and 65535, got 0"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: remote.ssh_profiles.prod.port: ssh port must be between 1 and 65535, got 0"
+            ),
+            "{joined}"
+        );
+        assert!(!joined.contains("remote.ssh_profiles.good"), "{joined}");
     }
 
     #[test]
@@ -3236,6 +3295,33 @@ mod tests {
             Some("<redacted>")
         );
         assert_eq!(parsed.sync_server.token.as_deref(), Some("<redacted>"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_names_the_config_path_when_the_file_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("tipple-config-readonly-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[general]\ntheme = \"dark\"\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let outcome =
+            update_user_config(&path, "general.theme", "forest", THEMES, known_providers());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[general]\ntheme = \"dark\"\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let Err(err) = outcome else {
+            return;
+        };
+        assert!(err.contains(&path.display().to_string()), "{err}");
+        assert!(err.contains("cannot write"), "{err}");
     }
 
     #[test]

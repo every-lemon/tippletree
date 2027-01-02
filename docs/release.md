@@ -1,4 +1,4 @@
-# Releasing TippleTree
+# Releasing Tipple
 
 How a release is cut, what the archives contain, and how to check the result
 after it is published. The manifest version lives in `Cargo.toml` and matches
@@ -63,7 +63,7 @@ creates the `v0.0.1` tag. Push both:
 git push origin main v0.0.1
 ```
 
-Tagging by hand works too (`git tag -a v0.0.1 -m "TippleTree 0.0.1"`, then
+Tagging by hand works too (`git tag -a v0.0.1 -m "Tipple 0.0.1"`, then
 `git push origin v0.0.1`); a release is the tag plus the workflow run it
 starts, and the manifest version must already be the one being released.
 
@@ -94,8 +94,9 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
    A **packages** job then turns the Linux archives into `.deb` and `.rpm`
    packages with `nfpm` (`packaging/nfpm.yaml`), installs the deb and runs
    `/usr/bin/tipple --version`, and inspects the rpm's metadata and file list;
-   a prerelease suffix is joined with `~` (`0.0.1-beta.1` becomes `0.0.1~beta.1`,
-   `scripts/package-version.sh`) so the packages sort below the final release;
+   a prerelease suffix becomes `~` in the package metadata (`0.0.1-beta.1` is
+   packaged as `0.0.1~beta.1` by `scripts/package-version.sh`) so the packages
+   sort below the final release while the file names keep the manifest version;
    a **windows-installer** job builds `tipple-windows-x86_64-setup.exe` from
    `packaging/windows/tipple.iss` with Inno Setup, installs it silently, and
    runs the installed `tipple.exe --version`.
@@ -130,11 +131,11 @@ gh release view v0.0.1 --json assets --jq '.assets[].name'
 # tipple-linux-x86_64.tar.gz, .sha256, tipple-linux-aarch64.tar.gz,
 # tipple-linux-x86_64-musl.tar.gz, tipple-macos-universal.tar.gz,
 # tipple-windows-x86_64.zip, tipple-windows-aarch64.zip,
-# tipple_0.0.1~beta.1_amd64.deb, tipple-0.0.1~beta.1.x86_64.rpm,
+# tipple_0.0.1-beta.1_amd64.deb, tipple-0.0.1-beta.1.x86_64.rpm,
 # tipple-windows-x86_64-setup.exe, SHA256SUMS
 
-curl -fLO https://github.com/TippleTree/tippleagent/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz
-curl -fLO https://github.com/TippleTree/tippleagent/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz.sha256
+curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz
+curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz.sha256
 sha256sum -c tipple-linux-x86_64.tar.gz.sha256
 tar -tzf tipple-linux-x86_64.tar.gz | sed -n '1,12p'
 ```

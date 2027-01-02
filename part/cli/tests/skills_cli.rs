@@ -414,3 +414,46 @@ fn plugin_install_rejects_bad_manifests() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn skills_update_accepts_a_case_renamed_skill() {
+    let root = temp_root("case-rename");
+    let repo = make_repo(
+        &root,
+        "repo",
+        &[(
+            "skills/deploy/SKILL.md",
+            "---\nname: deploy\ndescription: Deploy the app\n---\nRun the deploy steps.\n",
+        )],
+    );
+    let added = run_tipple(&root, &["skills", "add", &repo.display().to_string()]);
+    assert!(added.status.success(), "{}", stderr(&added));
+    assert!(config_skills(&root)
+        .join("deploy")
+        .join("SKILL.md")
+        .is_file());
+
+    commit_change(
+        &repo,
+        &[(
+            "skills/deploy/SKILL.md",
+            "---\nname: Deploy\ndescription: Deploy the app\n---\nRun the v2 deploy steps.\n",
+        )],
+    );
+    let updated = run_tipple(&root, &["skills", "update", "deploy"]);
+    assert!(updated.status.success(), "{}", stderr(&updated));
+    assert!(
+        stdout(&updated).contains("updated skill Deploy"),
+        "{}",
+        stdout(&updated)
+    );
+    assert!(config_skills(&root)
+        .join("Deploy")
+        .join("SKILL.md")
+        .is_file());
+    assert!(!config_skills(&root).join("deploy").exists());
+    let registry = fs::read_to_string(root.join("config/tippletree/installed.json")).unwrap();
+    assert!(registry.contains("\"Deploy\""), "{registry}");
+    assert!(!registry.contains("\"deploy\""), "{registry}");
+    let _ = fs::remove_dir_all(&root);
+}

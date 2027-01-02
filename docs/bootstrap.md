@@ -1,6 +1,6 @@
 # Toolchain bootstrap
 
-TippleTree ships a `toolchain_bootstrap` tool that checks for the core
+Tipple ships a `toolchain_bootstrap` tool that checks for the core
 language toolchains on `PATH` and offers to install any that are missing, so a
 fresh machine can be made ready without the agent guessing at setup commands.
 

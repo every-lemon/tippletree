@@ -2,7 +2,7 @@
 
 The [examples/](../examples/README.md) folder in the repository carries
 ready-made files you can copy into a project or your global config directory.
-Each file matches the path TippleTree reads it from, so an example can be
+Each file matches the path Tipple reads it from, so an example can be
 copied as-is.
 
 ## Project files

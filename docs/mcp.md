@@ -1,6 +1,6 @@
 # MCP servers
 
-TippleTree can connect to Model Context Protocol (MCP) servers over stdio or
+Tipple can connect to Model Context Protocol (MCP) servers over stdio or
 streamable HTTP and expose their tools to the agent.
 
 ## Configuration
@@ -75,7 +75,7 @@ tipple mcp install slack --env SLACK_BOT_TOKEN=<value> --env SLACK_TEAM_ID=<valu
 tipple mcp test github
 ```
 
-Catalog entries ship with TippleTree and cover the reference servers
+Catalog entries ship with Tipple and cover the reference servers
 (filesystem, git, memory, sequential-thinking, time, fetch, everything) plus
 browser automation, search, GitHub's hosted endpoint, Sentry, and Slack. Any
 other server can still be added by hand with `tipple mcp add`.

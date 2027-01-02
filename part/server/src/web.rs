@@ -185,6 +185,7 @@ pub async fn serve_web_with(
 const EVENT_HISTORY: usize = 512;
 const MAX_CONCURRENT_TASKS: usize = 1;
 const MAX_QUEUED_TASKS: usize = 32;
+const MAX_RETAINED_TASKS: usize = 128;
 const MAX_TASK_PROMPT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,8 +322,32 @@ impl TaskStore {
             created_at: now_millis(),
         };
         self.tasks.insert(id, record.clone());
+        self.prune_terminal();
         self.persist_pending();
         Some(record)
+    }
+
+    fn prune_terminal(&mut self) {
+        while self.tasks.len() > MAX_RETAINED_TASKS {
+            let oldest = self
+                .tasks
+                .values()
+                .filter(|task| !matches!(task.status, TaskStatus::Queued | TaskStatus::Running))
+                .min_by_key(|task| {
+                    (
+                        task.created_at,
+                        task.id
+                            .strip_prefix("task-")
+                            .and_then(|value| value.parse::<u64>().ok())
+                            .unwrap_or(u64::MAX),
+                    )
+                })
+                .map(|task| task.id.clone());
+            let Some(id) = oldest else {
+                break;
+            };
+            self.tasks.remove(&id);
+        }
     }
 
     fn cancel(&mut self, id: &str) -> CancelOutcome {
@@ -1282,6 +1307,14 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         let Some(mut message) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
+        if !message.is_object() {
+            return write_json(
+                &mut writer,
+                400,
+                json!({"error": "request must be a JSON object"}),
+            )
+            .await;
+        }
         let rpc_method = message
             .get("method")
             .and_then(Value::as_str)
@@ -1437,18 +1470,42 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         let Some(body) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
-        let id = body
+        let Some(id) = body
             .get("id")
             .or_else(|| body.get("requestId"))
             .cloned()
-            .unwrap_or(Value::Null);
+            .filter(|value| !value.is_null())
+        else {
+            return write_json(&mut writer, 400, json!({"error": "missing id"})).await;
+        };
         let decision = body
             .get("decision")
             .and_then(Value::as_str)
             .unwrap_or("resolved");
+        if decision != "resolved" && decision != "override" {
+            return write_json(
+                &mut writer,
+                400,
+                json!({"error": "decision must be \"resolved\" or \"override\""}),
+            )
+            .await;
+        }
         let mut result = json!({"decision": decision});
         if decision == "override" {
-            result["reason"] = body.get("reason").cloned().unwrap_or_else(|| json!(""));
+            let reason = body
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if reason.is_empty() {
+                return write_json(
+                    &mut writer,
+                    400,
+                    json!({"error": "override requires a reason"}),
+                )
+                .await;
+            }
+            result["reason"] = json!(reason);
         }
         let message = json!({"jsonrpc": "2.0", "id": id, "result": result});
         if let Err(err) = bridge.send_line(&message) {
@@ -2287,6 +2344,62 @@ mod tests {
         .await;
         assert_eq!(status, 409, "{body}");
 
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rpc_and_second_opinion_routes_reject_malformed_requests() {
+        let (handle, dir) = start_test_server().await;
+        for payload in ["[1,2]", "null"] {
+            let (status, body, _) = http_request(
+                handle.addr,
+                "POST",
+                "/api/rpc",
+                Some("test-token"),
+                Some(payload),
+            )
+            .await;
+            assert_eq!(status, 400, "{body}");
+            assert!(body.contains("JSON object"), "{body}");
+        }
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/second_opinion",
+            Some("test-token"),
+            Some(r#"{"decision":"resolved"}"#),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("missing id"), "{body}");
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/second_opinion",
+            Some("test-token"),
+            Some(r#"{"id":"second-opinion-1","decision":"maybe"}"#),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/second_opinion",
+            Some("test-token"),
+            Some(r#"{"id":"second-opinion-1","decision":"override","reason":"  "}"#),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/second_opinion",
+            Some("test-token"),
+            Some(r#"{"id":"second-opinion-1","decision":"override","reason":"use approach B"}"#),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3877,6 +3990,23 @@ mod tests {
         assert_eq!(status, 202);
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn task_store_prunes_old_terminal_history() {
+        let mut store = TaskStore::default();
+        for index in 0..(MAX_RETAINED_TASKS + 10) {
+            let task = store
+                .enqueue(format!("task {index}"), None)
+                .expect("task should enqueue");
+            let entry = store.tasks.get_mut(&task.id).unwrap();
+            entry.status = TaskStatus::Completed;
+        }
+        assert_eq!(store.tasks.len(), MAX_RETAINED_TASKS);
+        assert!(!store.tasks.contains_key("task-1"));
+        assert!(store
+            .tasks
+            .contains_key(&format!("task-{}", MAX_RETAINED_TASKS + 10)));
     }
 
     #[test]

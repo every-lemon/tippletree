@@ -8,6 +8,7 @@ pub enum SessionError {
     InvalidId(String),
     AlreadyExists(String),
     InvalidFork(String),
+    InvalidBookmark(String),
 }
 
 impl fmt::Display for SessionError {
@@ -19,6 +20,7 @@ impl fmt::Display for SessionError {
             Self::InvalidId(id) => write!(f, "invalid session id: {id}"),
             Self::AlreadyExists(id) => write!(f, "session already exists: {id}"),
             Self::InvalidFork(message) => write!(f, "invalid fork: {message}"),
+            Self::InvalidBookmark(message) => write!(f, "invalid bookmark: {message}"),
         }
     }
 }

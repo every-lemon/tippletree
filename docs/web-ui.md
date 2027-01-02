@@ -1,6 +1,6 @@
-# TippleTree Web UI
+# Tipple Web UI
 
-`tipple serve --web` starts the same TippleTree app-server used by the TUI and
+`tipple serve --web` starts the same Tipple app-server used by the TUI and
 editor integrations, and serves an embedded browser client from the same
 single binary. There is no npm build step, no external CDN, and no separate
 runtime server.
@@ -14,7 +14,7 @@ tipple --demo serve --web --port 0
 The command prints a URL such as:
 
 ```text
-TippleTree Web UI: http://127.0.0.1:8787/ui?token=4f2c…
+Tipple Web UI: http://127.0.0.1:8787/ui?token=4f2c…
 ```
 
 Open it in a browser and the client stores the token for that browser, strips
@@ -64,7 +64,7 @@ transport for editors and IDEs.
 Keyboard shortcuts: `Enter` sends, `Shift+Enter` newlines, `Ctrl+B` toggles
 the sessions sidebar, `Ctrl+Shift+D` opens Changes, `Ctrl+Shift+J` opens Jobs,
 and `Esc` closes overlays. The layout works from 420 px wide upward and uses
-the TippleTree palette: Ink (`#0D1F1A`), Snow (`#EAF4EE`), Canopy Green
+the Tipple palette: Ink (`#0D1F1A`), Snow (`#EAF4EE`), Canopy Green
 (`#1F7A4C`), and Deep Canopy (`#14523B`).
 
 ## HTTP bridge and authentication
@@ -78,7 +78,7 @@ messages on the same stdio/duplex framing and exposes:
 | `GET /ui` | public shell | Serve the embedded client; login page when no token is stored |
 | `GET /` | public | Redirect to `/ui` |
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
-| `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
+| `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server; a body that is not a JSON object returns `400` |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
 | `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}`; a missing `id` returns `400` |
 | `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
@@ -86,7 +86,7 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}`; unknown decisions return `400`, already-answered approvals `409` |
 | `GET /api/approvals` | required | List pending forwarded approvals |
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
-| `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
+| `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `{"id", "decision": "resolved"}` or `{"id", "decision": "override", "reason"}`; a missing `id`, any other decision, or an empty override reason returns `400` |
 | `POST /api/prompt` | required | Convenience prompt submission through `session/prompt` |
 | `GET /api/status` | required | Server version, default model/provider, active jobs, and task counts |
 | `POST /tasks` | required | Queue a headless task with `{"prompt", "cwd"}`; returns `202` with a `queued` task record |
@@ -139,9 +139,12 @@ returns every event. The stream closes once the task reaches `completed`,
 `failed`, or `canceled` (promptly after `DELETE` on a running task); if no
 terminal app-server event was seen, it emits a final `task/complete` event with
 the task id, status, and error before closing. `GET /api/status`
-reports `tasks` counts by state. The server binds to `127.0.0.1` by default and
-every `/tasks` route requires a bearer token, so exposing it beyond localhost
-follows the same rules as the UI.
+reports `tasks` counts by state. Finished task records are pruned to the 128
+most recent terminal entries as new tasks arrive, so `GET /tasks` and memory
+stay bounded on a long-running server; waiting and running tasks are never
+pruned. The server binds to `127.0.0.1` by default and every `/tasks` route
+requires a bearer token, so exposing it beyond localhost follows the same rules
+as the UI.
 
 On `Ctrl-C` (or when the `WebHandle` shuts down), the server stops accepting
 connections and cancels all headless work: queued tasks are marked `canceled`,
@@ -212,7 +215,7 @@ channel private.
 ## Exposure rules and security
 
 The default bind is `127.0.0.1`, and the token is required for every API and
-SSE call. The web server has the same capabilities as the local TippleTree
+SSE call. The web server has the same capabilities as the local Tipple
 session, including running shell tools with approval.
 
 - **Localhost only (default):** use a browser on the same machine. Corporate

@@ -55,11 +55,50 @@ pub fn parse_prefs(contents: &str) -> TuiPrefs {
             "wrap" => prefs.wrap_enabled = parse_bool(value, true),
             "notify" => prefs.notify_enabled = parse_bool(value, true),
             "notify_sound" => prefs.notify_sound = parse_bool(value, true),
-            "notify_command" => prefs.notify_command = value.to_string(),
+            "notify_command" => prefs.notify_command = unescape_pref(value),
             _ => {}
         }
     }
     prefs
+}
+
+fn escape_pref(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch => out.push(ch),
+        }
+    }
+    out
+}
+
+fn unescape_pref(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 fn parse_bool(value: &str, default: bool) -> bool {
@@ -79,7 +118,7 @@ pub fn render_prefs(prefs: &TuiPrefs) -> String {
         prefs.wrap_enabled,
         prefs.notify_enabled,
         prefs.notify_sound,
-        prefs.notify_command.replace('"', "")
+        escape_pref(&prefs.notify_command)
     )
 }
 
@@ -141,6 +180,25 @@ mod tests {
         let rendered = render_prefs(&prefs);
         let parsed = parse_prefs(&rendered);
         assert_eq!(parsed, prefs);
+    }
+
+    #[test]
+    fn notify_command_with_quotes_and_newlines_round_trips() {
+        let prefs = TuiPrefs {
+            notify_command: "notify-send \"Build done\"\nprintf 'x' \\ ok".to_string(),
+            ..TuiPrefs::default()
+        };
+        let rendered = render_prefs(&prefs);
+        assert_eq!(
+            rendered
+                .lines()
+                .filter(|line| line.starts_with("notify_command"))
+                .count(),
+            1,
+            "{rendered}"
+        );
+        let parsed = parse_prefs(&rendered);
+        assert_eq!(parsed.notify_command, prefs.notify_command);
     }
 
     #[test]
