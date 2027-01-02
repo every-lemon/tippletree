@@ -231,3 +231,105 @@ impl Tool for AstEditTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> ToolContext {
+        let root = std::env::temp_dir().join(format!("tipple-ast-tool-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&root);
+        ToolContext::new(&root)
+    }
+
+    #[tokio::test]
+    async fn ast_search_requires_a_query_and_a_safe_path() {
+        let ctx = ctx();
+        let missing = (&AstSearchTool as &dyn Tool)
+            .execute(json!({}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(missing, ToolError::InvalidArgs(ref message) if message == "query is required"),
+            "{missing:?}"
+        );
+
+        for path in ["", " -x", "../escape.rs", "/etc/passwd", "src/\0bad.rs"] {
+            let refused = (&AstSearchTool as &dyn Tool)
+                .execute(json!({"query": "(identifier) @id", "path": path}), &ctx)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(refused, ToolError::InvalidArgs(_)),
+                "path {path:?} was not refused: {refused:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ast_search_reports_an_invalid_query_as_tool_error_output() {
+        let output = (&AstSearchTool as &dyn Tool)
+            .execute(json!({"query": "(((("}), &ctx())
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(!output.content.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ast_edit_replace_requires_path_query_and_capture() {
+        let ctx = ctx();
+        let cases = [
+            (json!({}), "path is required"),
+            (json!({"path": "src/lib.rs"}), "query is required"),
+            (
+                json!({"path": "src/lib.rs", "query": "(identifier) @id"}),
+                "capture is required",
+            ),
+        ];
+        for (input, expected) in cases {
+            let error = (&AstEditTool as &dyn Tool)
+                .execute(input, &ctx)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, ToolError::InvalidArgs(ref message) if message == expected),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ast_edit_rename_requires_from_and_to() {
+        let ctx = ctx();
+        for input in [
+            json!({"action": "rename"}),
+            json!({"action": "rename", "from": "  "}),
+            json!({"action": "rename", "from": "old"}),
+            json!({"action": "rename", "from": "old", "to": " "}),
+        ] {
+            let error = (&AstEditTool as &dyn Tool)
+                .execute(input.clone(), &ctx)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, ToolError::InvalidArgs(_)),
+                "{input} -> {error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ast_edit_rejects_an_unknown_action() {
+        let output = (&AstEditTool as &dyn Tool)
+            .execute(json!({"action": "explode"}), &ctx())
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("unknown ast_edit action `explode`"),
+            "{}",
+            output.content
+        );
+    }
+}
