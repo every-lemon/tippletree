@@ -50,10 +50,19 @@ pub fn telemetry_command(args: TelemetryArgs) -> Output {
                 Output::ok(out)
             }
         }
-        TelemetryAction::Clear => match telemetry.clear() {
-            Ok(()) => Output::ok(format!("cleared {}", telemetry.path().display())),
-            Err(err) => Output::error(format!("tipple telemetry: {err}")),
-        },
+        TelemetryAction::Clear => {
+            let had_events = telemetry.path().exists();
+            match telemetry.clear() {
+                Ok(()) if had_events => {
+                    Output::ok(format!("cleared {}", telemetry.path().display()))
+                }
+                Ok(()) => Output::ok(format!(
+                    "no telemetry events at {}",
+                    telemetry.path().display()
+                )),
+                Err(err) => Output::error(format!("tipple telemetry: {err}")),
+            }
+        }
     }
 }
 
