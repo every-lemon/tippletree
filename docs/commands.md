@@ -3023,6 +3023,28 @@ failing. `--context` (default 3) sets source lines shown around each frame,
 `{ failures, frames, culprits, warnings }`. Garbage or empty input produces an
 empty report instead of an error.
 
+## `tipple alias list|set|rm`
+
+Command aliases are short names stored under `[aliases]` in `config.toml`.
+The first token of every invocation is matched against them before parsing, so
+an alias expands into its full command line and any extra arguments, flags, and
+global options are kept.
+
+```sh
+tipple alias set st stats --json
+tipple st                 # runs `tipple stats --json`
+tipple alias list         # prints st = stats --json
+tipple alias list --json  # {"aliases":{"st":"stats --json"}}
+tipple alias rm st
+```
+
+`alias` with no action lists the aliases. Alias names may only use letters,
+digits, `-`, and `_`, cannot start with `-`, and may not shadow a built-in
+`tipple` subcommand (`tipple alias set stats ...` is rejected). An alias may
+expand into another alias, but a self-reference or a loop such as `a -> b -> a`
+is rejected when the alias is set and again when a command line is expanded.
+Aliases live in the user `config.toml`, so they apply to every project.
+
 ## Related docs
 
 - [Safeguard](safeguard.md)

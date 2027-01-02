@@ -450,3 +450,7 @@
 # chunk_lines = 40
 # max_results = 10
 # timeout_ms = 15000
+
+# [aliases]
+# st = "stats --json"
+# cov = "config validate"

@@ -1,4 +1,5 @@
 pub mod agent_commands;
+pub mod alias_commands;
 pub mod approval_commands;
 pub mod artifact_commands;
 pub mod attach_commands;
@@ -1755,6 +1756,38 @@ pub struct ProfileArgs {
     pub action: Option<ProfileAction>,
 }
 
+#[derive(Args, Debug)]
+pub struct AliasArgs {
+    #[command(subcommand)]
+    pub action: Option<AliasAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AliasAction {
+    #[command(about = "List aliases defined in config")]
+    List {
+        #[arg(long, help = "Emit JSON")]
+        json: bool,
+    },
+    #[command(about = "Define or replace an alias")]
+    Set {
+        #[arg(help = "Alias name")]
+        name: String,
+        #[arg(
+            required = true,
+            allow_hyphen_values = true,
+            value_name = "COMMAND",
+            help = "Command line the alias expands to"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "Remove an alias")]
+    Rm {
+        #[arg(help = "Alias name")]
+        name: String,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum ProfileAction {
     #[command(about = "List saved config profiles")]
@@ -2676,6 +2709,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(name = "alias", about = "List, set, or remove command aliases")]
+    Aliases(AliasArgs),
     #[command(about = "Write brand-styled diagram, report, changelog, and PDF artifacts")]
     Artifacts(artifact_commands::ArtifactsArgs),
     #[command(about = "Generate the reference docs and check them for drift")]
@@ -10677,6 +10712,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Review(_)) => "review",
         Some(Command::Serve(_)) => "serve",
         Some(Command::Keys(_)) => "keys",
+        Some(Command::Aliases(_)) => "alias",
         Some(Command::Completions { .. }) => "completions",
         Some(Command::Signing(_)) => "signing",
         Some(Command::Protect(_)) => "protect",
@@ -10847,6 +10883,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Release(args)) => release_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
+        Some(Command::Aliases(args)) => alias_commands::alias_command(args),
         Some(Command::Artifacts(args)) => {
             artifact_commands::artifacts_command(args, cli.cwd.clone())
         }
@@ -10918,6 +10955,11 @@ where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
+    let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let args = match alias_commands::expand_aliases(args) {
+        Ok(args) => args,
+        Err(err) => return Output::usage(format!("tipple: {err}")),
+    };
     match Cli::try_parse_from(args) {
         Ok(cli) => {
             if cli.demo {

@@ -1733,6 +1733,8 @@ pub struct Config {
     pub lsp: LspConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
+    #[serde(default)]
+    pub aliases: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -1781,6 +1783,7 @@ impl Default for Config {
             semantic_search: SemanticSearchConfig::default(),
             marketplace: MarketplaceConfig::default(),
             keys: BTreeMap::new(),
+            aliases: BTreeMap::new(),
         }
     }
 }
@@ -2116,7 +2119,8 @@ pub fn resolve_api_key_with(
         .map(str::to_string)
 }
 
-pub const CONFIG_TOP_LEVEL_KEYS: [&str; 43] = [
+pub const CONFIG_TOP_LEVEL_KEYS: [&str; 44] = [
+    "aliases",
     "approval_push",
     "audit",
     "auto_pr",

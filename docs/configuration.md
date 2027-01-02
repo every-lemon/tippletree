@@ -1589,6 +1589,21 @@ The synced copy of `config.toml` never carries credentials: `api_key`,
 settings into the local file and keeps the local secrets, and `secrets.toml` is
 never synced.
 
+### `[aliases]`
+
+Command aliases: each entry maps a short name to the command line it expands
+into before the CLI parses its arguments. Manage them with `tipple alias
+list|set|rm`.
+
+```toml
+[aliases]
+st = "stats --json"
+cov = "config validate"
+```
+
+An alias name may not shadow a built-in command, and an alias that expands
+into itself or into a loop (`a -> b -> a`) is rejected.
+
 ## `tui.toml`
 
 Written by the settings overlay (`Ctrl+,`). Keys:
