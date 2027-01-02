@@ -356,6 +356,16 @@ pub struct SessionExport {
     pub cost_usd: Option<f64>,
     #[serde(default)]
     pub agent_mode: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub bookmarks: Vec<SessionBookmark>,
+    #[serde(default)]
+    pub todos: Vec<SessionTodo>,
 }
 
 #[derive(Debug, Clone)]
@@ -786,6 +796,11 @@ impl SessionStore {
             usage: state.usage,
             cost_usd: state.cost_usd,
             agent_mode: state.agent_mode,
+            tags: state.tags,
+            pinned: state.pinned,
+            folder: state.folder,
+            bookmarks: state.bookmarks,
+            todos: state.todos,
         };
         serde_json::to_string_pretty(&export).map_err(|err| SessionError::Parse(err.to_string()))
     }
@@ -846,6 +861,23 @@ impl SessionStore {
         }
         if let Some(mode) = export.agent_mode.as_deref() {
             session.set_agent_mode(mode)?;
+        }
+        if !export.tags.is_empty() {
+            session.set_tags(&export.tags)?;
+        }
+        if export.pinned {
+            session.set_pinned(true)?;
+        }
+        if let Some(folder) = export.folder.as_deref() {
+            session.set_folder(Some(folder))?;
+        }
+        if !export.todos.is_empty() {
+            session.set_todos(&export.todos)?;
+        }
+        for bookmark in &export.bookmarks {
+            if bookmark.message_index < export.messages.len() {
+                session.add_bookmark(bookmark.message_index, &bookmark.label)?;
+            }
         }
         Ok(session)
     }
@@ -2706,6 +2738,52 @@ mod tests {
         assert_eq!(outcome.kept_turns, 0);
         assert_eq!(outcome.removed_messages, 2);
         assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn export_import_keeps_tags_pins_folders_bookmarks_and_todos() {
+        let dir = TestDir::new("export-metadata");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/project", "model-x").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        session
+            .append_message(&Message::assistant("second"))
+            .unwrap();
+        session
+            .set_tags(&["bug".to_string(), "ui".to_string()])
+            .unwrap();
+        session.set_pinned(true).unwrap();
+        session.set_folder(Some("release")).unwrap();
+        session.add_bookmark(1, "answer").unwrap();
+        session
+            .set_todos(&[SessionTodo {
+                id: "1".to_string(),
+                content: "ship it".to_string(),
+                status: "open".to_string(),
+                depends_on: Vec::new(),
+            }])
+            .unwrap();
+        let json = store.export_json(session.id()).unwrap();
+        let imported = store.import_json(&json).unwrap();
+        let state = store.load(imported.id()).unwrap();
+        assert_eq!(state.tags, vec!["bug".to_string(), "ui".to_string()]);
+        assert!(state.pinned);
+        assert_eq!(state.folder.as_deref(), Some("release"));
+        assert_eq!(state.bookmarks.len(), 1);
+        assert_eq!(state.bookmarks[0].message_index, 1);
+        assert_eq!(state.bookmarks[0].label, "answer");
+        assert_eq!(state.todos.len(), 1);
+        assert_eq!(state.todos[0].content, "ship it");
+        let mut stripped: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for field in ["tags", "pinned", "folder", "bookmarks", "todos"] {
+            stripped.as_object_mut().unwrap().remove(field);
+        }
+        let legacy = store.import_json(&stripped.to_string()).unwrap();
+        let legacy_state = store.load(legacy.id()).unwrap();
+        assert!(legacy_state.tags.is_empty());
+        assert!(!legacy_state.pinned);
+        assert!(legacy_state.bookmarks.is_empty());
+        assert!(legacy_state.todos.is_empty());
     }
 }
 
