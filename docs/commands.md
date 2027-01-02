@@ -476,20 +476,31 @@ Slash commands:
 | Command | Meaning |
 | --- | --- |
 | `/model <name>` | switch model (`/model` shows the current one) |
-| `/agent <name>` | switch agent (`general`, `plan`, `explore`, or custom) |
-| `/compact` | compact the conversation history |
+| `/agent <name>` | switch agent (`general`, `plan`, `explore`, `testgen`, or custom) |
+| `/compact [preview]` | compact the conversation history, or preview the summary without applying it |
 | `/git <action>` | interactive Git actions on the workspace (`status`, `stage`, `unstage`, `discard --yes`, `commit`, `branch`, `stash`, `fetch`, `pull`, `push`, `pr`, `log`, `blame`, `conflicts`, `resolve`) |
+| `/pr [title]` | commit, push, and open a pull request for workspace changes |
+| `/pr narrative [--issue ref] [--base ref]` | generate a PR narrative from the diff |
+| `/pr review <n> [--apply] [--dry-run] [--max-comments N]` | read review comments, apply suggested fixes, reply, and re-request review |
+| `/ci watch <n> [--once] [--no-fix]` | watch CI checks for a pull request and attempt fixes |
+| `/issue <n>` / `/issue list [query]` / `/issue create <title>` | load, list, or create tracker issues |
+| `/commit [message] [--all] [--allow-secrets]` | scan staged changes for secrets, then commit |
+| `/commit-style [write]` | learn the repo's commit message style and suggest a subject, or write the convention when given `write` |
+| `/signing [status] [setup ssh [key]] [setup gpg <key>]` | commit signing configuration |
+| `/protect [branch]` | check GitHub branch protection for a branch |
+| `/audit [--fix] [command]` | audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit) |
 | `/sessions` | list saved sessions |
+| `/subagents` | list child sessions spawned from this session |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
-| `/snippet <name> [args]` | expand a prompt snippet into a new turn (`/snippets` lists them) |
+| `/snippet [name] [args]` | expand a prompt snippet into a new turn (`/snippets` lists them) |
 | `/fork [label]` | copy the current session into an independent branch and switch to it |
 | `/forks` | list forks of the current session with last answers and token usage |
 | `/compare <a> <b>` | show two sessions' last answers, changed files, and usage side by side |
 | `/help` | show chat help |
 | `/quit` | exit chat |
 
-`/agent <name>` picks built-in `general`, `plan`, `explore` agents or any
+`/agent <name>` picks built-in `general`, `plan`, `explore`, `testgen` agents or any
 custom agent from the config or project `agents/` directory. Custom command
 templates (`commands/*.md`) also resolve as `/name args` and expand `$1` /
 `$ARGUMENTS`.
