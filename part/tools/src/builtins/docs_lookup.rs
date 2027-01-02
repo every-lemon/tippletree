@@ -176,9 +176,22 @@ fn check_policy(ctx: &ToolContext, url: &str) -> Result<(), ToolError> {
 }
 
 async fn fetch_doc(ctx: &ToolContext, candidates: &[String]) -> Result<(String, String), String> {
+    let policy = ctx
+        .sandbox
+        .as_ref()
+        .map(|sandbox| sandbox.web_policy().clone())
+        .unwrap_or_default();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::limited(4))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 4 {
+                return attempt.error("too many redirects".to_string());
+            }
+            if let Err(err) = policy.check_url(attempt.url().as_str()) {
+                return attempt.error(err.to_string());
+            }
+            attempt.follow()
+        }))
         .build()
         .map_err(|err| err.to_string())?;
     let mut last_error = String::new();
@@ -649,5 +662,36 @@ mod tests {
             .await
             .unwrap();
         assert!(project.content.contains("README.md:1"));
+    }
+
+    #[tokio::test]
+    async fn redirect_to_host_outside_the_policy_is_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let response = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/secret\r\nContent-Length: 0\r\n\r\n";
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.flush().await;
+            }
+        });
+        let root = temp_dir("redirect");
+        let sandbox = std::sync::Arc::new(
+            tipple_sandbox::Sandbox::new(&root).with_web_policy(
+                tipple_sandbox::WebPolicy::default()
+                    .allow_private(true)
+                    .allow_hosts(vec!["localhost".to_string()]),
+            ),
+        );
+        let ctx = ToolContext::new(&root).with_sandbox(sandbox);
+        let url = format!("http://localhost:{}/doc", address.port());
+        let error = fetch_doc(&ctx, &[url]).await.unwrap_err();
+        assert!(error.contains("not in the allowlist"), "{error}");
+        server.abort();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
