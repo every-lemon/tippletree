@@ -9024,6 +9024,17 @@ fn worklog_filter(
     }
 }
 
+fn worklog_output(stdout: String, skipped: usize) -> Output {
+    let mut output = Output::ok(stdout);
+    if skipped > 0 {
+        output.stderr = format!(
+            "warning: skipped {skipped} unreadable worklog line{} in entries.jsonl\n",
+            if skipped == 1 { "" } else { "s" }
+        );
+    }
+    output
+}
+
 fn worklog_command(args: WorklogArgs) -> Output {
     let store = tipple_session::WorklogStore::default_store();
     match args.action {
@@ -9073,12 +9084,14 @@ fn worklog_command(args: WorklogArgs) -> Output {
             json,
         }) => {
             let filter = worklog_filter(session, task, since);
-            match store.filter(&filter) {
-                Ok(entries) if json => match serde_json::to_string_pretty(&entries) {
-                    Ok(json) => Output::ok(format!("{json}\n")),
+            match store.filter_with_skipped(&filter) {
+                Ok((entries, skipped)) if json => match serde_json::to_string_pretty(&entries) {
+                    Ok(json) => worklog_output(format!("{json}\n"), skipped),
                     Err(err) => Output::error(format!("tipple worklog: {err}")),
                 },
-                Ok(entries) => Output::ok(tipple_session::format_entries(&entries)),
+                Ok((entries, skipped)) => {
+                    worklog_output(tipple_session::format_entries(&entries), skipped)
+                }
                 Err(err) => Output::error(format!("tipple worklog: {err}")),
             }
         }
@@ -9089,16 +9102,16 @@ fn worklog_command(args: WorklogArgs) -> Output {
             json,
         }) => {
             let filter = worklog_filter(session, task, since);
-            match store.filter(&filter) {
-                Ok(entries) => {
+            match store.filter_with_skipped(&filter) {
+                Ok((entries, skipped)) => {
                     let summary = store.summary(&entries);
                     if json {
                         match serde_json::to_string_pretty(&summary) {
-                            Ok(json) => Output::ok(format!("{json}\n")),
+                            Ok(json) => worklog_output(format!("{json}\n"), skipped),
                             Err(err) => Output::error(format!("tipple worklog: {err}")),
                         }
                     } else {
-                        Output::ok(tipple_session::format_summary(&summary))
+                        worklog_output(tipple_session::format_summary(&summary), skipped)
                     }
                 }
                 Err(err) => Output::error(format!("tipple worklog: {err}")),
@@ -12368,6 +12381,25 @@ mod tests {
         assert_eq!(json["session"]["cost_usd"], 1.0);
         assert_eq!(json["session"]["turns"][0]["turn"], 1);
         assert_eq!(json["session"]["turns"][0]["tokens"], 120);
+    }
+
+    #[test]
+    fn worklog_output_warns_about_skipped_lines() {
+        let clean = worklog_output("ok\n".to_string(), 0);
+        assert_eq!(clean.code, 0);
+        assert!(clean.stderr.is_empty());
+        let warned = worklog_output("ok\n".to_string(), 1);
+        assert_eq!(warned.code, 0);
+        assert_eq!(warned.stdout, "ok\n");
+        assert!(
+            warned
+                .stderr
+                .contains("warning: skipped 1 unreadable worklog line in entries.jsonl"),
+            "{}",
+            warned.stderr
+        );
+        let plural = worklog_output(String::new(), 3);
+        assert!(plural.stderr.contains("skipped 3 unreadable worklog lines"));
     }
 
     #[test]
