@@ -740,12 +740,18 @@ impl SessionTab {
                     _ => message.parts.push(Part::Reasoning(text)),
                 }
             }
-            AppEvent::StreamReset => {
+            AppEvent::StreamReset { text, thinking } => {
                 if let Some(message) = self.messages.last_mut() {
                     if message.role == Role::Assistant && message.streaming {
                         message
                             .parts
                             .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                        if !thinking.is_empty() {
+                            message.parts.push(Part::Reasoning(thinking));
+                        }
+                        if !text.is_empty() {
+                            message.parts.push(Part::Text(text));
+                        }
                     }
                 }
             }
@@ -1041,7 +1047,10 @@ pub enum AppEvent {
     MessageStarted(Role),
     Delta(String),
     ReasoningDelta(String),
-    StreamReset,
+    StreamReset {
+        text: String,
+        thinking: String,
+    },
     ToolCallStarted {
         name: String,
         summary: String,
@@ -3322,12 +3331,18 @@ impl TuiState {
                 }
                 self.status = Status::Streaming;
             }
-            AppEvent::StreamReset => {
+            AppEvent::StreamReset { text, thinking } => {
                 if let Some(message) = self.messages.last_mut() {
                     if message.role == Role::Assistant && message.streaming {
                         message
                             .parts
                             .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                        if !thinking.is_empty() {
+                            message.parts.push(Part::Reasoning(thinking));
+                        }
+                        if !text.is_empty() {
+                            message.parts.push(Part::Text(text));
+                        }
                     }
                 }
             }
@@ -7488,7 +7503,10 @@ mod tests {
         state.apply_app(AppEvent::MessageStarted(Role::Assistant));
         state.apply_app(AppEvent::ReasoningDelta("thinking".to_string()));
         state.apply_app(AppEvent::Delta("partial answer".to_string()));
-        state.apply_app(AppEvent::StreamReset);
+        state.apply_app(AppEvent::StreamReset {
+            text: String::new(),
+            thinking: String::new(),
+        });
         let message = state.messages.last().expect("assistant message kept");
         assert!(
             message.parts.is_empty(),
@@ -7498,6 +7516,24 @@ mod tests {
         state.apply_app(AppEvent::Delta("complete".to_string()));
         let message = state.messages.last().expect("assistant message kept");
         assert_eq!(message.parts, vec![Part::Text("complete".to_string())]);
+    }
+
+    #[test]
+    fn stream_reset_keeps_the_text_committed_before_the_failed_attempt() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::Delta("first half ".to_string()));
+        state.apply_app(AppEvent::Delta("second".to_string()));
+        state.apply_app(AppEvent::StreamReset {
+            text: "first half ".to_string(),
+            thinking: String::new(),
+        });
+        state.apply_app(AppEvent::Delta("third".to_string()));
+        let message = state.messages.last().expect("assistant message kept");
+        assert_eq!(
+            message.parts,
+            vec![Part::Text("first half third".to_string())]
+        );
     }
 
     #[test]

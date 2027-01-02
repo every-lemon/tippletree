@@ -2368,8 +2368,11 @@ impl Server {
                     json!({"sessionId": session_id, "text": text}),
                 );
             }
-            AgentEvent::StreamReset => {
-                self.send_notification("message/reset", json!({"sessionId": session_id}));
+            AgentEvent::StreamReset { text, thinking } => {
+                self.send_notification(
+                    "message/reset",
+                    json!({"sessionId": session_id, "text": text, "thinking": thinking}),
+                );
             }
             AgentEvent::ToolStart { id, name, input } => {
                 self.send_notification(

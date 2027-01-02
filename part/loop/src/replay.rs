@@ -481,7 +481,10 @@ pub fn transcript_text(events: &[AgentEvent]) -> String {
     for event in events {
         match event {
             AgentEvent::TextDelta { text } => out.push_str(text),
-            AgentEvent::StreamReset => out.truncate(text_start),
+            AgentEvent::StreamReset { text, .. } => {
+                out.truncate(text_start);
+                out.push_str(text);
+            }
             AgentEvent::ToolOutput { content, .. } => {
                 out.push_str(content);
                 out.push('\n');

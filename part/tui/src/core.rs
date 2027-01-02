@@ -592,7 +592,9 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
         AgentEvent::TurnStarted { .. } => Vec::new(),
         AgentEvent::TextDelta { text } => vec![AppEvent::Delta(text)],
         AgentEvent::ReasoningDelta { text } => vec![AppEvent::ReasoningDelta(text)],
-        AgentEvent::StreamReset => vec![AppEvent::StreamReset],
+        AgentEvent::StreamReset { text, thinking } => {
+            vec![AppEvent::StreamReset { text, thinking }]
+        }
         AgentEvent::ToolStart { name, input, .. } => vec![AppEvent::ToolCallStarted {
             name,
             summary: compact_value(&input, 80),
@@ -807,7 +809,7 @@ fn subagent_text(event: &AgentEvent) -> String {
         | AgentEvent::SecondOpinionWarning { .. } => String::new(),
         AgentEvent::TodoUpdated { .. }
         | AgentEvent::ModelFallback { .. }
-        | AgentEvent::StreamReset
+        | AgentEvent::StreamReset { .. }
         | AgentEvent::AutoContinue { .. }
         | AgentEvent::BudgetWarning { .. }
         | AgentEvent::BudgetExceeded { .. }
