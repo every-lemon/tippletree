@@ -1706,7 +1706,7 @@ async fn stream_task_sse(
                         let Some(task) = bridge.task(task_id) else {
                             break;
                         };
-                        let Some(session_id) = task.session_id else {
+                        let Some(session_id) = task.session_id.clone() else {
                             continue;
                         };
                         if event_session_id(&record) != Some(session_id.as_str()) {
