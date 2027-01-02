@@ -89,3 +89,50 @@ fn jobs_cli_lists_shows_attaches_and_kills() {
     assert!(attach_text.contains("exited"), "attach: {attach_text}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn jobs_cli_wait_reports_completion_and_timeout() {
+    let root = temp_root("wait");
+    let work = root.join("work");
+    let jobs_dir = root.join("state").join("tippletree").join("jobs");
+    let registry = JobRegistry::new(&jobs_dir);
+
+    let quick = registry.start("echo wait-done", &work).unwrap();
+    let waited = run_tipple(&root, &["jobs", "wait", &quick.id, "--timeout", "10"]);
+    assert!(waited.status.success());
+    let text = String::from_utf8_lossy(&waited.stdout);
+    assert!(text.contains(&quick.id), "wait: {text}");
+    assert!(text.contains("exited (code 0)"), "wait: {text}");
+
+    let slow = registry.start("sleep 30", &work).unwrap();
+    let timed_out = run_tipple(&root, &["jobs", "wait", &slow.id, "--timeout", "0"]);
+    assert_eq!(timed_out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&timed_out.stdout);
+    assert!(text.contains("still running"), "wait: {text}");
+    assert!(String::from_utf8_lossy(&timed_out.stderr).contains("did not finish"));
+    assert_eq!(
+        registry.get(&slow.id).unwrap().unwrap().status,
+        JobStatus::Running
+    );
+
+    let json = run_tipple(
+        &root,
+        &["jobs", "wait", &slow.id, "--timeout", "0", "--json"],
+    );
+    assert_eq!(json.status.code(), Some(1));
+    let payload: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(payload["id"], slow.id);
+    assert_eq!(payload["status"], "running");
+    assert_eq!(payload["running"], true);
+
+    registry.kill(&slow.id).unwrap();
+    let failed = registry.start("exit 4", &work).unwrap();
+    let waited_failed = run_tipple(&root, &["jobs", "wait", &failed.id, "--timeout", "10"]);
+    assert_eq!(waited_failed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&waited_failed.stdout).contains("exited (code 4)"));
+
+    let missing = run_tipple(&root, &["jobs", "wait", "job-missing", "--timeout", "1"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no background job"));
+    let _ = fs::remove_dir_all(&root);
+}
