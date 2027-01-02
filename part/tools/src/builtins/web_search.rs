@@ -104,12 +104,20 @@ impl WebSearchTool {
         builder: reqwest::RequestBuilder,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let response = tokio::time::timeout(timeout, builder.send())
-            .await
-            .map_err(|_| "web search request timed out".to_string())?
-            .map_err(|err| format!("web search request failed: {err}"))?;
-        let status = response.status();
-        let text = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
+        let (status, text) = match tokio::time::timeout(timeout, async {
+            let response = builder
+                .send()
+                .await
+                .map_err(|err| format!("web search request failed: {err}"))?;
+            let status = response.status();
+            let text = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
+            Ok::<(reqwest::StatusCode, String), String>((status, text))
+        })
+        .await
+        {
+            Ok(result) => result?,
+            Err(_) => return Err("web search request timed out".to_string()),
+        };
         if !status.is_success() {
             return Err(format!(
                 "web search returned status {}: {}",
@@ -208,19 +216,24 @@ impl WebSearchTool {
             .unwrap_or_else(|| "https://html.duckduckgo.com/html/".to_string());
         let separator = if base.ends_with('/') { "?" } else { "/?" };
         let url = format!("{base}{separator}q={}", percent_encode(query));
-        let response = tokio::time::timeout(
-            timeout,
-            self.client
+        let (status, html) = match tokio::time::timeout(timeout, async {
+            let response = self
+                .client
                 .get(url)
                 .header("accept", "text/html")
                 .header("user-agent", "tipple/0.0.1")
-                .send(),
-        )
+                .send()
+                .await
+                .map_err(|err| format!("web search request failed: {err}"))?;
+            let status = response.status();
+            let html = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
+            Ok::<(reqwest::StatusCode, String), String>((status, html))
+        })
         .await
-        .map_err(|_| "web search request timed out".to_string())?
-        .map_err(|err| format!("web search request failed: {err}"))?;
-        let status = response.status();
-        let html = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
+        {
+            Ok(result) => result?,
+            Err(_) => return Err("web search request timed out".to_string()),
+        };
         if !status.is_success() {
             return Err(format!(
                 "web search returned status {}: {}",
@@ -601,6 +614,35 @@ mod tests {
         let response = reqwest::Client::new().get(url).send().await.unwrap();
         let error = read_text_capped(response, 1024).await.unwrap_err();
         assert!(error.contains("too large"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn stalled_response_body_times_out() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n")
+                    .await;
+                let _ = stream.flush().await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+        let config = WebSearchConfig {
+            provider: "searxng".to_string(),
+            base_url: Some(format!("http://{address}")),
+            timeout_ms: 200,
+            ..WebSearchConfig::default()
+        };
+        let tool = WebSearchTool::new(config);
+        let ctx = ToolContext::new(".");
+        let output = tool.execute(json!({"query": "rust"}), &ctx).await.unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("timed out"), "{}", output.content);
+        server.abort();
     }
 
     #[tokio::test]

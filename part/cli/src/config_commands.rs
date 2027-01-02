@@ -290,6 +290,19 @@ pub fn validate_config(
                 "concurrency limit must be at least 1, got 0",
             ));
         }
+        if let Some(base_url) = provider
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if let Err(err) = tipple_provider::validate_base_url(base_url) {
+                issues.push(ConfigIssue::error(
+                    format!("providers.{name}.base_url"),
+                    err,
+                ));
+            }
+        }
     }
 
     for name in config.providers.keys() {
@@ -1739,6 +1752,41 @@ mod tests {
         );
         assert!(joined.contains("error: providers.anthropic.max_concurrent:"));
         assert!(has_errors(&issues));
+    }
+
+    #[test]
+    fn validation_rejects_invalid_provider_base_urls() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "openai".to_string(),
+            tipple_config::ProviderConfig {
+                base_url: Some("not a url".to_string()),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: providers.openai.base_url: invalid base_url"),
+            "{joined}"
+        );
+        config.providers.get_mut("openai").unwrap().base_url =
+            Some("http://localhost:11434/v1".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .all(|issue| issue.key != "providers.openai.base_url"));
+        config.providers.get_mut("openai").unwrap().base_url =
+            Some("ftp://example.com".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.key == "providers.openai.base_url"
+                && issue.message.contains("http or https")));
     }
 
     #[test]
