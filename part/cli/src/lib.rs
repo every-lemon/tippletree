@@ -8934,6 +8934,8 @@ fn usage_totals_json(totals: &tipple_tui::usage::UsageTotalsView) -> serde_json:
         "cost_usd": totals.cost_micros as f64 / 1_000_000.0,
         "input_tokens": totals.input_tokens,
         "output_tokens": totals.output_tokens,
+        "cache_creation_input_tokens": totals.cache_creation_input_tokens,
+        "cache_read_input_tokens": totals.cache_read_input_tokens,
         "requests": totals.requests,
     })
 }
@@ -12290,6 +12292,8 @@ mod tests {
             cost_micros: 1_250_000,
             input_tokens: 100,
             output_tokens: 50,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
             requests: 3,
         };
         let view = UsageView {
@@ -12298,6 +12302,8 @@ mod tests {
                 cost_micros: 1_000_000,
                 input_tokens: 80,
                 output_tokens: 40,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
                 requests: 2,
             },
             last_days: vec![UsageDayView {
@@ -12306,6 +12312,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 2,
                 },
             }],
@@ -12317,6 +12325,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 2,
                 },
                 turns: vec![tipple_tui::usage::UsageTurnView {
@@ -12348,6 +12358,32 @@ mod tests {
         assert_eq!(json["session"]["cost_usd"], 1.0);
         assert_eq!(json["session"]["turns"][0]["turn"], 1);
         assert_eq!(json["session"]["turns"][0]["tokens"], 120);
+    }
+
+    #[test]
+    fn usage_json_reports_cache_tokens() {
+        use tipple_tui::usage::{UsageTotalsView, UsageView};
+        let totals = UsageTotalsView {
+            cost_micros: 1_000_000,
+            input_tokens: 10,
+            output_tokens: 5,
+            cache_creation_input_tokens: 3,
+            cache_read_input_tokens: 7,
+            requests: 1,
+        };
+        let view = UsageView {
+            total: totals.clone(),
+            today: totals,
+            last_days: Vec::new(),
+            by_model: Vec::new(),
+            by_provider: Vec::new(),
+            session: None,
+        };
+        let json: serde_json::Value =
+            serde_json::from_str(&format_usage_json(&view, 7)).expect("usage json");
+        assert_eq!(json["total"]["cache_creation_input_tokens"], 3);
+        assert_eq!(json["total"]["cache_read_input_tokens"], 7);
+        assert_eq!(json["today"]["cache_read_input_tokens"], 7);
     }
 
     #[test]

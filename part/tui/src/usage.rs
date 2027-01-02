@@ -9,6 +9,8 @@ pub struct UsageTotalsView {
     pub cost_micros: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub cache_creation_input_tokens: u64,
+    pub cache_read_input_tokens: u64,
     pub requests: u64,
 }
 
@@ -18,6 +20,8 @@ impl UsageTotalsView {
             cost_micros: micros(totals.cost_usd),
             input_tokens: totals.input_tokens,
             output_tokens: totals.output_tokens,
+            cache_creation_input_tokens: totals.cache_creation_input_tokens,
+            cache_read_input_tokens: totals.cache_read_input_tokens,
             requests: totals.requests,
         }
     }
@@ -133,6 +137,8 @@ pub fn from_summary(summary: &UsageSummary) -> UsageView {
             cost_micros: micros(day.cost_usd),
             input_tokens: day.input_tokens,
             output_tokens: day.output_tokens,
+            cache_creation_input_tokens: day.cache_creation_input_tokens,
+            cache_read_input_tokens: day.cache_read_input_tokens,
             requests: day.requests,
         })
         .unwrap_or_default();
@@ -145,6 +151,8 @@ pub fn from_summary(summary: &UsageSummary) -> UsageView {
                 cost_micros: micros(day.cost_usd),
                 input_tokens: day.input_tokens,
                 output_tokens: day.output_tokens,
+                cache_creation_input_tokens: day.cache_creation_input_tokens,
+                cache_read_input_tokens: day.cache_read_input_tokens,
                 requests: day.requests,
             },
         })
@@ -271,6 +279,17 @@ mod tests {
             cache_read_input_tokens: 0,
             requests,
         }
+    }
+
+    #[test]
+    fn totals_view_keeps_cache_token_counts() {
+        let mut totals = totals(0.5, 10, 5, 1);
+        totals.cache_creation_input_tokens = 3;
+        totals.cache_read_input_tokens = 7;
+        let view = UsageTotalsView::from_totals(&totals);
+        assert_eq!(view.cache_creation_input_tokens, 3);
+        assert_eq!(view.cache_read_input_tokens, 7);
+        assert_eq!(view.tokens(), 15);
     }
 
     fn sample_summary() -> UsageSummary {
