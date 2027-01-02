@@ -2134,6 +2134,7 @@ name = "tipple-tools"
 version = "0.0.1-beta.2"
 dependencies = [
  "async-trait",
+ "flate2",
  "glob",
  "regex",
  "reqwest",

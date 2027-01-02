@@ -61,6 +61,21 @@ image limit.
 {"action": "close"}
 ```
 
+## Comparing screenshots
+
+`screenshot_compare` compares two PNG screenshots pixel by pixel. It takes
+`baseline` and `current` paths, an optional `threshold` fraction from 0 to 1
+(default 0.01) of differing pixels that is still considered a match, and an
+optional `diff_path` where a diff PNG is written with differing pixels in red.
+It succeeds when the differing fraction is at or below the threshold and
+returns an error when the images differ beyond it or have different sizes.
+Supported inputs are non-interlaced 8-bit grayscale, RGB, grayscale-alpha, and
+RGBA PNGs up to the image size limit.
+
+```json
+{"baseline": "artifacts/baseline.png", "current": "artifacts/dashboard.png", "threshold": 0.005, "diff_path": "artifacts/diff.png"}
+```
+
 ## Protocol notes
 
 The tool speaks CDP over a minimal built-in WebSocket client: it performs the

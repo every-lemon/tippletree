@@ -36,6 +36,7 @@ pub mod read_image;
 pub mod repo_map;
 pub mod runtimes;
 pub mod rust;
+pub mod screenshot_compare;
 pub mod semantic_search;
 pub mod shell;
 pub mod snapshot;
@@ -65,6 +66,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(shell::ShellTool::new()),
         Arc::new(read::ReadTool),
         Arc::new(read_image::ReadImageTool),
+        Arc::new(screenshot_compare::ScreenshotCompareTool),
         Arc::new(write::WriteTool),
         Arc::new(edit::EditTool),
         Arc::new(glob::GlobTool),

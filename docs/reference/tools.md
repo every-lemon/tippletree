@@ -74,6 +74,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `rust_fix` | ask | Run rustfmt and/or iterative cargo clippy --fix, then re-check diagnostics |
 | `rust_lsp` | allow | Query rust-analyzer diagnostics, hover, definition, or document symbols |
 | `rust_project` | allow | Detect Rust workspace root, packages, targets, and edition |
+| `screenshot_compare` | from config | Compare two PNG screenshots pixel by pixel and report whether the fraction of differing pixels exceeds a threshold, optionally writing a diff PNG |
 | `secret_scan` | allow | Scan staged changes, or given files and directories, for potential secrets before committing |
 | `semantic_search` | allow | Search code by meaning with a local chunk index (embeddings when a local model is configured, otherwise a deterministic token and symbol ranking) |
 | `shell` | from config | Run a shell command in the working directory; persistent mode keeps cwd, env, and shell state between calls |
