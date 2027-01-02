@@ -186,6 +186,16 @@ impl Tool for AstEditTool {
                     .and_then(Value::as_str)
                     .filter(|value| !value.trim().is_empty())
                     .ok_or_else(|| ToolError::InvalidArgs("to is required".to_string()))?;
+                if !ast::valid_identifier(from.trim()) {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "from `{from}` is not a valid identifier"
+                    )));
+                }
+                if !ast::valid_identifier(to.trim()) {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "to `{to}` is not a valid identifier"
+                    )));
+                }
                 let path = match input.get("path").and_then(Value::as_str) {
                     Some(path) => Some(resolve_path(ctx, path, tipple_sandbox::PathMode::Read)?),
                     None => None,
@@ -286,8 +296,9 @@ mod tests {
         }
     }
 
-    fn search_workspace() -> (PathBuf, ToolContext) {
-        let root = std::env::temp_dir().join(format!("tipple-ast-search-{}", std::process::id()));
+    fn search_workspace(name: &str) -> (PathBuf, ToolContext) {
+        let root =
+            std::env::temp_dir().join(format!("tipple-ast-search-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/lib.rs"), "fn hello() { let value = 1; }\n").unwrap();
@@ -297,7 +308,7 @@ mod tests {
 
     #[tokio::test]
     async fn ast_search_finds_matches_in_the_workspace() {
-        let (root, ctx) = search_workspace();
+        let (root, ctx) = search_workspace("finds-matches");
         let output = (&AstSearchTool as &dyn Tool)
             .execute(json!({"query": "(identifier) @id", "path": "src"}), &ctx)
             .await
@@ -315,7 +326,7 @@ mod tests {
 
     #[tokio::test]
     async fn ast_search_reports_query_errors_without_failing() {
-        let (root, ctx) = search_workspace();
+        let (root, ctx) = search_workspace("query-errors");
         let output = (&AstSearchTool as &dyn Tool)
             .execute(json!({"query": "((((", "path": "src"}), &ctx)
             .await

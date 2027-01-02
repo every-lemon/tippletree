@@ -15,7 +15,7 @@ tipple serve --web --port 8787 --token "$TIPPLE_TOKEN"
 The first line on stderr is the browser URL:
 
 ```text
-TippleTree Web UI: http://127.0.0.1:8787/ui?token=...
+Tipple Web UI: http://127.0.0.1:8787/ui?token=...
 ```
 
 Use `--port 0` to pick a free port and `--host 127.0.0.1` (the default) to stay

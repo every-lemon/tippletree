@@ -300,7 +300,7 @@ pub fn session_pdf_lines(state: &SessionState) -> Vec<PdfLine> {
 pub fn render_transcript_pdf(state: &TuiState) -> Vec<u8> {
     let title = state
         .session_title()
-        .unwrap_or_else(|| "TippleTree transcript".to_string());
+        .unwrap_or_else(|| "Tipple transcript".to_string());
     render_pdf(&title, &transcript_pdf_lines(state))
 }
 

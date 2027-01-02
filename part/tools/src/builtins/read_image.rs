@@ -57,7 +57,8 @@ impl Tool for ReadImageTool {
                 ),
             ));
         }
-        let bytes = fs::read(&full_path).map_err(|err| ToolError::Io(err.to_string()))?;
+        let bytes = tipple_sandbox::read_file_no_follow(&full_path)
+            .map_err(|err| ToolError::Io(err.to_string()))?;
         let image = match ImageContent::from_file(path, &bytes, MAX_IMAGE_BYTES) {
             Ok(image) => image,
             Err(message) => {

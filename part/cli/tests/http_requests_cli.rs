@@ -184,6 +184,51 @@ fn http_run_refuses_loopback_and_link_local_targets_without_opt_in() {
 }
 
 #[test]
+fn http_run_allows_redirects_to_private_hosts_with_the_opt_in() {
+    use std::collections::BTreeMap;
+    use tipple_tools::http_mock::{MockRoute, MockServer};
+
+    let root = temp_root("private-redirect");
+    let work = root.join("work");
+    let server = MockServer::start(vec![
+        MockRoute {
+            method: "GET".to_string(),
+            path: "/start".to_string(),
+            status: 302,
+            headers: BTreeMap::from([("Location".to_string(), "/final".to_string())]),
+            body: String::new(),
+        },
+        MockRoute {
+            method: "GET".to_string(),
+            path: "/final".to_string(),
+            status: 200,
+            headers: BTreeMap::new(),
+            body: "arrived".to_string(),
+        },
+    ])
+    .unwrap();
+    fs::write(
+        work.join(".tippletree")
+            .join("http-requests")
+            .join("api.toml"),
+        format!(
+            "[hop]\nurl = \"{{{{base}}}}/start\"\nfollow_redirects = true\nparams = {{ base = \"{}\" }}\n",
+            server.base_url()
+        ),
+    )
+    .unwrap();
+
+    let run = run_tipple(&root, &work, &["http", "run", "hop", "--allow-private"]);
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{stderr}");
+    assert!(stdout.contains("HTTP 200"), "{stdout}");
+    assert!(stdout.contains("arrived"), "{stdout}");
+    let paths: Vec<String> = server.records().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, vec!["/start".to_string(), "/final".to_string()]);
+}
+
+#[test]
 fn http_list_finds_project_requests_from_a_subdirectory() {
     let root = temp_root("nested");
     let work = root.join("work");

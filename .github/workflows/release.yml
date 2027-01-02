@@ -361,9 +361,9 @@ jobs:
             arch="${pair%%:*}"
             target="${pair##*:}"
             tar -xzf "archives/linux-${target}/tipple-linux-${target}.tar.gz" -C dist tipple
-            NFPM_ARCH="$arch" NFPM_VERSION="$pkg_version" "$nfpm" package --config packaging/nfpm.yaml --packager deb --target "dist/tipple_${pkg_version}_${arch}.deb"
-            NFPM_ARCH="$arch" NFPM_VERSION="$pkg_version" "$nfpm" package --config packaging/nfpm.yaml --packager rpm --target "dist/tipple-${pkg_version}.${target}.rpm"
-            ( cd dist && sha256sum "tipple_${pkg_version}_${arch}.deb" > "tipple_${pkg_version}_${arch}.deb.sha256" && sha256sum "tipple-${pkg_version}.${target}.rpm" > "tipple-${pkg_version}.${target}.rpm.sha256" )
+            NFPM_ARCH="$arch" NFPM_VERSION="$pkg_version" "$nfpm" package --config packaging/nfpm.yaml --packager deb --target "dist/tipple_${version}_${arch}.deb"
+            NFPM_ARCH="$arch" NFPM_VERSION="$pkg_version" "$nfpm" package --config packaging/nfpm.yaml --packager rpm --target "dist/tipple-${version}.${target}.rpm"
+            ( cd dist && sha256sum "tipple_${version}_${arch}.deb" > "tipple_${version}_${arch}.deb.sha256" && sha256sum "tipple-${version}.${target}.rpm" > "tipple-${version}.${target}.rpm.sha256" )
           done
           ls -l dist/*.deb dist/*.rpm
 

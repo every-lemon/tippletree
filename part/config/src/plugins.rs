@@ -187,6 +187,7 @@ impl PluginManifest {
             let Ok(script) = resolve_within(plugin_dir, "hook command", &hook.command) else {
                 continue;
             };
+            let script = absolute_path(script);
             if !script.is_file() {
                 continue;
             }
@@ -204,6 +205,16 @@ impl PluginManifest {
             });
         }
         entries
+    }
+}
+
+fn absolute_path(path: PathBuf) -> PathBuf {
+    if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&path))
+            .unwrap_or(path)
     }
 }
 
@@ -251,6 +262,21 @@ impl InstallRegistry {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
+    pub fn load_checked(config_dir: &Path) -> Result<Self, String> {
+        let path = Self::path(config_dir);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) => return Err(format!("cannot read {}: {err}", path.display())),
+        };
+        serde_json::from_str(&text).map_err(|err| {
+            format!(
+                "cannot parse {}: {err}; fix or delete the registry file to continue",
+                path.display()
+            )
+        })
+    }
+
     pub fn save(&self, config_dir: &Path) -> Result<(), String> {
         fs::create_dir_all(config_dir)
             .map_err(|err| format!("cannot create {}: {err}", config_dir.display()))?;
@@ -286,6 +312,7 @@ pub fn plugin_tool_specs(config_dir: &Path) -> Vec<PluginToolSpec> {
             let Ok(wasm_path) = resolve_within(&plugin_dir, "wasm", &tool.wasm) else {
                 continue;
             };
+            let wasm_path = absolute_path(wasm_path);
             if !wasm_path.is_file() {
                 continue;
             }
@@ -411,6 +438,66 @@ mod tests {
     }
 
     #[test]
+    fn relative_plugin_dir_still_yields_absolute_wasm_paths() {
+        let name = format!(".tipple-plugin-tool-path-{}", std::process::id());
+        let config_dir = PathBuf::from(name);
+        let absolute_dir = std::env::current_dir().unwrap().join(&config_dir);
+        let _ = fs::remove_dir_all(&absolute_dir);
+        let plugin_dir = absolute_dir.join(PLUGINS_DIR).join("kit");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        fs::write(
+            plugin_dir.join(MANIFEST_FILE),
+            "name = \"kit\"\nversion = \"1.0.0\"\n[[tools]]\nname = \"echo_wasm\"\ndescription = \"echo\"\nwasm = \"tool.wasm\"\n",
+        )
+        .unwrap();
+        fs::write(plugin_dir.join("tool.wasm"), b"wasm").unwrap();
+        let mut registry = InstallRegistry::default();
+        registry.plugins.insert(
+            "kit".to_string(),
+            InstalledPlugin {
+                source: "https://example.invalid/kit.git".to_string(),
+                commit: "abc123".to_string(),
+                enabled: true,
+                git_ref: None,
+                version: "1.0.0".to_string(),
+            },
+        );
+        registry.save(&config_dir).unwrap();
+        let specs = plugin_tool_specs(&config_dir);
+        assert_eq!(specs.len(), 1);
+        assert!(specs[0].wasm_path.is_absolute());
+        assert_eq!(specs[0].wasm_path, plugin_dir.join("tool.wasm"));
+        let _ = fs::remove_dir_all(&absolute_dir);
+    }
+
+    #[test]
+    fn relative_plugin_dir_still_yields_absolute_hook_commands() {
+        let name = format!(".tipple-plugin-hook-path-{}", std::process::id());
+        let plugin_dir = PathBuf::from(name);
+        let absolute_dir = std::env::current_dir().unwrap().join(&plugin_dir);
+        let _ = fs::remove_dir_all(&absolute_dir);
+        fs::create_dir_all(absolute_dir.join("hooks")).unwrap();
+        fs::write(
+            absolute_dir.join(MANIFEST_FILE),
+            "name = \"kit\"\nversion = \"1.0.0\"\n[[hooks]]\nevent = \"agent_stop\"\ncommand = \"hooks/stop.sh\"\n",
+        )
+        .unwrap();
+        fs::write(absolute_dir.join("hooks").join("stop.sh"), "#!/bin/sh\n").unwrap();
+        let manifest = PluginManifest::load(&plugin_dir).unwrap();
+        let entries = manifest.hook_entries(&plugin_dir);
+        assert_eq!(entries.len(), 1);
+        let expected = absolute_dir.join("hooks").join("stop.sh");
+        assert!(
+            entries[0]
+                .command
+                .contains(expected.to_string_lossy().as_ref()),
+            "{}",
+            entries[0].command
+        );
+        let _ = fs::remove_dir_all(&absolute_dir);
+    }
+
+    #[test]
     fn rejects_unsafe_manifest_values() {
         assert!(PluginManifest::parse("name = \"../evil\"\nversion = \"1.0.0\"\n").is_err());
         assert!(PluginManifest::parse("name = \" padded \"\nversion = \"1.0.0\"\n").is_err());
@@ -465,6 +552,29 @@ mod tests {
         disabled.plugins.get_mut("kit").unwrap().enabled = false;
         disabled.save(&cfg).unwrap();
         assert!(plugin_hooks(&cfg).is_empty());
+    }
+
+    #[test]
+    fn checked_registry_load_reports_a_corrupt_file() {
+        let dir = TempDir::new("registry-corrupt");
+        let cfg = dir.path.join("config");
+        assert!(InstallRegistry::load_checked(&cfg)
+            .unwrap()
+            .plugins
+            .is_empty());
+
+        fs::create_dir_all(&cfg).unwrap();
+        fs::write(InstallRegistry::path(&cfg), "{\"plugins\": {").unwrap();
+        let error = InstallRegistry::load_checked(&cfg).err().unwrap();
+        assert!(error.contains("cannot parse"), "{error}");
+        assert!(error.contains("installed.json"), "{error}");
+        assert!(InstallRegistry::load(&cfg).plugins.is_empty());
+
+        InstallRegistry::default().save(&cfg).unwrap();
+        assert!(InstallRegistry::load_checked(&cfg)
+            .unwrap()
+            .plugins
+            .is_empty());
     }
 
     #[test]

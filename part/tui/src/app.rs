@@ -404,7 +404,7 @@ pub fn osc_notify_sequence(text: &str) -> String {
             }
         })
         .collect();
-    format!("\x1b]777;notify;TippleTree;{clean}\x07")
+    format!("\x1b]777;notify;Tipple;{clean}\x07")
 }
 
 pub fn run_notify_command(command: &str, text: &str) {
@@ -417,7 +417,7 @@ pub fn run_notify_command(command: &str, text: &str) {
         let _ = std::process::Command::new("sh")
             .arg("-c")
             .arg(command)
-            .env("TIPPLETREE_NOTIFY_TITLE", "TippleTree")
+            .env("TIPPLETREE_NOTIFY_TITLE", "Tipple")
             .env("TIPPLETREE_NOTIFY_BODY", text)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -975,7 +975,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(written, "TippleTree|done; $(touch pwned)");
+        assert_eq!(written, "Tipple|done; $(touch pwned)");
         assert!(!dir.join("pwned").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -983,13 +983,13 @@ mod tests {
     #[test]
     fn osc_sequences_are_terminal_safe() {
         assert_eq!(
-            osc_title_sequence("TippleTree · demo"),
-            "\x1b]2;TippleTree · demo\x07"
+            osc_title_sequence("Tipple · demo"),
+            "\x1b]2;Tipple · demo\x07"
         );
         assert_eq!(osc_title_sequence("bad\x07title"), "\x1b]2;badtitle\x07");
         assert_eq!(
             osc_notify_sequence("done; now"),
-            "\x1b]777;notify;TippleTree;done  now\x07"
+            "\x1b]777;notify;Tipple;done  now\x07"
         );
     }
 }

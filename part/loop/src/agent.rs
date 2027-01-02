@@ -2797,6 +2797,19 @@ async fn wait_backoff(cancel: &Cancellation, delay_ms: u64) -> bool {
     }
 }
 
+fn hook_message_content(message: &Message) -> String {
+    message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            Content::Text { text } => Some(text.as_str()),
+            Content::ToolResult { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn hook_recent_context(messages: &[Message]) -> Value {
     let recent: Vec<Value> = messages
         .iter()
@@ -2812,7 +2825,7 @@ fn hook_recent_context(messages: &[Message]) -> Value {
                 Role::Assistant => "assistant",
                 Role::Tool => "tool",
             };
-            let text = message.text();
+            let text = hook_message_content(message);
             let snippet: String = text.chars().take(400).collect();
             json!({"role": role, "content": snippet})
         })
@@ -3249,6 +3262,29 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.role == Role::Tool));
+    }
+
+    #[test]
+    fn hook_recent_context_includes_tool_result_content() {
+        let messages = vec![
+            Message::user("inspect"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "ls"}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_1", "file.txt", false)],
+            ),
+        ];
+        let context = hook_recent_context(&messages);
+        let last = context.as_array().expect("array").last().expect("entry");
+        assert_eq!(last["role"], "tool");
+        assert_eq!(last["content"], "file.txt");
     }
 
     #[tokio::test]

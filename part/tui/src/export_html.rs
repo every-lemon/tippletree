@@ -354,7 +354,7 @@ fn message_html(message: &Message) -> String {
 
 fn page_shell(theme: &Theme, title: &str, meta: &str, body: &str, footer: &str) -> String {
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>TippleTree — {}</title>\n<style>{}</style>\n</head>\n<body>\n<header><h1>TippleTree</h1><div class=\"meta\">{}</div></header>\n<main>\n{}\n</main>\n<footer>{}</footer>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Tipple — {}</title>\n<style>{}</style>\n</head>\n<body>\n<header><h1>Tipple</h1><div class=\"meta\">{}</div></header>\n<main>\n{}\n</main>\n<footer>{}</footer>\n</body>\n</html>\n",
         escape_html(title),
         style_sheet(theme),
         meta,
@@ -538,7 +538,7 @@ mod tests {
         state.cost_micros = 1250;
         let html = render_transcript_html(&state, &state.theme);
         assert!(html.starts_with("<!DOCTYPE html>"));
-        assert!(html.contains("<header><h1>TippleTree</h1>"));
+        assert!(html.contains("<header><h1>Tipple</h1>"));
         assert!(html.contains("<details class=\"reasoning\">"));
         assert!(html.contains("tool-card"));
         assert!(html.contains("tool-status ok"));
@@ -606,7 +606,7 @@ mod tests {
             cost_usd: Some(0.0005),
         };
         let html = render_session_html(&state, &theme);
-        assert!(html.contains("TippleTree"));
+        assert!(html.contains("Tipple"));
         assert!(html.contains("Fix &lt;bug&gt;"));
         assert!(html.contains("run &lt;cmd&gt;"));
         assert!(html.contains("output &lt;err&gt;"));

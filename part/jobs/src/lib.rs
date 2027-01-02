@@ -216,7 +216,13 @@ impl JobRegistry {
                 Ok(())
             });
         }
-        let mut child = builder.spawn()?;
+        let mut child = match builder.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                let _ = fs::remove_file(&log_path);
+                return Err(err.into());
+            }
+        };
         let pid = child.id();
         std::thread::spawn(move || {
             let _ = child.wait();
@@ -599,6 +605,27 @@ mod tests {
             assert!(valid_id(&id), "{id}");
             assert!(seen.insert(id.clone()), "duplicate job id {id}");
         }
+    }
+
+    #[test]
+    fn failed_start_leaves_no_log_file() {
+        let (_root, registry) = registry("failed-start");
+        let missing = std::env::temp_dir().join(format!(
+            "tipple-jobs-missing-cwd-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let err = registry.start("echo hi", &missing).unwrap_err();
+        assert!(matches!(err, JobError::Io(_)), "{err}");
+        let leftovers: Vec<String> = match fs::read_dir(registry.root()) {
+            Ok(entries) => entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
+        assert!(registry.list().unwrap().is_empty());
     }
 
     #[test]

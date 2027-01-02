@@ -293,7 +293,7 @@ enum PlannedFile {
     },
 }
 
-fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolError> {
+fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<PlannedFile, ToolError> {
     match (&file.old_path, &file.new_path) {
         (None, Some(new_path)) => {
             let resolved = ctx.check_path(new_path, PathMode::Write)?;
@@ -306,7 +306,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolErr
         }
         (Some(old_path), None) => {
             let resolved = ctx.check_path(old_path, PathMode::Write)?;
-            let original = fs::read_to_string(&resolved).map_err(|err| {
+            let original = tipple_sandbox::read_to_string_no_follow(&resolved).map_err(|err| {
                 if err.kind() == std::io::ErrorKind::NotFound {
                     ToolError::NotFound(format!("file not found: {old_path}"))
                 } else {
@@ -322,13 +322,19 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolErr
         (Some(old_path), Some(new_path)) => {
             let old_resolved = ctx.check_path(old_path, PathMode::Write)?;
             let new_resolved = ctx.check_path(new_path, PathMode::Write)?;
-            let original = fs::read_to_string(&old_resolved).map_err(|err| {
-                if err.kind() == std::io::ErrorKind::NotFound {
-                    ToolError::NotFound(format!("file not found: {old_path}"))
-                } else {
-                    ToolError::Io(err.to_string())
-                }
-            })?;
+            if old_resolved != new_resolved && new_resolved.exists() && !force {
+                return Err(ToolError::Other(format!(
+                    "{new_path}: file already exists (rename target)"
+                )));
+            }
+            let original =
+                tipple_sandbox::read_to_string_no_follow(&old_resolved).map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        ToolError::NotFound(format!("file not found: {old_path}"))
+                    } else {
+                        ToolError::Io(err.to_string())
+                    }
+                })?;
             let content =
                 apply_hunks(&original, &file.hunks, false).map_err(ToolError::InvalidArgs)?;
             Ok(PlannedFile::Update {
@@ -489,7 +495,7 @@ impl Tool for ApplyPatchTool {
         }
         let mut planned = Vec::new();
         for file in &files {
-            planned.push(plan_file(file, ctx)?);
+            planned.push(plan_file(file, ctx, force)?);
         }
         let mut summary = Vec::new();
         let mut applied: Vec<&PlannedFile> = Vec::new();
@@ -836,6 +842,43 @@ mod tests {
             .unwrap();
         assert!(!forced.is_error);
         assert_eq!(fs::read_to_string(&file).unwrap(), "changed\nworld\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn renaming_onto_an_existing_file_is_refused_without_force() {
+        let dir = temp_dir("rename-existing");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool.execute(json!({"patch": patch}), &ctx).await;
+        match error {
+            Err(ToolError::Other(message)) => {
+                assert!(message.contains("new.txt"), "{message}");
+                assert!(message.contains("already exists"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        let forced = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!forced.is_error, "{}", forced.content);
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "alpha\ngamma\n"
+        );
+        assert!(!dir.join("old.txt").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

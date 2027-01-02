@@ -78,7 +78,9 @@ tipple perf sample --iterations 50 --top 5
 
 `--top <n>` (default 8) caps how many functions are printed, and `--json`
 prints the mode (`perf` or `timing-wrapper`), the fallback reason when there is
-one, the wrapped command's wall time, and the ranked functions.
+one, the wrapped command's wall time, and the ranked functions. When the
+wrapped command exits non-zero, `tipple perf sample` exits with its status in
+both text and JSON modes.
 
 See [commands.md](commands.md) for the full flag list and
 [bench.md](bench.md) for `tipple bench`, which scores model routes instead.
