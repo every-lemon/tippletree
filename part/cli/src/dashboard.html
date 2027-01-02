@@ -93,6 +93,11 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
       <h2>Recent activity</h2>
       <ul id="activity"></ul>
     </section>
+    <section class="panel">
+      <h2>Merge queue</h2>
+      <div id="swarm-summary" class="detail"></div>
+      <ul id="swarm-items"></ul>
+    </section>
   </div>
   <section class="panel">
     <h2>Sessions</h2>
@@ -305,6 +310,38 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
     if (tasks) renderTasks(tasks);
     renderActivity(activity);
     renderSessions(dashboard);
+    loadSwarm().catch(function () {});
+  }
+  async function loadSwarm() {
+    var summary = document.getElementById("swarm-summary");
+    var list = document.getElementById("swarm-items");
+    if (!summary || !list) return;
+    var response = await fetch("/api/swarm/queue", { credentials: "same-origin" });
+    if (!response.ok) {
+      summary.textContent = "Queue unavailable";
+      list.textContent = "";
+      return;
+    }
+    var payload = await response.json();
+    var counts = payload.counts || {};
+    summary.textContent = "depth " + (payload.depth || 0)
+      + " · " + (payload.total || 0) + " item(s)"
+      + " · merged " + (counts.merged || 0)
+      + " · failed " + (counts.failed || 0)
+      + " · cancelled " + (counts.cancelled || 0);
+    list.textContent = "";
+    var items = payload.items || [];
+    if (!items.length) {
+      list.appendChild(el("li", "queue is empty", "detail"));
+      return;
+    }
+    items.forEach(function (item) {
+      var line = item.id + " [" + item.status + "] " + item.branch
+        + (item.task_id ? " · task " + item.task_id : "")
+        + (item.owner ? " · " + item.owner : "")
+        + (item.error ? " · " + item.error : "");
+      list.appendChild(el("li", line));
+    });
   }
   document.getElementById("refresh").addEventListener("click", function () { load(); });
   document.getElementById("spend-window").addEventListener("change", function () { load(); });
