@@ -22,15 +22,11 @@ pub struct WebSearchResult {
 
 pub struct WebSearchTool {
     config: WebSearchConfig,
-    client: reqwest::Client,
 }
 
 impl WebSearchTool {
     pub fn new(config: WebSearchConfig) -> Self {
-        Self {
-            config,
-            client: reqwest::Client::new(),
-        }
+        Self { config }
     }
 
     fn provider(&self) -> String {
@@ -86,17 +82,45 @@ impl WebSearchTool {
             .map(|value| value.trim_end_matches('/').to_string())
     }
 
-    async fn search(&self, query: &str, limit: usize) -> Result<Vec<WebSearchResult>, String> {
+    async fn search(
+        &self,
+        client: &reqwest::Client,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<WebSearchResult>, String> {
         let provider = self.provider();
         let timeout = Duration::from_millis(self.config.timeout_ms.max(1));
         let results = match provider.as_str() {
-            "brave" => self.search_brave(query, limit, timeout).await?,
-            "tavily" => self.search_tavily(query, limit, timeout).await?,
-            "searxng" => self.search_searxng(query, limit, timeout).await?,
-            "duckduckgo" => self.search_duckduckgo(query, limit, timeout).await?,
+            "brave" => self.search_brave(client, query, limit, timeout).await?,
+            "tavily" => self.search_tavily(client, query, limit, timeout).await?,
+            "searxng" => self.search_searxng(client, query, limit, timeout).await?,
+            "duckduckgo" => {
+                self.search_duckduckgo(client, query, limit, timeout)
+                    .await?
+            }
             other => return Err(format!("unsupported web_search provider: {other}")),
         };
         Ok(results.into_iter().take(limit).collect())
+    }
+
+    fn policy_client(&self, ctx: &ToolContext) -> Result<reqwest::Client, String> {
+        let policy = ctx
+            .sandbox
+            .as_ref()
+            .map(|sandbox| sandbox.web_policy().clone())
+            .unwrap_or_default();
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 4 {
+                    return attempt.error("too many redirects".to_string());
+                }
+                if let Err(err) = policy.check_url(attempt.url().as_str()) {
+                    return attempt.error(err.to_string());
+                }
+                attempt.follow()
+            }))
+            .build()
+            .map_err(|err| err.to_string())
     }
 
     async fn send_json(
@@ -104,12 +128,20 @@ impl WebSearchTool {
         builder: reqwest::RequestBuilder,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let response = tokio::time::timeout(timeout, builder.send())
-            .await
-            .map_err(|_| "web search request timed out".to_string())?
-            .map_err(|err| format!("web search request failed: {err}"))?;
-        let status = response.status();
-        let text = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
+        let (status, text) = match tokio::time::timeout(timeout, async {
+            let response = builder
+                .send()
+                .await
+                .map_err(|err| format!("web search request failed: {}", describe_error(err)))?;
+            let status = response.status();
+            let text = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
+            Ok::<(reqwest::StatusCode, String), String>((status, text))
+        })
+        .await
+        {
+            Ok(result) => result?,
+            Err(_) => return Err("web search request timed out".to_string()),
+        };
         if !status.is_success() {
             return Err(format!(
                 "web search returned status {}: {}",
@@ -122,6 +154,7 @@ impl WebSearchTool {
 
     async fn search_brave(
         &self,
+        client: &reqwest::Client,
         query: &str,
         limit: usize,
         timeout: Duration,
@@ -135,7 +168,7 @@ impl WebSearchTool {
         let url = format!("{base}?q={}&count={limit}", percent_encode(query));
         let value = self
             .send_json(
-                self.client
+                client
                     .get(url)
                     .header("x-subscription-token", key)
                     .header("accept", "application/json"),
@@ -152,6 +185,7 @@ impl WebSearchTool {
 
     async fn search_tavily(
         &self,
+        client: &reqwest::Client,
         query: &str,
         limit: usize,
         timeout: Duration,
@@ -165,7 +199,7 @@ impl WebSearchTool {
         let body = json!({"api_key": key, "query": query, "max_results": limit});
         let value = self
             .send_json(
-                self.client
+                client
                     .post(base)
                     .header("content-type", "application/json")
                     .json(&body),
@@ -177,6 +211,7 @@ impl WebSearchTool {
 
     async fn search_searxng(
         &self,
+        client: &reqwest::Client,
         query: &str,
         limit: usize,
         timeout: Duration,
@@ -190,7 +225,7 @@ impl WebSearchTool {
         );
         let value = self
             .send_json(
-                self.client.get(url).header("accept", "application/json"),
+                client.get(url).header("accept", "application/json"),
                 timeout,
             )
             .await?;
@@ -199,6 +234,7 @@ impl WebSearchTool {
 
     async fn search_duckduckgo(
         &self,
+        client: &reqwest::Client,
         query: &str,
         limit: usize,
         timeout: Duration,
@@ -208,19 +244,23 @@ impl WebSearchTool {
             .unwrap_or_else(|| "https://html.duckduckgo.com/html/".to_string());
         let separator = if base.ends_with('/') { "?" } else { "/?" };
         let url = format!("{base}{separator}q={}", percent_encode(query));
-        let response = tokio::time::timeout(
-            timeout,
-            self.client
+        let (status, html) = match tokio::time::timeout(timeout, async {
+            let response = client
                 .get(url)
                 .header("accept", "text/html")
                 .header("user-agent", "tipple/0.0.1")
-                .send(),
-        )
+                .send()
+                .await
+                .map_err(|err| format!("web search request failed: {}", describe_error(err)))?;
+            let status = response.status();
+            let html = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
+            Ok::<(reqwest::StatusCode, String), String>((status, html))
+        })
         .await
-        .map_err(|_| "web search request timed out".to_string())?
-        .map_err(|err| format!("web search request failed: {err}"))?;
-        let status = response.status();
-        let html = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
+        {
+            Ok(result) => result?,
+            Err(_) => return Err("web search request timed out".to_string()),
+        };
         if !status.is_success() {
             return Err(format!(
                 "web search returned status {}: {}",
@@ -231,6 +271,19 @@ impl WebSearchTool {
         let results = parse_duckduckgo(&html);
         Ok(results.into_iter().take(limit).collect())
     }
+}
+
+fn describe_error(err: reqwest::Error) -> String {
+    let mut message = err.to_string();
+    let mut source = std::error::Error::source(&err);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !message.contains(&text) {
+            message.push_str(&format!(": {text}"));
+        }
+        source = cause.source();
+    }
+    message
 }
 
 async fn read_text_capped(response: reqwest::Response, cap: usize) -> Result<String, String> {
@@ -469,7 +522,11 @@ impl Tool for WebSearchTool {
             .unwrap_or(self.config.max_results.max(1))
             .clamp(1, MAX_RESULTS_CAP);
         let provider = self.provider();
-        match self.search(query, limit).await {
+        let client = match self.policy_client(ctx) {
+            Ok(client) => client,
+            Err(message) => return Ok(ToolOutput::error(ToolKind::Other, "web_search", message)),
+        };
+        match self.search(&client, query, limit).await {
             Ok(results) => {
                 if results.is_empty() {
                     return Ok(ToolOutput::error(
@@ -601,6 +658,73 @@ mod tests {
         let response = reqwest::Client::new().get(url).send().await.unwrap();
         let error = read_text_capped(response, 1024).await.unwrap_err();
         assert!(error.contains("too large"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn stalled_response_body_times_out() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n")
+                    .await;
+                let _ = stream.flush().await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+        let config = WebSearchConfig {
+            provider: "searxng".to_string(),
+            base_url: Some(format!("http://{address}")),
+            timeout_ms: 200,
+            ..WebSearchConfig::default()
+        };
+        let tool = WebSearchTool::new(config);
+        let ctx = ToolContext::new(".");
+        let output = tool.execute(json!({"query": "rust"}), &ctx).await.unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("timed out"), "{}", output.content);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn redirect_to_host_outside_the_policy_is_refused() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let response = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/secret\r\nContent-Length: 0\r\n\r\n";
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.flush().await;
+            }
+        });
+        let config = WebSearchConfig {
+            provider: "searxng".to_string(),
+            base_url: Some(format!("http://localhost:{}", address.port())),
+            timeout_ms: 2000,
+            ..WebSearchConfig::default()
+        };
+        let tool = WebSearchTool::new(config);
+        let sandbox = std::sync::Arc::new(
+            tipple_sandbox::Sandbox::new(".").with_web_policy(
+                tipple_sandbox::WebPolicy::default()
+                    .allow_private(true)
+                    .allow_hosts(vec!["localhost".to_string()]),
+            ),
+        );
+        let ctx = ToolContext::new(".").with_sandbox(sandbox);
+        let output = tool.execute(json!({"query": "rust"}), &ctx).await.unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(
+            output.content.contains("not in the allowlist"),
+            "{}",
+            output.content
+        );
+        server.abort();
     }
 
     #[tokio::test]

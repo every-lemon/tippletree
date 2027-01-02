@@ -71,10 +71,35 @@ pub fn load_manifest(path: &Path) -> Result<RepoManifest, String> {
 }
 
 pub fn parse_manifest(text: &str, label: &str) -> Result<RepoManifest, String> {
-    let manifest: RepoManifest =
+    let mut manifest: RepoManifest =
         toml::from_str(text).map_err(|err| format!("cannot parse repo manifest {label}: {err}"))?;
+    trim_manifest(&mut manifest);
     validate_manifest(&manifest, label)?;
     Ok(manifest)
+}
+
+fn trim_manifest(manifest: &mut RepoManifest) {
+    for entry in &mut manifest.repo {
+        entry.name = entry.name.trim().to_string();
+        entry.path = entry.path.trim().to_string();
+        entry.branch = entry.branch.take().map(|value| value.trim().to_string());
+        entry.role = entry.role.take().map(|value| value.trim().to_string());
+    }
+    manifest.workspace.name = manifest
+        .workspace
+        .name
+        .take()
+        .map(|value| value.trim().to_string());
+    manifest.workspace.base = manifest
+        .workspace
+        .base
+        .take()
+        .map(|value| value.trim().to_string());
+    manifest.workspace.branch = manifest
+        .workspace
+        .branch
+        .take()
+        .map(|value| value.trim().to_string());
 }
 
 pub fn validate_manifest(manifest: &RepoManifest, label: &str) -> Result<(), String> {
@@ -247,5 +272,32 @@ branch = "feature/web-retry"
         assert_eq!(current_git_branch(&dir), None);
         assert_eq!(current_git_branch(&dir.join("missing")), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trims_padded_names_paths_and_branches() {
+        let manifest = parse_manifest(
+            "[workspace]\nbase = \" main \"\nbranch = \" feature/shared \"\n\n[[repo]]\nname = \" api \"\npath = \"  ../api  \"\nrole = \" service \"\n",
+            "test",
+        )
+        .unwrap();
+        assert_eq!(manifest.repo[0].name, "api");
+        assert_eq!(manifest.repo[0].path, "../api");
+        assert_eq!(manifest.repo[0].role.as_deref(), Some("service"));
+        assert_eq!(manifest.workspace.base.as_deref(), Some("main"));
+        assert_eq!(
+            manifest.repo[0].branch_name(&manifest.workspace),
+            Some("feature/shared")
+        );
+    }
+
+    #[test]
+    fn rejects_padded_duplicate_names() {
+        let err = parse_manifest(
+            "[[repo]]\nname = \"api\"\npath = \"../api\"\n\n[[repo]]\nname = \" api \"\npath = \"../api-two\"\n",
+            "test",
+        )
+        .unwrap_err();
+        assert!(err.contains("more than once"), "{err}");
     }
 }

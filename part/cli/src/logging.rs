@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -10,6 +10,7 @@ use tipple_config::Config;
 pub const DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024;
 pub const DEFAULT_BACKUPS: usize = 3;
 const CRASH_LOG_TAIL_BYTES: usize = 8 * 1024;
+pub const MAX_CRASH_REPORTS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
@@ -58,7 +59,7 @@ impl Logger {
             level,
             max_bytes,
             backups,
-            secrets: known_secrets(&Config::default()),
+            secrets: crash_secrets(&Config::default()),
         }
     }
 
@@ -192,6 +193,31 @@ fn push_secret(secrets: &mut Vec<String>, value: &str) {
     }
 }
 
+fn is_sensitive_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "AUTH",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
+}
+
+pub fn crash_secrets(config: &Config) -> Vec<String> {
+    let mut secrets = known_secrets(config);
+    for (name, value) in std::env::vars() {
+        if is_sensitive_env_name(&name) && value.trim().len() >= 8 {
+            push_secret(&mut secrets, &value);
+        }
+    }
+    secrets
+}
+
 pub fn scrub_secrets(text: &str, secrets: &[String]) -> String {
     let mut out = text.to_string();
     for secret in secrets {
@@ -276,7 +302,7 @@ pub fn init(level: LogLevel, path: PathBuf, config: &Config) -> Option<PathBuf> 
         level,
         max_bytes: DEFAULT_MAX_BYTES,
         backups: DEFAULT_BACKUPS,
-        secrets: known_secrets(config),
+        secrets: crash_secrets(config),
     };
     if let Ok(mut slot) = global_slot().lock() {
         *slot = Some(logger);
@@ -423,37 +449,67 @@ pub fn write_crash_report(
         report.push('\n');
     }
     let config = tipple_config::load().unwrap_or_default();
-    let secrets = known_secrets(&config);
+    let secrets = crash_secrets(&config);
     let workspace = std::env::current_dir().ok();
     let redacted = redact_crash_text(&report, workspace.as_deref(), &secrets);
     fs::write(&path, redacted).ok()?;
+    prune_crash_reports(&dir, MAX_CRASH_REPORTS);
     Some(path)
 }
 
 fn read_log_tail(path: &Path, max_bytes: usize) -> String {
-    let Ok(bytes) = fs::read(path) else {
+    let Ok(mut file) = fs::File::open(path) else {
         return String::new();
     };
-    let start = bytes.len().saturating_sub(max_bytes);
-    String::from_utf8_lossy(&bytes[start..]).into_owned()
+    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let start = len.saturating_sub(max_bytes as u64);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
+    }
+    let mut buffer = Vec::new();
+    if file.read_to_end(&mut buffer).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&buffer).into_owned()
+}
+
+fn prune_crash_reports(dir: &Path, keep: usize) {
+    let mut reports = crash_files_in(dir);
+    if reports.len() <= keep {
+        return;
+    }
+    for path in reports.split_off(keep) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+pub fn crash_files(state_dir: &Path) -> Vec<PathBuf> {
+    crash_files_in(&logs_dir(state_dir))
+}
+
+fn crash_files_in(dir: &Path) -> Vec<PathBuf> {
+    let mut crashes: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.is_file()
+                        && path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .map(|name| name.starts_with("crash-") && name.ends_with(".log"))
+                            .unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    crashes.sort();
+    crashes.reverse();
+    crashes
 }
 
 pub fn last_crash_file(state_dir: &Path) -> Option<PathBuf> {
-    let dir = logs_dir(state_dir);
-    let mut crashes: Vec<PathBuf> = fs::read_dir(&dir)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(|name| name.starts_with("crash-") && name.ends_with(".log"))
-                    .unwrap_or(false)
-        })
-        .collect();
-    crashes.sort();
-    crashes.pop()
+    crash_files(state_dir).into_iter().next()
 }
 
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -469,39 +525,50 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let state_dir = tipple_config::paths().state_dir;
-        let config = tipple_config::load().unwrap_or_default();
-        let log_path = resolve_log_file(&config, &state_dir);
-        let message = panic_message(info.payload());
-        let backtrace = std::backtrace::Backtrace::force_capture().to_string();
-        let location = info
-            .location()
-            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
-        if let Some(path) = write_crash_report(
-            &state_dir,
-            Some(log_path.as_path()),
-            &message,
-            location.as_deref(),
-            Some(backtrace.as_str()),
-        ) {
-            let secrets = known_secrets(&config);
-            let workspace = std::env::current_dir().ok();
-            let safe_message = redact_crash_text(&message, workspace.as_deref(), &secrets);
-            let safe_location = redact_crash_text(
-                location.as_deref().unwrap_or("unknown"),
-                workspace.as_deref(),
-                &secrets,
-            );
-            let thread = std::thread::current();
-            let name = thread.name().unwrap_or("unnamed").to_string();
-            eprintln!(
-                "tipple: panic in thread '{name}' at {safe_location}: {safe_message}\ntipple: crash report written to {}",
-                path.display()
-            );
-            return;
+        let reported =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| report_panic(info)))
+                .unwrap_or(false);
+        if !reported {
+            previous(info);
         }
-        previous(info);
     }));
+}
+
+fn report_panic(info: &std::panic::PanicHookInfo<'_>) -> bool {
+    let state_dir = tipple_config::paths().state_dir;
+    let config = tipple_config::load().unwrap_or_default();
+    let log_path = resolve_log_file(&config, &state_dir);
+    let message = panic_message(info.payload());
+    let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+    let location = info
+        .location()
+        .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
+    let Some(path) = write_crash_report(
+        &state_dir,
+        Some(log_path.as_path()),
+        &message,
+        location.as_deref(),
+        Some(backtrace.as_str()),
+    ) else {
+        return false;
+    };
+    let secrets = crash_secrets(&config);
+    let workspace = std::env::current_dir().ok();
+    let safe_message = redact_crash_text(&message, workspace.as_deref(), &secrets);
+    let safe_location = redact_crash_text(
+        location.as_deref().unwrap_or("unknown"),
+        workspace.as_deref(),
+        &secrets,
+    );
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("unnamed").to_string();
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(
+        stderr,
+        "tipple: panic in thread '{name}' at {safe_location}: {safe_message}\ntipple: crash report written to {}",
+        path.display()
+    );
+    true
 }
 
 #[cfg(test)]
@@ -633,6 +700,44 @@ mod tests {
     }
 
     #[test]
+    fn log_scrubber_redacts_sensitive_env_values() {
+        std::env::set_var("TIPPLE_TEST_LOG_SECRET_KEY", "log-secret-value-123");
+        let dir = temp_dir("env-secret");
+        let path = dir.join("logs").join("tippletree.log");
+        let logger = Logger::new(path.clone(), LogLevel::Info, DEFAULT_MAX_BYTES, 3);
+        logger.log(
+            LogLevel::Info,
+            "cli",
+            "provider call failed with log-secret-value-123 in the body",
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("log-secret-value-123"), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
+        std::env::remove_var("TIPPLE_TEST_LOG_SECRET_KEY");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crash_secrets_include_sensitive_env_values() {
+        std::env::set_var("TIPPLE_TEST_CRASH_SECRET_TOKEN", "tok-super-secret-value");
+        std::env::set_var("TIPPLE_TEST_BENIGN_NOTE", "not-a-secret-value");
+        let secrets = crash_secrets(&Config::default());
+        assert!(secrets
+            .iter()
+            .any(|value| value == "tok-super-secret-value"));
+        assert!(!secrets.iter().any(|value| value == "not-a-secret-value"));
+        let cleaned = redact_crash_text(
+            "request failed with tok-super-secret-value in the body",
+            None,
+            &secrets,
+        );
+        assert!(!cleaned.contains("tok-super-secret-value"));
+        assert!(cleaned.contains("[REDACTED]"));
+        std::env::remove_var("TIPPLE_TEST_CRASH_SECRET_TOKEN");
+        std::env::remove_var("TIPPLE_TEST_BENIGN_NOTE");
+    }
+
+    #[test]
     fn crash_text_redacts_tokens_and_env_assignments() {
         let text = "panic at \n  OPENAI_API_KEY=abc123def456\n  token ghp_abcdef1234567890\n  key sk-ant-api03-abcdefgh\n  aws AKIAIOSFODNN7EXAMPLE\n  slack xoxb-12345678-abcdef\n  Bearer zzz-token-value\n  plain ghp_only_partial";
         let cleaned = redact_crash_text(text, None, &[]);
@@ -657,6 +762,48 @@ mod tests {
         assert!(!cleaned.contains(".config/tippletree"));
         assert!(cleaned.contains("[path]"));
         assert!(cleaned.contains("https://example.com/a/b"));
+    }
+
+    #[test]
+    fn old_crash_reports_are_pruned_to_a_bounded_list() {
+        let dir = temp_dir("prune");
+        let logs = dir.join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        for index in 0..25u64 {
+            fs::write(
+                logs.join(format!("crash-{:013}.log", 1_700_000_000_000 + index)),
+                "old report",
+            )
+            .unwrap();
+        }
+        let report_path =
+            write_crash_report(&dir, None, "boom", Some("src/main.rs:1:1"), None).unwrap();
+        let remaining = crash_files(&dir);
+        assert_eq!(remaining.len(), MAX_CRASH_REPORTS);
+        assert_eq!(remaining[0], report_path);
+        assert!(!remaining
+            .iter()
+            .any(|path| path == &logs.join("crash-1700000000000.log")));
+        assert!(remaining
+            .iter()
+            .any(|path| path == &logs.join("crash-1700000000006.log")));
+    }
+
+    #[test]
+    fn log_tail_reads_only_the_last_bytes_of_a_large_log() {
+        let dir = temp_dir("tail");
+        let path = dir.join("tippletree.log");
+        let mut contents = String::new();
+        for index in 0..2000 {
+            contents.push_str(&format!("line {index:04} padding padding padding\n"));
+        }
+        fs::write(&path, &contents).unwrap();
+        let tail = read_log_tail(&path, 32);
+        assert_eq!(tail.len(), 32);
+        assert!(tail.ends_with("padding padding padding\n"), "{tail}");
+        assert!(contents.ends_with(&tail));
+        assert_eq!(read_log_tail(&path, contents.len() + 10), contents);
+        assert!(read_log_tail(&dir.join("missing.log"), 32).is_empty());
     }
 
     #[test]

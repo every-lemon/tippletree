@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use tipple_loop::audit::AuditEntry;
+use tipple_loop::audit::{AuditEntry, ChainProblem};
 
 use crate::{AuditLogArgs, Output};
 
@@ -27,10 +27,78 @@ pub fn audit_command(args: AuditLogArgs) -> Output {
         Err(err) => return Output::error(format!("tipple: {err}")),
     };
     let path = audit_path(&config);
-    let AuditLogArgs { tail, json, tool } = args;
-    let entries = tipple_loop::audit::read_entries(&path);
-    let entries = select_entries(entries, tool.as_deref(), tail);
-    render_entries(&path, &entries, json)
+    let AuditLogArgs {
+        tail,
+        json,
+        tool,
+        verify,
+        export,
+    } = args;
+    let report = tipple_loop::audit::verify(&path);
+    if let Some(target) = export
+        .as_deref()
+        .map(str::trim)
+        .filter(|target| !target.is_empty())
+    {
+        return export_entries(&report.entries, target);
+    }
+    if verify {
+        return verify_output(&report);
+    }
+    let entries = select_entries(report.entries, tool.as_deref(), tail);
+    render_entries(&path, &entries, json, &report.problems)
+}
+
+fn export_entries(entries: &[AuditEntry], target: &str) -> Output {
+    let mut lines = String::new();
+    for entry in entries {
+        match serde_json::to_string(entry) {
+            Ok(line) => {
+                lines.push_str(&line);
+                lines.push('\n');
+            }
+            Err(err) => return Output::error(format!("tipple audit-log: {err}")),
+        }
+    }
+    if target == "-" {
+        return Output::ok(lines);
+    }
+    let target_path = PathBuf::from(target);
+    if let Some(parent) = target_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        if let Err(err) = std::fs::create_dir_all(parent) {
+            return Output::error(format!("tipple audit-log: {err}"));
+        }
+    }
+    match std::fs::write(&target_path, lines) {
+        Ok(()) => Output::ok(format!(
+            "wrote {} entries to {}\n",
+            entries.len(),
+            target_path.display()
+        )),
+        Err(err) => Output::error(format!("tipple audit-log: {err}")),
+    }
+}
+
+fn verify_output(report: &tipple_loop::audit::ChainReport) -> Output {
+    if report.problems.is_empty() {
+        return Output::ok(format!(
+            "audit chain intact ({} entries, {} legacy)\n",
+            report.entries.len(),
+            report.legacy_entries
+        ));
+    }
+    let mut out = String::new();
+    for problem in &report.problems {
+        out.push_str(&format!("line {}: {}\n", problem.line, problem.reason));
+    }
+    Output {
+        stdout: out,
+        stderr: String::new(),
+        code: 1,
+    }
 }
 
 fn select_entries(
@@ -47,18 +115,31 @@ fn select_entries(
     entries
 }
 
-fn render_entries(path: &Path, entries: &[AuditEntry], json: bool) -> Output {
+fn render_entries(
+    path: &Path,
+    entries: &[AuditEntry],
+    json: bool,
+    problems: &[ChainProblem],
+) -> Output {
     if json {
         let payload = json!({
             "path": path.display().to_string(),
+            "intact": problems.is_empty(),
+            "problems": problems,
             "entries": entries,
         });
         return Output::ok(format!("{payload}\n"));
     }
-    if entries.is_empty() {
+    if entries.is_empty() && problems.is_empty() {
         return Output::ok(format!("no audit entries at {}\n", path.display()));
     }
     let mut out = String::new();
+    for problem in problems {
+        out.push_str(&format!(
+            "warning: audit chain broken at line {}: {}\n",
+            problem.line, problem.reason
+        ));
+    }
     for entry in entries {
         out.push_str(&format!(
             "{}\t{}\t{}",
@@ -90,6 +171,8 @@ mod tests {
             session_id: None,
             args: args.to_string(),
             error: None,
+            prev_hash: String::new(),
+            hash: String::new(),
         }
     }
 
@@ -126,7 +209,7 @@ mod tests {
     #[test]
     fn render_entries_reports_when_empty() {
         let path = Path::new("/tmp/audit.jsonl");
-        let output = render_entries(path, &[], false);
+        let output = render_entries(path, &[], false, &[]);
         assert_eq!(output.code, 0);
         assert_eq!(output.stdout, "no audit entries at /tmp/audit.jsonl\n");
     }
@@ -138,7 +221,7 @@ mod tests {
         first.session_id = Some("s1".to_string());
         let mut second = entry(200, "read", "deny", "");
         second.error = Some("blocked".to_string());
-        let output = render_entries(path, &[first, second], false);
+        let output = render_entries(path, &[first, second], false, &[]);
         assert_eq!(output.code, 0);
         assert_eq!(
             output.stdout,
@@ -149,11 +232,46 @@ mod tests {
     #[test]
     fn render_entries_emits_json_payload() {
         let path = Path::new("/tmp/audit.jsonl");
-        let output = render_entries(path, &[entry(100, "shell", "allow", "{}")], true);
+        let output = render_entries(path, &[entry(100, "shell", "allow", "{}")], true, &[]);
         assert_eq!(output.code, 0);
         let value: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
         assert_eq!(value["path"], "/tmp/audit.jsonl");
         assert_eq!(value["entries"][0]["tool"], "shell");
         assert_eq!(value["entries"][0]["ts_ms"], 100);
+        assert_eq!(value["intact"], true);
+    }
+
+    #[test]
+    fn render_entries_warns_about_a_broken_chain() {
+        let path = Path::new("/tmp/audit.jsonl");
+        let problems = vec![ChainProblem {
+            line: 2,
+            reason: "hash does not match the record contents".to_string(),
+        }];
+        let output = render_entries(
+            path,
+            &[entry(100, "shell", "allow", "{}")],
+            false,
+            &problems,
+        );
+        assert_eq!(output.code, 0);
+        assert!(output
+            .stdout
+            .starts_with("warning: audit chain broken at line 2: hash does not match"));
+    }
+
+    #[test]
+    fn verify_output_exits_non_zero_when_broken() {
+        let report = tipple_loop::audit::ChainReport {
+            entries: Vec::new(),
+            problems: vec![ChainProblem {
+                line: 1,
+                reason: "record is not valid JSON".to_string(),
+            }],
+            legacy_entries: 0,
+        };
+        let output = verify_output(&report);
+        assert_eq!(output.code, 1);
+        assert_eq!(output.stdout, "line 1: record is not valid JSON\n");
     }
 }

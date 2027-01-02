@@ -901,6 +901,15 @@ pub enum SessionsAction {
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
     },
+    #[command(about = "Rewrite a session file losslessly, dropping superseded records")]
+    Compact {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(long, help = "Rewrite the session file in place (dry run otherwise)")]
+        write: bool,
+        #[arg(long, help = "Print the compaction result as JSON")]
+        json: bool,
+    },
     #[command(about = "Import a session from JSON, OpenAI, or Anthropic messages")]
     Import {
         #[arg(help = "Path to an exported JSON or message file")]
@@ -1382,6 +1391,21 @@ pub enum PluginsAction {
         #[arg(long, help = "Print the matching entries as JSON")]
         json: bool,
     },
+    #[command(about = "Verify marketplace index signatures")]
+    Verify {
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(
+            long,
+            help = "Ed25519 public key in hex (overrides [marketplace] public_key)"
+        )]
+        public_key: Option<String>,
+        #[arg(long, help = "Print the verification result as JSON")]
+        json: bool,
+    },
     #[command(about = "Update installed plugins from the marketplace index")]
     Update {
         #[arg(help = "Installed plugin to update (all installed plugins when omitted)")]
@@ -1785,6 +1809,26 @@ pub enum PolicyCheckAction {
         #[arg(
             long,
             help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(about = "Show the org, project, and user policy layers and the merged rule set")]
+    Layers {
+        #[arg(
+            long,
+            help = "Workspace directory used to find .tippletree/policy.toml (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(about = "Dry-run what the org and project policy layers would change")]
+    Diff {
+        #[arg(
+            long,
+            help = "Workspace directory used to find .tippletree/policy.toml (defaults to cwd)"
         )]
         cwd: Option<String>,
         #[arg(long, help = "Emit JSON instead of text")]
@@ -2344,7 +2388,7 @@ pub enum Command {
     Undo(UndoArgs),
     #[command(
         name = "policy",
-        about = "Dry-run the [policy] permission rules for an action and target"
+        about = "Show the merged [policy] layers, diff what they change, or dry-run one action"
     )]
     Policy(PolicyCheckArgs),
     #[command(
@@ -2408,6 +2452,11 @@ pub enum Command {
         about = "Map a stack trace or CI log back to source files and likely culprits"
     )]
     FailureLog(FailureLogArgs),
+    #[command(
+        name = "crash-report",
+        about = "Show, locate, or list the local crash reports written on panic"
+    )]
+    CrashReport(CrashReportArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -2610,7 +2659,7 @@ pub struct MultiArgs {
     pub prompt: Vec<String>,
     #[arg(
         long = "repo",
-        help = "Repository directory (repeatable; defaults to [multi_repo] repos)"
+        help = "Manifest repository name or directory (repeatable; defaults to the manifest repos, then [multi_repo] repos)"
     )]
     pub repos: Vec<PathBuf>,
     #[arg(long, help = "Do not open pull requests after each run")]
@@ -2861,6 +2910,13 @@ pub struct AuditLogArgs {
     pub json: bool,
     #[arg(long, help = "Only show entries for one tool")]
     pub tool: Option<String>,
+    #[arg(long, help = "Check the hash chain and report broken records")]
+    pub verify: bool,
+    #[arg(
+        long,
+        help = "Write the chained log as JSONL to a file, or - for stdout"
+    )]
+    pub export: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -2906,6 +2962,11 @@ pub struct WatchArgs {
     pub max_runs: usize,
     #[arg(long, help = "Clear the screen before each run")]
     pub clear: bool,
+    #[arg(
+        long,
+        help = "Send a terminal notification when a run or the watch finishes"
+    )]
+    pub notify: bool,
 }
 
 #[derive(Args, Debug)]
@@ -3145,6 +3206,82 @@ pub struct FailureLogArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct CrashReportArgs {
+    #[arg(
+        long,
+        help = "Print the path of the last crash report instead of its contents"
+    )]
+    pub path: bool,
+    #[arg(
+        long,
+        help = "List recent crash reports newest first instead of printing one"
+    )]
+    pub list: bool,
+    #[arg(long, default_value_t = 5, help = "How many reports --list shows")]
+    pub limit: usize,
+    #[arg(long, help = "Emit the report or the listing as JSON")]
+    pub json: bool,
+}
+
+fn crash_report_command(args: CrashReportArgs) -> Output {
+    let state_dir = tipple_config::paths().state_dir;
+    let files = crate::logging::crash_files(&state_dir);
+    if args.list {
+        let limited: Vec<&PathBuf> = files.iter().take(args.limit.max(1)).collect();
+        if args.json {
+            let items: Vec<serde_json::Value> = limited
+                .iter()
+                .map(|path| {
+                    serde_json::json!({
+                        "path": path.display().to_string(),
+                        "bytes": std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0),
+                    })
+                })
+                .collect();
+            return match serde_json::to_string_pretty(&items) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple crash-report: {err}")),
+            };
+        }
+        if limited.is_empty() {
+            return Output::ok("no crash reports".to_string());
+        }
+        let lines: Vec<String> = limited
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        return Output::ok(lines.join("\n"));
+    }
+    let Some(path) = files.first() else {
+        return Output::error("tipple crash-report: no crash report found".to_string());
+    };
+    if args.path {
+        return Output::ok(path.display().to_string());
+    }
+    let report = match std::fs::read_to_string(path) {
+        Ok(report) => report,
+        Err(err) => {
+            return Output::error(format!(
+                "tipple crash-report: cannot read {}: {err}",
+                path.display()
+            ))
+        }
+    };
+    if args.json {
+        let value = serde_json::json!({
+            "path": path.display().to_string(),
+            "bytes": report.len(),
+            "report": report,
+        });
+        return match serde_json::to_string_pretty(&value) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple crash-report: {err}")),
+        };
+    }
+    Output::ok(report.trim_end().to_string())
+}
+
+#[derive(Args, Debug)]
 pub struct TelemetryArgs {
     #[command(subcommand)]
     pub action: Option<TelemetryAction>,
@@ -3280,7 +3417,7 @@ impl Output {
 
 pub fn splash() -> String {
     format!(
-        "{}\nTippleTree interactive terminal UI\nThis placeholder will become the live TUI.\nRun `tipple --help` for available commands.",
+        "{}\nTippleTree interactive terminal UI\nRun `tipple` in a terminal for the TUI, or `tipple --help` for available commands.",
         tipple_tui::banner()
     )
 }
@@ -5899,12 +6036,33 @@ async fn update_command(args: UpdateArgs) -> Output {
                     stderr: String::new(),
                     code: 0,
                 },
-                Ok(status) => Output {
-                    stdout: String::new(),
-                    stderr: format!("tipple update: updater exited with {:?}\n", status.code()),
-                    code: 1,
-                },
-                Err(err) => Output::error(format!("tipple update: {err}")),
+                Ok(status) => {
+                    let restored =
+                        tipple_updater::restore_installed_backup(&tipple_updater::RealFs, &request);
+                    Output {
+                        stdout: String::new(),
+                        stderr: format!(
+                            "tipple update: updater exited with {:?}{}\n",
+                            status.code(),
+                            if restored {
+                                " (previous binary restored)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        code: 1,
+                    }
+                }
+                Err(err) => {
+                    let restored =
+                        tipple_updater::restore_installed_backup(&tipple_updater::RealFs, &request);
+                    let mut output = Output::error(format!("tipple update: {err}"));
+                    if restored {
+                        output.stderr =
+                            format!("{}tipple update: previous binary restored\n", output.stderr);
+                    }
+                    output
+                }
             }
         }
     }
@@ -6297,6 +6455,17 @@ fn session_search_filter(
     }
 }
 
+fn sessions_error(message: impl std::fmt::Display) -> Output {
+    let text = message.to_string();
+    if text.starts_with("session not found: ") {
+        Output::error(format!(
+            "tipple sessions: {text} (list saved sessions with `tipple sessions list`)"
+        ))
+    } else {
+        Output::error(format!("tipple sessions: {text}"))
+    }
+}
+
 async fn sessions_command(args: SessionsArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     if let Some(action) = args.action {
@@ -6317,38 +6486,38 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                             folder.as_deref(),
                             pinned,
                         ))),
-                        Err(err) => Output::error(format!("tipple sessions: {err}")),
+                        Err(err) => sessions_error(err),
                     }
                 }
             }
             SessionsAction::Tag { id, tags } => match session_tag_command(&store, &id, &tags, true)
             {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Untag { id, tags } => {
                 match session_tag_command(&store, &id, &tags, false) {
                     Ok(message) => Output::ok(message),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 }
             }
             SessionsAction::Pin { id } => match session_pin_command(&store, &id, true) {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Unpin { id } => match session_pin_command(&store, &id, false) {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Folder { id, name } => {
                 match session_folder_command(&store, &id, name.as_deref()) {
                     Ok(message) => Output::ok(message),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 }
             }
             SessionsAction::Bookmarks { id } => match store.load(&id) {
                 Ok(state) => Output::ok(format_session_bookmarks(&state)),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Bookmark {
                 id,
@@ -6356,12 +6525,12 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 label,
             } => match session_bookmark_command(&store, &id, message_index, label.as_deref()) {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Unbookmark { id, message_index } => {
                 match session_unbookmark_command(&store, &id, message_index) {
                     Ok(message) => Output::ok(message),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 }
             }
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
@@ -6404,19 +6573,19 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         .map(|state| tipple_tui::export_pdf::render_session_pdf(&state))
                         .map_err(|err| err.to_string()),
                     other => {
-                        return Output::error(format!(
+                        return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, anthropic, or pdf)"
                         ))
                     }
                 };
                 let contents = match rendered {
                     Ok(contents) => contents,
-                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => return sessions_error(err),
                 };
                 match output {
                     Some(path) => {
                         if let Err(err) = std::fs::write(&path, &contents) {
-                            return Output::error(format!("tipple sessions: {err}"));
+                            return sessions_error(err);
                         }
                         Output::ok(format!("exported session {id} to {}\n", path.display()))
                     }
@@ -6429,20 +6598,61 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     },
                 }
             }
+            SessionsAction::Compact { id, write, json } => match store.compact(&id, write) {
+                Ok(outcome) => {
+                    if json {
+                        let body = serde_json::json!({
+                            "id": outcome.id,
+                            "messages": outcome.messages,
+                            "lines_before": outcome.lines_before,
+                            "lines_after": outcome.lines_after,
+                            "bytes_before": outcome.bytes_before,
+                            "bytes_after": outcome.bytes_after,
+                            "written": outcome.written,
+                        });
+                        Output::ok(format!("{body}\n"))
+                    } else if outcome.written {
+                        Output::ok(format!(
+                            "compacted session {}: {} lines -> {} lines ({} -> {} bytes)\n",
+                            outcome.id,
+                            outcome.lines_before,
+                            outcome.lines_after,
+                            outcome.bytes_before,
+                            outcome.bytes_after
+                        ))
+                    } else if outcome.lines_after < outcome.lines_before {
+                        Output::ok(format!(
+                            "session {} can shrink from {} to {} lines ({} -> {} bytes); pass --write to rewrite it\n",
+                            outcome.id,
+                            outcome.lines_before,
+                            outcome.lines_after,
+                            outcome.bytes_before,
+                            outcome.bytes_after
+                        ))
+                    } else {
+                        Output::ok(format!(
+                            "session {} has no superseded records to drop\n",
+                            outcome.id
+                        ))
+                    }
+                }
+                Err(err) => sessions_error(err),
+            },
             SessionsAction::Import { file, format } => {
                 let lower = format.trim().to_ascii_lowercase();
                 let result = match lower.as_str() {
                     "json" | "native" | "tippletree" => store.import_json_from(&file),
-                    "auto" | "openai" | "anthropic" => store.import_messages_from(&file, &lower),
+                    "auto" | "" => store.import_auto_from(&file),
+                    "openai" | "anthropic" => store.import_messages_from(&file, &lower),
                     other => {
-                        return Output::error(format!(
+                        return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use auto, json, openai, or anthropic)"
                         ))
                     }
                 };
                 match result {
                     Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 }
             }
             SessionsAction::Search {
@@ -6460,7 +6670,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         Output::ok(format!("{}\n", format_session_search_json(&results)))
                     }
                     Ok(results) => Output::ok(format_session_search(&results)),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 };
             }
             SessionsAction::Fork { id, at_turn, name } => {
@@ -6505,7 +6715,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     stats.documents,
                     stats.terms
                 )),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Prune { older_than } => match store.prune_days(older_than) {
                 Ok(removed) if removed.is_empty() => Output::ok("no sessions pruned\n".to_string()),
@@ -6515,7 +6725,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     if removed.len() == 1 { "" } else { "s" },
                     removed.join(", ")
                 )),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Diff {
                 left,
@@ -6529,11 +6739,11 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             } => {
                 let left_state = match store.load(&left) {
                     Ok(state) => state,
-                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => return sessions_error(err),
                 };
                 let right_state = match store.load(&right) {
                     Ok(state) => state,
-                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => return sessions_error(err),
                 };
                 let options = tipple_session::DiffOptions {
                     include_thinking,
@@ -6548,7 +6758,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 match output {
                     Some(path) => {
                         if let Err(err) = std::fs::write(&path, &contents) {
-                            return Output::error(format!("tipple sessions: {err}"));
+                            return sessions_error(err);
                         }
                         Output::ok(format!("wrote diff to {}\n", path.display()))
                     }
@@ -6561,7 +6771,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
         let filter = session_search_filter(args.cwd.clone(), args.model.clone(), args.since);
         return match store.search_with(query, &filter) {
             Ok(results) => Output::ok(format_session_search(&results)),
-            Err(err) => Output::error(format!("tipple sessions: {err}")),
+            Err(err) => sessions_error(err),
         };
     }
     if args.live {
@@ -6574,7 +6784,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             args.folder.as_deref(),
             args.pinned,
         ))),
-        Err(err) => Output::error(format!("tipple sessions: {err}")),
+        Err(err) => sessions_error(err),
     }
 }
 
@@ -7303,35 +7513,44 @@ fn undo_command(args: UndoArgs) -> Output {
 
 fn policy_command(args: PolicyCheckArgs) -> Output {
     let config = load_config().unwrap_or_default();
-    let rules = match tipple_sandbox::PolicyRuleSet::from_config(&config.policy.rules) {
-        Ok(rules) => rules,
-        Err(err) => return Output::error(format!("tipple policy: {err}")),
-    };
     match args.action {
+        PolicyCheckAction::Layers { cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            policy_layers_report(&config, &workspace, json)
+        }
+        PolicyCheckAction::Diff { cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            policy_diff_report(&config, &workspace, json)
+        }
         PolicyCheckAction::Check {
             action,
             target,
             cwd,
             json,
         } => {
+            let workspace = policy_workspace(cwd);
+            let effective = match policy_effective(&config, &workspace) {
+                Ok(effective) => effective,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let rules = match tipple_sandbox::PolicyRuleSet::from_config(&effective.policy.rules) {
+                Ok(rules) => rules,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
             let Some(parsed) = tipple_sandbox::PolicyAction::parse(&action) else {
                 return Output::error(format!(
                     "tipple policy: unknown action `{action}` (use read, write, or exec)"
                 ));
             };
-            let workspace = cwd
-                .map(PathBuf::from)
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or_else(|| PathBuf::from("."));
             let home = std::env::var_os("HOME").map(PathBuf::from);
             let mut evaluation =
                 rules.evaluate_with_home(parsed, &target, &workspace, home.as_deref());
             if parsed == tipple_sandbox::PolicyAction::Exec
                 && evaluation.decision.is_none()
-                && config.policy.shell_allowlist_mode
+                && effective.policy.shell_allowlist_mode
             {
                 let allowlist =
-                    tipple_sandbox::ShellAllowlist::new(true, &config.policy.shell_allowlist);
+                    tipple_sandbox::ShellAllowlist::new(true, &effective.policy.shell_allowlist);
                 evaluation = allowlist.evaluate(&target);
             }
             if json {
@@ -7370,6 +7589,211 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
             Output::ok(out)
         }
     }
+}
+
+fn policy_workspace(cwd: Option<String>) -> PathBuf {
+    cwd.map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn policy_effective(
+    config: &Config,
+    workspace: &Path,
+) -> Result<tipple_config::EffectivePolicy, String> {
+    let paths = tipple_config::paths();
+    let layers = tipple_config::load_layers(&paths.config_dir, workspace)?;
+    Ok(tipple_config::effective_policy(&layers, &config.policy))
+}
+
+fn policy_layers_report(config: &Config, workspace: &Path, json: bool) -> Output {
+    let paths = tipple_config::paths();
+    let layers = match tipple_config::load_layers(&paths.config_dir, workspace) {
+        Ok(layers) => layers,
+        Err(err) => return Output::error(format!("tipple policy: {err}")),
+    };
+    let effective = tipple_config::effective_policy(&layers, &config.policy);
+    if json {
+        let mut layer_rows: Vec<serde_json::Value> = layers
+            .iter()
+            .map(|layer| {
+                serde_json::json!({
+                    "source": layer.source.label(),
+                    "origin": layer.origin,
+                    "rules": layer.overlay.rules.len(),
+                })
+            })
+            .collect();
+        layer_rows.push(serde_json::json!({
+            "source": "user",
+            "origin": paths.config_file.display().to_string(),
+            "rules": config.policy.rules.len(),
+        }));
+        let rules: Vec<serde_json::Value> = effective
+            .rules
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "source": entry.source.label(),
+                    "origin": entry.origin,
+                    "name": entry.rule.name,
+                    "action": entry.rule.action,
+                    "pattern": entry.rule.pattern,
+                    "decision": entry.rule.decision,
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "layers": layer_rows,
+            "preset": effective.policy.preset.label(),
+            "shell_allowlist_mode": effective.policy.shell_allowlist_mode,
+            "shell_allowlist": effective.policy.shell_allowlist,
+            "rules": rules,
+        });
+        return Output::ok(format!("{body}\n"));
+    }
+    let mut out = String::new();
+    for layer in &layers {
+        out.push_str(&format!(
+            "{}: {} ({} rules)\n",
+            layer.source.label(),
+            layer.origin,
+            layer.overlay.rules.len()
+        ));
+    }
+    out.push_str(&format!(
+        "user: {} ({} rules)\n",
+        paths.config_file.display(),
+        config.policy.rules.len()
+    ));
+    out.push_str(&format!(
+        "preset: {}\nshell_allowlist_mode: {}\neffective rules: {}\n",
+        effective.policy.preset.label(),
+        effective.policy.shell_allowlist_mode,
+        effective.policy.rules.len()
+    ));
+    for entry in &effective.rules {
+        out.push_str(&format!(
+            "  {:<5} {:<5} {:<28} {:<18} [{}]\n",
+            entry.rule.decision,
+            entry.rule.action,
+            entry.rule.pattern,
+            entry.rule.name.clone().unwrap_or_else(|| "-".to_string()),
+            entry.source.label()
+        ));
+    }
+    Output::ok(out)
+}
+
+fn policy_diff_report(config: &Config, workspace: &Path, json: bool) -> Output {
+    let layers = match tipple_config::load_layers(&tipple_config::paths().config_dir, workspace) {
+        Ok(layers) => layers,
+        Err(err) => return Output::error(format!("tipple policy: {err}")),
+    };
+    let effective = tipple_config::effective_policy(&layers, &config.policy);
+    let mut layer_rules: std::collections::BTreeMap<
+        String,
+        (tipple_config::PolicySource, tipple_config::PolicyRuleConfig),
+    > = std::collections::BTreeMap::new();
+    for layer in &layers {
+        for rule in &layer.overlay.rules {
+            layer_rules.insert(tipple_config::rule_key(rule), (layer.source, rule.clone()));
+        }
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut changes: Vec<serde_json::Value> = Vec::new();
+    for entry in &effective.rules {
+        let key = tipple_config::rule_key(&entry.rule);
+        match layer_rules.get(&key) {
+            Some((weaker_source, weaker)) if entry.source == tipple_config::PolicySource::User => {
+                if weaker.decision != entry.rule.decision {
+                    lines.push(format!(
+                        "override {key}: {} -> {} [user, was {}]",
+                        weaker.decision,
+                        entry.rule.decision,
+                        weaker_source.label()
+                    ));
+                    changes.push(serde_json::json!({
+                        "kind": "override",
+                        "key": key,
+                        "layer": "user",
+                        "was": weaker.decision,
+                        "now": entry.rule.decision,
+                        "replaced": weaker_source.label(),
+                    }));
+                }
+            }
+            Some(_) => {}
+            None => {
+                lines.push(format!(
+                    "add {key}: {} {} [{}, {}]",
+                    entry.rule.action,
+                    entry.rule.decision,
+                    entry.source.label(),
+                    entry.origin
+                ));
+                changes.push(serde_json::json!({
+                    "kind": "add",
+                    "key": key,
+                    "layer": entry.source.label(),
+                    "decision": entry.rule.decision,
+                }));
+            }
+        }
+    }
+    if effective.policy.preset != config.policy.preset {
+        lines.push(format!(
+            "preset: {} -> {}",
+            config.policy.preset.label(),
+            effective.policy.preset.label()
+        ));
+        changes.push(serde_json::json!({
+            "kind": "preset",
+            "was": config.policy.preset.label(),
+            "now": effective.policy.preset.label(),
+        }));
+    }
+    if effective.policy.shell_allowlist_mode != config.policy.shell_allowlist_mode {
+        lines.push(format!(
+            "shell_allowlist_mode: {} -> {}",
+            config.policy.shell_allowlist_mode, effective.policy.shell_allowlist_mode
+        ));
+        changes.push(serde_json::json!({
+            "kind": "shell_allowlist_mode",
+            "was": config.policy.shell_allowlist_mode,
+            "now": effective.policy.shell_allowlist_mode,
+        }));
+    }
+    if effective.policy.shell_allowlist != config.policy.shell_allowlist {
+        lines.push(format!(
+            "shell_allowlist: {:?} -> {:?}",
+            config.policy.shell_allowlist, effective.policy.shell_allowlist
+        ));
+        changes.push(serde_json::json!({
+            "kind": "shell_allowlist",
+            "was": config.policy.shell_allowlist,
+            "now": effective.policy.shell_allowlist,
+        }));
+    }
+    if json {
+        let body = serde_json::json!({
+            "layers": layers.iter().map(|layer| layer.source.label()).collect::<Vec<_>>(),
+            "changes": changes,
+            "unchanged": changes.is_empty(),
+        });
+        return Output::ok(format!("{body}\n"));
+    }
+    if lines.is_empty() {
+        return Output::ok(
+            "no changes: the user policy already matches the layered policy\n".to_string(),
+        );
+    }
+    let mut out = String::new();
+    for line in lines {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    Output::ok(out)
 }
 
 fn format_undo_tree_turns(snapshots: &[tipple_tools::TurnSnapshot]) -> String {
@@ -7732,6 +8156,7 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         jobs: tipple_jobs::JobRegistry::from_env(),
         live: Default::default(),
         on_config_reload: Some(on_config_reload),
+        task_store: Some(tipple_config::paths().state_dir.join("headless-tasks.json")),
     };
     if args.web {
         let token = args
@@ -8776,12 +9201,15 @@ fn config_command(args: ConfigArgs) -> Output {
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
         Some(ConfigAction::Validate) => {
             let themes = tipple_tui::theme::theme_names();
-            let issues = config_commands::validate_config(
+            let mut issues = config_commands::validate_config(
                 &config,
                 &themes,
                 known_providers(),
                 &editor_program_exists,
             );
+            if let Ok(contents) = std::fs::read_to_string(&paths.config_file) {
+                issues.extend(config_commands::unknown_key_issues(&contents));
+            }
             let report = config_commands::format_validation_report(
                 &paths.config_file,
                 exists,
@@ -8906,6 +9334,17 @@ async fn remote_command(args: RemoteArgs) -> Output {
             let text = command.join(" ");
             if text.trim().is_empty() {
                 return Output::usage("tipple remote run: command must not be empty".to_string());
+            }
+            if let Some(target) = &target {
+                let normalized = tipple_tools::remote::normalize_target(target);
+                if !normalized.is_empty()
+                    && !tipple_tools::remote::TARGETS.contains(&normalized.as_str())
+                {
+                    return Output::usage(format!(
+                        "tipple remote run: unknown target `{target}` (expected {})",
+                        tipple_tools::remote::TARGETS.join(", ")
+                    ));
+                }
             }
             let root = cwd
                 .as_deref()
@@ -9307,6 +9746,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Artifacts(_)) => "artifacts",
         Some(Command::Notify(_)) => "notify",
         Some(Command::FailureLog(_)) => "failure-log",
+        Some(Command::CrashReport(_)) => "crash-report",
         Some(Command::Man(_)) => "man",
         _ => "other",
     }
@@ -9405,6 +9845,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
         Some(Command::FailureLog(args)) => failure_log_command(args, cli.cwd.clone()),
+        Some(Command::CrashReport(args)) => crash_report_command(args),
         Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Hotspots(args)) => hotspots_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
@@ -9736,19 +10177,28 @@ mod tests {
     fn version_prints_name_and_version() {
         let output = run(["tipple", "--version"]);
         assert_eq!(output.code, 0);
-        assert_eq!(output.stdout, "tippletree 0.0.1");
+        assert_eq!(
+            output.stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn short_version_flag_matches_long() {
-        assert_eq!(run(["tipple", "-V"]).stdout, "tippletree 0.0.1");
+        assert_eq!(
+            run(["tipple", "-V"]).stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn invoked_as_tt_keeps_behaviour() {
         let output = run(["tt", "--version"]);
         assert_eq!(output.code, 0);
-        assert_eq!(output.stdout, "tippletree 0.0.1");
+        assert_eq!(
+            output.stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
@@ -9757,6 +10207,8 @@ mod tests {
         assert_eq!(output.code, 0);
         assert!(output.stdout.contains("TippleTree"));
         assert!(output.stdout.contains("protocol v"));
+        assert!(output.stdout.contains("tipple --help"));
+        assert!(!output.stdout.contains("placeholder"));
     }
 
     #[test]
@@ -9802,6 +10254,33 @@ mod tests {
         let output = run(["tipple", "--nope"]);
         assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--nope"));
+    }
+
+    #[test]
+    fn unknown_session_format_reports_usage_exit_code() {
+        let export = run([
+            "tipple", "sessions", "export", "missing", "--format", "bogus",
+        ]);
+        assert_eq!(export.code, 2);
+        assert!(export.stderr.contains("unknown format"));
+        let import = run([
+            "tipple",
+            "sessions",
+            "import",
+            "missing.json",
+            "--format",
+            "bogus",
+        ]);
+        assert_eq!(import.code, 2);
+        assert!(import.stderr.contains("unknown format"));
+    }
+
+    #[test]
+    fn unknown_remote_target_reports_usage_exit_code() {
+        let output = run(["tipple", "remote", "run", "--target", "bogus", "echo", "hi"]);
+        assert_eq!(output.code, 2);
+        assert!(output.stderr.contains("unknown target"));
+        assert!(output.stdout.is_empty());
     }
 
     #[test]
@@ -11764,5 +12243,18 @@ mod tests {
         assert!(listed.contains("in / 0 out tokens"));
         assert!(format_forks(&store, "other", &[]).contains("no forks"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sessions_not_found_error_points_at_sessions_list() {
+        let missing = sessions_error(tipple_session::SessionError::NotFound("nope".to_string()));
+        assert_eq!(missing.code, 1);
+        assert!(missing
+            .stderr
+            .contains("tipple sessions: session not found: nope"));
+        assert!(missing.stderr.contains("`tipple sessions list`"));
+        let other = sessions_error("boom");
+        assert_eq!(other.stderr, "tipple sessions: boom\n");
+        assert!(!other.stderr.contains("tipple sessions list"));
     }
 }

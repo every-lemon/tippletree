@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use glob::Pattern;
-use tipple_config::{profiles, Config, Permission, CONFIG_VERSION};
+use tipple_config::{profiles, Config, LspServerConfig, Permission, CONFIG_VERSION};
 use tipple_tui::fileopen::EditorCommand;
 use tipple_tui::keymap::{preset, Chord, Keymap, ACTIONS, PRESETS};
 
@@ -290,6 +290,19 @@ pub fn validate_config(
                 "concurrency limit must be at least 1, got 0",
             ));
         }
+        if let Some(base_url) = provider
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if let Err(err) = tipple_provider::validate_base_url(base_url) {
+                issues.push(ConfigIssue::error(
+                    format!("providers.{name}.base_url"),
+                    err,
+                ));
+            }
+        }
     }
 
     for name in config.providers.keys() {
@@ -432,6 +445,146 @@ pub fn validate_config(
             issues.push(ConfigIssue::error(
                 format!("tools.diagnostics.entries[{index}].command"),
                 "diagnostics entry is missing a command",
+            ));
+        }
+    }
+
+    if config.ci_watch.enabled && config.ci_watch.poll_interval_secs == 0 {
+        issues.push(ConfigIssue::error(
+            "ci_watch.poll_interval_secs",
+            "poll interval must be at least 1 second",
+        ));
+    }
+
+    if config.routing.enabled {
+        let mut references: Vec<(String, String)> = Vec::new();
+        if let Some(tier) = config
+            .routing
+            .default_tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|tier| !tier.is_empty())
+        {
+            references.push(("routing.default_tier".to_string(), tier.to_string()));
+        }
+        for (role, tier) in &config.routing.role_tiers {
+            references.push((format!("routing.role_tiers.{role}"), tier.clone()));
+        }
+        for (tool, tier) in &config.routing.tool_tiers {
+            references.push((format!("routing.tool_tiers.{tool}"), tier.clone()));
+        }
+        for (key, tier) in references {
+            let name = tier.trim();
+            if name.is_empty() || !config.routing.tiers.contains_key(name) {
+                issues.push(ConfigIssue::error(
+                    key,
+                    format!("unknown routing tier `{tier}` (define it as [routing.tiers.{name}])"),
+                ));
+            }
+        }
+    }
+
+    for (index, server) in config.lsp.servers.iter().enumerate() {
+        let key = format!("lsp.servers[{index}]");
+        if server.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "LSP server needs a command",
+            ));
+        }
+        if !server
+            .extensions
+            .iter()
+            .any(|extension| !extension.trim().trim_start_matches('.').is_empty())
+        {
+            issues.push(ConfigIssue::error(
+                format!("{key}.extensions"),
+                "LSP server needs at least one file extension",
+            ));
+        }
+    }
+
+    if !config.compaction.threshold.is_finite()
+        || config.compaction.threshold <= 0.0
+        || config.compaction.threshold > 1.0
+    {
+        issues.push(ConfigIssue::error(
+            "compaction.threshold",
+            format!(
+                "compaction threshold must be a fraction between 0 and 1, got {}",
+                config.compaction.threshold
+            ),
+        ));
+    }
+
+    for (index, hook) in config.hooks.entries.iter().enumerate() {
+        let key = format!("hooks.entries[{index}]");
+        if hook.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "hook command must not be empty",
+            ));
+        }
+        if hook.timeout == 0 {
+            issues.push(ConfigIssue::error(
+                format!("{key}.timeout"),
+                "hook timeout must be at least 1 ms",
+            ));
+        }
+    }
+
+    for (name, server) in &config.mcp.servers {
+        if name.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                "mcp.servers",
+                "MCP server name must not be empty",
+            ));
+            continue;
+        }
+        let key = format!("mcp.servers.{name}");
+        if server.is_http() {
+            let url = server.url.trim();
+            if url.is_empty() {
+                issues.push(ConfigIssue::error(
+                    format!("{key}.url"),
+                    "http MCP server needs a url",
+                ));
+            } else if !url.starts_with("http://") && !url.starts_with("https://") {
+                issues.push(ConfigIssue::error(
+                    format!("{key}.url"),
+                    format!("MCP server url must start with http:// or https://, got `{url}`"),
+                ));
+            }
+        } else if server.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "MCP server needs a command or a url",
+            ));
+        }
+        if server.timeout_ms == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("{key}.timeout_ms"),
+                "timeout must be greater than 0",
+            ));
+        }
+    }
+
+    for (index, server) in config.lsp.servers.iter().enumerate() {
+        let key = format!("lsp.servers[{index}]");
+        if server.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "LSP server needs a command",
+            ));
+        }
+        let usable_extension = server
+            .extensions
+            .iter()
+            .any(|extension| !extension.trim().trim_start_matches('.').is_empty());
+        if !usable_extension {
+            issues.push(ConfigIssue::error(
+                format!("{key}.extensions"),
+                "LSP server needs at least one file extension",
             ));
         }
     }
@@ -672,6 +825,13 @@ pub fn format_validation_report(
         ));
     }
     out
+}
+
+pub fn unknown_key_issues(contents: &str) -> Vec<ConfigIssue> {
+    tipple_config::unknown_config_keys(contents)
+        .into_iter()
+        .map(|key| ConfigIssue::warning(key, "unknown config key (ignored)"))
+        .collect()
 }
 
 pub fn redacted_config(config: &Config) -> Config {
@@ -1464,6 +1624,118 @@ fn profile_ok(stdout: String) -> Output {
     }
 }
 
+fn update_profile_scalar(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+) -> Result<String, String> {
+    let before = tipple_config::load_from(path).map_err(|err| err.to_string())?;
+    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let mut overlay: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
+    if !overlay.is_table() {
+        return Err("profile must be a TOML table of config overrides".to_string());
+    }
+    let mut after = before.clone();
+    let changed = apply_config_set(&mut after, key, value, themes, providers)?;
+    after.general.profile = None;
+    let before_value = toml::Value::try_from(&before).map_err(|err| err.to_string())?;
+    let after_value = toml::Value::try_from(&after).map_err(|err| err.to_string())?;
+    let mut changes = Vec::new();
+    collect_toml_changes(&before_value, &after_value, &mut Vec::new(), &mut changes);
+    for (change_path, new_value) in changes {
+        match new_value {
+            Some(value) => set_toml_path(&mut overlay, &change_path, value),
+            None => remove_toml_path(&mut overlay, &change_path),
+        }
+    }
+    let rendered = toml::to_string_pretty(&overlay).map_err(|err| err.to_string())?;
+    std::fs::write(path, rendered).map_err(|err| err.to_string())?;
+    Ok(changed)
+}
+
+fn collect_toml_changes(
+    before: &toml::Value,
+    after: &toml::Value,
+    path: &mut Vec<String>,
+    changes: &mut Vec<(Vec<String>, Option<toml::Value>)>,
+) {
+    match (before, after) {
+        (toml::Value::Table(before_table), toml::Value::Table(after_table)) => {
+            for (key, before_value) in before_table {
+                match after_table.get(key) {
+                    Some(after_value) if after_value != before_value => {
+                        path.push(key.clone());
+                        collect_toml_changes(before_value, after_value, path, changes);
+                        path.pop();
+                    }
+                    None => {
+                        let mut removed = path.clone();
+                        removed.push(key.clone());
+                        changes.push((removed, None));
+                    }
+                    _ => {}
+                }
+            }
+            for (key, after_value) in after_table {
+                if !before_table.contains_key(key) {
+                    let mut added = path.clone();
+                    added.push(key.clone());
+                    changes.push((added, Some(after_value.clone())));
+                }
+            }
+        }
+        _ if before != after => changes.push((path.clone(), Some(after.clone()))),
+        _ => {}
+    }
+}
+
+fn set_toml_path(root: &mut toml::Value, path: &[String], value: toml::Value) {
+    let Some((last, parents)) = path.split_last() else {
+        *root = value;
+        return;
+    };
+    let mut current = root;
+    for key in parents {
+        if !current.is_table() {
+            *current = toml::Value::Table(toml::Table::new());
+        }
+        let Some(table) = current.as_table_mut() else {
+            return;
+        };
+        if !table.contains_key(key) {
+            table.insert(key.clone(), toml::Value::Table(toml::Table::new()));
+        }
+        let Some(next) = table.get_mut(key) else {
+            return;
+        };
+        current = next;
+    }
+    if !current.is_table() {
+        *current = toml::Value::Table(toml::Table::new());
+    }
+    if let Some(table) = current.as_table_mut() {
+        table.insert(last.clone(), value);
+    }
+}
+
+fn remove_toml_path(root: &mut toml::Value, path: &[String]) {
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
+    let mut current = root;
+    for key in parents {
+        let Some(next) = current.as_table_mut().and_then(|table| table.get_mut(key)) else {
+            return;
+        };
+        current = next;
+    }
+    if let Some(table) = current.as_table_mut() {
+        table.remove(last);
+    }
+}
+
 pub fn profile_command(action: Option<ProfileAction>) -> Output {
     let paths = tipple_config::paths();
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -1590,10 +1862,41 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
                 return profile_error(format!("invalid profile name `{name}`"));
             }
             let path = profiles::profile_path(&paths, &name);
-            match std::fs::remove_file(&path) {
-                Ok(()) => profile_ok(format!("deleted profile {name}\n")),
-                Err(err) => profile_error(format!("cannot delete {}: {err}", path.display())),
+            if let Err(err) = std::fs::remove_file(&path) {
+                return profile_error(format!("cannot delete {}: {err}", path.display()));
             }
+            let mut cleared_project = false;
+            for candidate in profiles::project_profile_candidates(&cwd) {
+                if profiles::read_project_profile(&candidate).as_deref() == Some(name.as_str()) {
+                    match std::fs::remove_file(&candidate) {
+                        Ok(()) => cleared_project = true,
+                        Err(err) => {
+                            return profile_error(format!(
+                                "deleted profile {name}, but could not clear {}: {err}",
+                                candidate.display()
+                            ));
+                        }
+                    }
+                }
+            }
+            let mut cleared_global = false;
+            if base.general.profile.as_deref() == Some(name.as_str()) {
+                let mut updated = base;
+                updated.general.profile = None;
+                if let Err(err) = tipple_config::save_to(&updated, &paths.config_file) {
+                    return profile_error(format!(
+                        "deleted profile {name}, but could not clear the global default: {err}"
+                    ));
+                }
+                cleared_global = true;
+            }
+            let suffix = match (cleared_project, cleared_global) {
+                (true, true) => " (cleared project and global selections)",
+                (true, false) => " (cleared project selection)",
+                (false, true) => " (cleared global default)",
+                (false, false) => "",
+            };
+            profile_ok(format!("deleted profile {name}{suffix}\n"))
         }
         Some(ProfileAction::Set { name, key, value }) => {
             if !profiles::valid_profile_name(&name) {
@@ -1603,25 +1906,16 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
             if !path.is_file() {
                 return profile_error(format!("profile `{name}` not found at {}", path.display()));
             }
-            let mut profile_config = match tipple_config::load_from(&path) {
-                Ok(config) => config,
-                Err(err) => return profile_error(err.to_string()),
-            };
             let themes = tipple_tui::theme::theme_names();
-            let changed = match apply_config_set(
-                &mut profile_config,
+            match update_profile_scalar(
+                &path,
                 &key,
                 &value,
                 &themes,
                 tipple_provider::known_providers(),
             ) {
-                Ok(changed) => changed,
-                Err(err) => return profile_error(err),
-            };
-            profile_config.general.profile = None;
-            match tipple_config::save_to(&profile_config, &path) {
-                Ok(()) => profile_ok(format!("{changed} in profile {name}\n")),
-                Err(err) => profile_error(err.to_string()),
+                Ok(changed) => profile_ok(format!("{changed} in profile {name}\n")),
+                Err(err) => profile_error(err),
             }
         }
     }
@@ -1630,7 +1924,7 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tipple_config::McpServerConfig;
+    use tipple_config::{HookEntry, HookEvent, McpServerConfig};
     use tipple_provider::known_providers;
 
     const THEMES: &[&str] = &[
@@ -1644,6 +1938,68 @@ mod tests {
 
     fn providers_ok(_: &str) -> bool {
         true
+    }
+
+    #[test]
+    fn unknown_top_level_keys_are_reported_as_warnings() {
+        let issues = unknown_key_issues(
+            "config_version = 1\n[tool]\ndefault = \"allow\"\n\n[general]\ntheme = \"dark\"\n",
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].key, "tool");
+        assert_eq!(issues[0].severity, Severity::Warning);
+        assert!(issues[0].line().contains("unknown config key"));
+        assert!(unknown_key_issues("[general]\ntheme = \"dark\"\n").is_empty());
+    }
+
+    #[test]
+    fn profile_set_preserves_sparse_overlay_and_only_changes_requested_key() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-profile-set-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("work.toml");
+        std::fs::write(
+            &path,
+            "[general]\ntheme = \"forest\"\n\n[budget]\nsession_usd = 2.5\n",
+        )
+        .unwrap();
+
+        update_profile_scalar(
+            &path,
+            "general.default_model",
+            "gpt-5",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        let raw: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(raw["general"]["theme"].as_str(), Some("forest"));
+        assert_eq!(raw["budget"]["session_usd"].as_float(), Some(2.5));
+        assert_eq!(raw["general"]["default_model"].as_str(), Some("gpt-5"));
+        assert!(raw.get("config_version").is_none());
+        assert!(raw.get("providers").is_none());
+
+        update_profile_scalar(
+            &path,
+            "general.default_model",
+            "unset",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        let raw: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(raw["general"]["theme"].as_str(), Some("forest"));
+        assert_eq!(raw["budget"]["session_usd"].as_float(), Some(2.5));
+        assert!(raw["general"].get("default_model").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1742,6 +2098,41 @@ mod tests {
     }
 
     #[test]
+    fn validation_rejects_invalid_provider_base_urls() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "openai".to_string(),
+            tipple_config::ProviderConfig {
+                base_url: Some("not a url".to_string()),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: providers.openai.base_url: invalid base_url"),
+            "{joined}"
+        );
+        config.providers.get_mut("openai").unwrap().base_url =
+            Some("http://localhost:11434/v1".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .all(|issue| issue.key != "providers.openai.base_url"));
+        config.providers.get_mut("openai").unwrap().base_url =
+            Some("ftp://example.com".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.key == "providers.openai.base_url"
+                && issue.message.contains("http or https")));
+    }
+
+    #[test]
     fn validation_checks_secret_manager_settings() {
         let mut config = Config::default();
         config.secrets.provider = "vault".to_string();
@@ -1762,6 +2153,304 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_ci_watch_poll_interval() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key == "ci_watch.poll_interval_secs")
+        );
+
+        config.ci_watch.poll_interval_secs = 0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.key == "ci_watch.poll_interval_secs"
+                    && issue.message.contains("at least 1 second")),
+            "{issues:?}"
+        );
+
+        config.ci_watch.enabled = false;
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key == "ci_watch.poll_interval_secs")
+        );
+    }
+
+    #[test]
+    fn validation_checks_routing_tier_references() {
+        let mut config = Config::default();
+        config
+            .routing
+            .tiers
+            .insert("fast".to_string(), Default::default());
+        config
+            .routing
+            .role_tiers
+            .insert("coder".to_string(), "fast".to_string());
+        config
+            .routing
+            .role_tiers
+            .insert("reviewer".to_string(), "missing".to_string());
+        config
+            .routing
+            .tool_tiers
+            .insert("shell".to_string(), "ghost".to_string());
+        config.routing.default_tier = Some("absent".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: routing.default_tier: unknown routing tier `absent`"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: routing.role_tiers.reviewer: unknown routing tier `missing`"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: routing.tool_tiers.shell: unknown routing tier `ghost`"),
+            "{joined}"
+        );
+        assert!(!joined.contains("routing.role_tiers.coder"), "{joined}");
+
+        let mut disabled = config.clone();
+        disabled.routing.enabled = false;
+        let issues = validate_config(&disabled, THEMES, known_providers(), &providers_ok);
+        assert!(!issues.iter().any(|issue| issue.key.starts_with("routing.")));
+    }
+
+    #[test]
+    fn validation_checks_lsp_servers() {
+        let mut config = Config::default();
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "  ".to_string(),
+            args: Vec::new(),
+            extensions: vec!["rs".to_string()],
+            env: Default::default(),
+        });
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "rust-analyzer".to_string(),
+            args: Vec::new(),
+            extensions: vec![" . ".to_string()],
+            env: Default::default(),
+        });
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "rust-analyzer".to_string(),
+            args: Vec::new(),
+            extensions: vec!["rs".to_string()],
+            env: Default::default(),
+        });
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: lsp.servers[0].command: LSP server needs a command"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: lsp.servers[1].extensions: LSP server needs at least one file extension"
+            ),
+            "{joined}"
+        );
+        assert!(!joined.contains("lsp.servers[2]"), "{joined}");
+    }
+
+    #[test]
+    fn validation_checks_compaction_threshold() {
+        let mut config = Config::default();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(!issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
+
+        config.compaction.threshold = 1.5;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains(
+                "error: compaction.threshold: compaction threshold must be a fraction between 0 and 1"
+            ),
+            "{joined}"
+        );
+
+        config.compaction.threshold = 0.0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
+
+        config.compaction.threshold = 1.0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(!issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
+    }
+
+    #[test]
+    fn validation_checks_hooks_entries() {
+        let mut config = Config::default();
+        config.hooks.entries.push(HookEntry {
+            event: HookEvent::PreToolUse,
+            matcher: "*".to_string(),
+            command: "   ".to_string(),
+            timeout: 250,
+        });
+        config.hooks.entries.push(HookEntry {
+            event: HookEvent::AgentStop,
+            matcher: String::new(),
+            command: "true".to_string(),
+            timeout: 0,
+        });
+        config.hooks.entries.push(HookEntry {
+            event: HookEvent::PostToolUse,
+            matcher: String::new(),
+            command: "true".to_string(),
+            timeout: 1_000,
+        });
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: hooks.entries[0].command: hook command must not be empty"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: hooks.entries[1].timeout: hook timeout must be at least 1 ms"),
+            "{joined}"
+        );
+        assert!(!joined.contains("hooks.entries[2]"), "{joined}");
+    }
+
+    #[test]
+    fn validation_checks_mcp_server_endpoints() {
+        let mut config = Config::default();
+        config
+            .mcp
+            .servers
+            .insert("empty".to_string(), McpServerConfig::default());
+        config.mcp.servers.insert(
+            "http-no-url".to_string(),
+            McpServerConfig {
+                transport: "http".to_string(),
+                ..Default::default()
+            },
+        );
+        config.mcp.servers.insert(
+            "bad-url".to_string(),
+            McpServerConfig {
+                transport: "http".to_string(),
+                url: "ftp://example.test".to_string(),
+                ..Default::default()
+            },
+        );
+        config.mcp.servers.insert(
+            "zero-timeout".to_string(),
+            McpServerConfig {
+                command: "npx".to_string(),
+                timeout_ms: Some(0),
+                ..Default::default()
+            },
+        );
+        config.mcp.servers.insert(
+            "good".to_string(),
+            McpServerConfig {
+                command: "gh".to_string(),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined
+                .contains("error: mcp.servers.empty.command: MCP server needs a command or a url"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: mcp.servers.http-no-url.url: http MCP server needs a url"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: mcp.servers.bad-url.url: MCP server url must start with"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: mcp.servers.zero-timeout.timeout_ms:"),
+            "{joined}"
+        );
+        assert!(!joined.contains("mcp.servers.good"), "{joined}");
+    }
+
+    #[test]
+    fn validation_checks_lsp_server_entries() {
+        let mut config = Config::default();
+        config.lsp.servers = vec![
+            LspServerConfig {
+                command: "   ".to_string(),
+                extensions: vec!["rs".to_string()],
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "rust-analyzer".to_string(),
+                extensions: Vec::new(),
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "pyright-langserver".to_string(),
+                extensions: vec![" . ".to_string(), "".to_string()],
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "gopls".to_string(),
+                extensions: vec!["go".to_string()],
+                ..Default::default()
+            },
+        ];
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: lsp.servers[0].command: LSP server needs a command"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: lsp.servers[1].extensions: LSP server needs at least one file extension"
+            ),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: lsp.servers[2].extensions:"),
+            "{joined}"
+        );
+        assert!(!joined.contains("lsp.servers[3]"), "{joined}");
+        assert!(!joined.contains("lsp.servers[0].extensions"), "{joined}");
     }
 
     #[test]

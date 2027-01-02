@@ -296,6 +296,11 @@ impl ToolRegistry {
             .any(|client| client.is_alive())
     }
 
+    pub fn with_permission_overrides(&self, overrides: &BTreeMap<String, Permission>) -> Self {
+        let sandbox = Arc::new(self.sandbox.with_permission_overrides(overrides));
+        self.subset(None, &[], sandbox)
+    }
+
     pub fn set_permission(&mut self, tool: impl Into<String>, permission: Permission) -> &mut Self {
         self.sandbox.set_permission(tool, permission);
         self
@@ -374,6 +379,7 @@ impl ToolRegistry {
             .unwrap_or_else(|| self.sandbox.permission_for(name));
         match self.sandbox.resolve_with_default(name, &input, fallback) {
             Decision::Allow => {}
+            Decision::Ask if ctx.hook_allow => {}
             Decision::Ask => {
                 return Execution::PermissionRequired {
                     tool: name.to_string(),

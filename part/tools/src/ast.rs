@@ -89,6 +89,15 @@ fn parse(source: &str, language: AstLanguage, path: &Path) -> Result<tree_sitter
         .ok_or_else(|| "tree-sitter failed to parse source".to_string())
 }
 
+fn line_and_column(source: &str, byte: usize) -> (usize, usize) {
+    let byte = byte.min(source.len());
+    let before = &source[..byte];
+    let line = before.bytes().filter(|value| *value == b'\n').count() + 1;
+    let line_start = before.rfind('\n').map(|index| index + 1).unwrap_or(0);
+    let column = source[line_start..byte].chars().count() + 1;
+    (line, column)
+}
+
 pub fn query_matches(source: &str, path: &Path, query_text: &str) -> Result<Vec<AstMatch>, String> {
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
@@ -107,7 +116,7 @@ pub fn query_matches(source: &str, path: &Path, query_text: &str) -> Result<Vec<
                 .utf8_text(source.as_bytes())
                 .unwrap_or_default()
                 .to_string();
-            let position = node.start_position();
+            let (line, column) = line_and_column(source, node.start_byte());
             results.push(AstMatch {
                 capture: names
                     .get(capture.index as usize)
@@ -115,8 +124,8 @@ pub fn query_matches(source: &str, path: &Path, query_text: &str) -> Result<Vec<
                     .unwrap_or_default(),
                 kind: node.kind().to_string(),
                 text,
-                line: position.row + 1,
-                column: position.column + 1,
+                line,
+                column,
                 start_byte: node.start_byte(),
                 end_byte: node.end_byte(),
             });
@@ -130,18 +139,21 @@ fn walk_files(root: &Path, current: &Path, collected: &mut Vec<PathBuf>) {
         return;
     };
     for entry in entries.filter_map(|entry| entry.ok()) {
-        let path = entry.path();
-        let Ok(metadata) = fs::metadata(&path) else {
+        let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        if metadata.is_dir() {
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if SKIPPED_DIRS.contains(&name.as_ref()) {
                 continue;
             }
             walk_files(root, &path, collected);
-        } else if metadata.is_file() {
+        } else if file_type.is_file() {
             if let Ok(relative) = path.strip_prefix(root) {
                 collected.push(relative.to_path_buf());
             }
@@ -302,13 +314,13 @@ pub fn replace_capture(
                 .utf8_text(source.as_bytes())
                 .unwrap_or_default()
                 .to_string();
-            let position = node.start_position();
+            let (line, column) = line_and_column(&source, node.start_byte());
             edits.push((
                 node.start_byte(),
                 node.end_byte(),
                 rendered,
-                position.row + 1,
-                position.column + 1,
+                line,
+                column,
                 old,
                 name,
             ));
@@ -370,6 +382,12 @@ fn render_template(template: &str, captures: &[(String, String)]) -> String {
 }
 
 pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Result<Value, String> {
+    if from.trim().is_empty() {
+        return Err("rename needs a non-empty identifier to replace".to_string());
+    }
+    if to.trim().is_empty() {
+        return Err("rename needs a non-empty replacement identifier".to_string());
+    }
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
     let query_text = language.identifier_query();
@@ -395,13 +413,8 @@ pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Resu
             let node = capture.node;
             let text = node.utf8_text(source.as_bytes()).unwrap_or_default();
             if text == from {
-                let position = node.start_position();
-                edits.push((
-                    node.start_byte(),
-                    node.end_byte(),
-                    position.row + 1,
-                    position.column + 1,
-                ));
+                let (line, column) = line_and_column(&source, node.start_byte());
+                edits.push((node.start_byte(), node.end_byte(), line, column));
             }
         }
     }
@@ -483,6 +496,51 @@ mod tests {
     }
 
     #[test]
+    fn rename_rejects_blank_identifiers_without_touching_the_file() {
+        let dir = temp_dir("blank-rename");
+        let file = dir.join("demo.rs");
+        fs::write(&file, "fn alpha() -> i32 { 1 }\n").unwrap();
+        let empty_to = rename_identifier(&file, "alpha", "   ", true).unwrap_err();
+        assert!(empty_to.contains("non-empty replacement"), "{empty_to}");
+        let empty_from = rename_identifier(&file, "", "beta", true).unwrap_err();
+        assert!(empty_from.contains("non-empty identifier"), "{empty_from}");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "fn alpha() -> i32 { 1 }\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn columns_count_characters_not_utf8_bytes() {
+        let dir = temp_dir("columns");
+        let file = dir.join("demo.rs");
+        fs::write(&file, "const café = alpha;\nfn beta() {}\n").unwrap();
+        let matches = query_matches(
+            "const café = alpha;\nfn beta() {}\n",
+            &file,
+            "(identifier) @id",
+        )
+        .unwrap();
+        let alpha = matches
+            .iter()
+            .find(|item| item.text == "alpha")
+            .expect("alpha identifier");
+        assert_eq!(alpha.line, 1);
+        assert_eq!(alpha.column, 14);
+        let beta = matches
+            .iter()
+            .find(|item| item.text == "beta")
+            .expect("beta identifier");
+        assert_eq!(beta.line, 2);
+        assert_eq!(beta.column, 4);
+        let renamed = rename_identifier(&file, "alpha", "gamma", false).unwrap();
+        assert_eq!(renamed["changes"][0]["line"], 1);
+        assert_eq!(renamed["changes"][0]["column"], 14);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn renames_identifiers_in_python() {
         let dir = temp_dir("ast-rename");
         let file = dir.join("main.py");
@@ -518,5 +576,44 @@ mod tests {
         let result = structural_search(&dir, "(identifier) @id", Some(&notes), None).unwrap_err();
         assert!(result.contains("unsupported language"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn walker_skips_symlinks_out_of_the_workspace() {
+        let base = temp_dir("ast-symlink");
+        let workspace = base.join("workspace");
+        let outside = base.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let outside_file = outside.join("lib.rs");
+        fs::write(&outside_file, "fn old_name() {}\n").unwrap();
+        fs::write(workspace.join("main.rs"), "fn old_name() {}\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, workspace.join("link")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside_file, workspace.join("alias.rs")).unwrap();
+        let targets = target_files(&workspace, None, None).unwrap();
+        assert_eq!(targets, vec![workspace.join("main.rs")]);
+        let found = structural_search(&workspace, "(identifier) @id", None, None).unwrap();
+        assert!(
+            found["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["file"].as_str().unwrap_or("") == "main.rs"),
+            "{found}"
+        );
+        for target in &targets {
+            rename_identifier(target, "old_name", "new_name", true).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(&outside_file).unwrap(),
+            "fn old_name() {}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.join("main.rs")).unwrap(),
+            "fn new_name() {}\n"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

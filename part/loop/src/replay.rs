@@ -447,14 +447,20 @@ pub struct ReplayOutcome {
     pub events: Vec<AgentEvent>,
     pub transcript: String,
     pub text: String,
+    pub stop_reason: StopReason,
 }
 
 impl ReplayOutcome {
+    pub fn failed(&self) -> bool {
+        self.stop_reason == StopReason::Unknown
+    }
+
     pub fn to_json(&self) -> Value {
         serde_json::json!({
             "text": self.text,
             "transcript": self.transcript,
             "events": self.events,
+            "stop_reason": format!("{:?}", self.stop_reason).to_lowercase(),
         })
     }
 }
@@ -471,15 +477,19 @@ pub fn render_transcript(events: &[AgentEvent]) -> String {
 
 pub fn transcript_text(events: &[AgentEvent]) -> String {
     let mut out = String::new();
+    let mut text_start = 0usize;
     for event in events {
         match event {
             AgentEvent::TextDelta { text } => out.push_str(text),
+            AgentEvent::StreamReset => out.truncate(text_start),
             AgentEvent::ToolOutput { content, .. } => {
                 out.push_str(content);
                 out.push('\n');
+                text_start = out.len();
             }
             AgentEvent::Error { message } => {
                 out.push_str(&format!("error: {message}\n"));
+                text_start = out.len();
             }
             _ => {}
         }
@@ -550,7 +560,7 @@ pub async fn replay_fixture(
     let agent = replay_loop(fixture, cwd, provider, tools);
     let (sink, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     let cancel = Cancellation::new();
-    let _ = agent
+    let outcome = agent
         .run(vec![tipple_provider::Message::user(prompt)], &sink, &cancel)
         .await;
     drop(sink);
@@ -564,6 +574,7 @@ pub async fn replay_fixture(
         events,
         transcript,
         text,
+        stop_reason: outcome.stop_reason,
     })
 }
 

@@ -588,12 +588,9 @@ mod tests {
 
     #[test]
     fn spawn_sse_returns_none_when_connect_fails() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
         let buffer = Arc::new(StdMutex::new(Vec::new()));
         let out: SharedWriter = Arc::new(Mutex::new(Box::new(SharedBuffer(buffer))));
-        assert!(spawn_sse(format!("http://{addr}"), "token".to_string(), out).is_none());
+        assert!(spawn_sse("http://127.0.0.1:0".to_string(), "token".to_string(), out).is_none());
     }
 
     #[test]

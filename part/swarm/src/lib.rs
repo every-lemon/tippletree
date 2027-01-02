@@ -472,7 +472,7 @@ impl MergeQueue {
     pub fn next(&self) -> Result<Option<QueueItem>, SwarmError> {
         let mut items = self.load()?.items;
         items.retain(|item| item.status.is_queued());
-        items.sort_by_key(|item| (item.enqueued_at_ms, item.id.clone()));
+        items.sort_by_key(|item| item.enqueued_at_ms);
         Ok(items.into_iter().next())
     }
 
@@ -844,6 +844,42 @@ mod tests {
         assert_eq!(remaining.branch, "agent/c");
         assert!(remaining.task_id.is_none());
         assert!(remaining.owner.is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn queue_next_keeps_enqueue_order_for_items_with_the_same_timestamp() {
+        let root = temp_root("fifo");
+        let queue = MergeQueue::new(&root);
+        let file = QueueFile {
+            next_id: 10,
+            items: vec![
+                QueueItem {
+                    id: "Q-9".to_string(),
+                    branch: "agent/nine".to_string(),
+                    task_id: None,
+                    owner: None,
+                    status: QueueStatus::Queued,
+                    error: None,
+                    enqueued_at_ms: 100,
+                    updated_at_ms: 100,
+                },
+                QueueItem {
+                    id: "Q-10".to_string(),
+                    branch: "agent/ten".to_string(),
+                    task_id: None,
+                    owner: None,
+                    status: QueueStatus::Queued,
+                    error: None,
+                    enqueued_at_ms: 100,
+                    updated_at_ms: 100,
+                },
+            ],
+        };
+        queue.save(&file).unwrap();
+        let next = queue.next().unwrap().unwrap();
+        assert_eq!(next.id, "Q-9");
+        assert_eq!(next.branch, "agent/nine");
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -74,20 +74,20 @@ jobs:
             target: aarch64-unknown-linux-gnu
             archive: tipple-linux-aarch64.tar.gz
             platform: unix
-          - name: macos-aarch64
-            runner: macos-latest
-            target: aarch64-apple-darwin
-            archive: tipple-macos-aarch64.tar.gz
-            platform: unix
-          - name: macos-x86_64
-            runner: macos-latest
-            target: x86_64-apple-darwin
-            archive: tipple-macos-x86_64.tar.gz
+          - name: linux-x86_64-musl
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            archive: tipple-linux-x86_64-musl.tar.gz
             platform: unix
           - name: windows-x86_64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             archive: tipple-windows-x86_64.zip
+            platform: windows
+          - name: windows-aarch64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            archive: tipple-windows-aarch64.zip
             platform: windows
     steps:
       - uses: actions/checkout@v4
@@ -99,8 +99,9 @@ jobs:
           path: dist
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+
+      - name: Add the Rust target to the pinned toolchain
+        run: rustup target add ${{ matrix.target }}
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -112,7 +113,16 @@ jobs:
           restore-keys: |
             release-${{ matrix.target }}-
 
+      - name: Install musl toolchain
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
       - name: Build release binary
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
         run: cargo build --release --locked -p tipple-cli --target ${{ matrix.target }}
 
       - name: Package archive and checksum
@@ -153,6 +163,49 @@ jobs:
           [System.IO.File]::WriteAllText("${{ matrix.archive }}.sha256", "$hash  ${{ matrix.archive }}`n", [System.Text.Encoding]::ASCII)
           Get-Content "${{ matrix.archive }}.sha256"
 
+      - name: Verify archive runs
+        if: matrix.platform == 'unix'
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify="$(mktemp -d)"
+          tar -xzf "${{ matrix.archive }}" -C "$verify"
+          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-musl" ]; then
+            if ldd "$verify/tipple" 2>&1 | grep -qi 'not a dynamic executable\|statically linked'; then
+              echo "musl build is static"
+            else
+              ldd "$verify/tipple" || true
+              echo "musl build links libc dynamically" >&2
+              exit 1
+            fi
+          fi
+          runner_args=""
+          if [ "$(uname -s)" = "Darwin" ] && [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+            if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              echo "Rosetta is unavailable on this runner; skipping the x86_64 run check" >&2
+              exit 0
+            fi
+            runner_args="arch -x86_64"
+          fi
+          version="$($runner_args "$verify/tipple" --version)"
+          echo "$version"
+          case "$version" in
+            tippletree\ *) ;;
+            *) echo "unexpected --version output: $version" >&2; exit 1 ;;
+          esac
+
+      - name: Verify archive runs
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $verify = Join-Path $env:RUNNER_TEMP "verify"
+          if (Test-Path $verify) { Remove-Item -Recurse -Force $verify }
+          Expand-Archive -Path "${{ matrix.archive }}" -DestinationPath $verify
+          $version = & (Join-Path $verify "tipple.exe") --version
+          Write-Host $version
+          if (-not ($version -like "tippletree *")) { throw "unexpected --version output: $version" }
+
       - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
@@ -162,9 +215,252 @@ jobs:
             ${{ matrix.archive }}.sha256
           if-no-files-found: error
 
+  macos:
+    name: macos-${{ matrix.artifact }}
+    needs: assets
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact: macos-aarch64
+            target: aarch64-apple-darwin
+          - artifact: macos-x86_64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Add the Rust target to the pinned toolchain
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            release-${{ matrix.target }}-
+
+      - name: Build release binary
+        run: cargo build --release --locked -p tipple-cli --target ${{ matrix.target }}
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: target/${{ matrix.target }}/release/tipple
+          if-no-files-found: error
+
+  universal:
+    name: macos-universal
+    needs: [assets, macos]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      archive: tipple-macos-universal.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download man pages and completions
+        uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: dist
+
+      - name: Download macOS binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: macos-*
+          path: binaries
+
+      - name: Package archive and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          lipo -create -output dist/tipple \
+            binaries/macos-aarch64/tipple \
+            binaries/macos-x86_64/tipple
+          chmod +x dist/tipple
+          cp LICENSE README.md CHANGELOG.md dist/
+          cp -R docs dist/docs
+          for required in dist/man/tipple.1 dist/completions/tipple.bash dist/completions/_tipple dist/completions/tipple.fish dist/completions/_tipple.ps1 dist/completions/tipple.elv dist/docs/install.md dist/CHANGELOG.md; do
+            [ -e "$required" ] || { echo "missing $required in dist" >&2; exit 1; }
+          done
+          tar -czf "$archive" -C dist tipple LICENSE README.md CHANGELOG.md docs man completions
+          shasum -a 256 "$archive" > "$archive.sha256"
+          cat "$archive.sha256"
+
+      - name: Verify archive runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify="$(mktemp -d)"
+          tar -xzf "$archive" -C "$verify"
+          archs="$(lipo -archs "$verify/tipple")"
+          echo "architectures: $archs"
+          case "$archs" in
+            *x86_64*) ;;
+            *) echo "universal binary is missing x86_64" >&2; exit 1 ;;
+          esac
+          case "$archs" in
+            *arm64*) ;;
+            *) echo "universal binary is missing arm64" >&2; exit 1 ;;
+          esac
+          version="$("$verify/tipple" --version)"
+          echo "$version"
+          case "$version" in
+            tippletree\ *) ;;
+            *) echo "unexpected --version output: $version" >&2; exit 1 ;;
+          esac
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: |
+            ${{ env.archive }}
+            ${{ env.archive }}.sha256
+          if-no-files-found: error
+
+  packages:
+    name: linux packages
+    needs: [assets, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download man pages and completions
+        uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: dist
+
+      - name: Download Linux archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          path: archives
+
+      - name: Build deb and rpm packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(awk '/^\[workspace.package\]/{f=1} f && /^version/{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)"
+          echo "version: $version"
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          nfpm="$(go env GOPATH)/bin/nfpm"
+          for pair in "amd64:x86_64" "arm64:aarch64"; do
+            arch="${pair%%:*}"
+            target="${pair##*:}"
+            tar -xzf "archives/linux-${target}/tipple-linux-${target}.tar.gz" -C dist tipple
+            NFPM_ARCH="$arch" NFPM_VERSION="$version" "$nfpm" package --config packaging/nfpm.yaml --packager deb --target "dist/tipple_${version}_${arch}.deb"
+            NFPM_ARCH="$arch" NFPM_VERSION="$version" "$nfpm" package --config packaging/nfpm.yaml --packager rpm --target "dist/tipple-${version}.${target}.rpm"
+            ( cd dist && sha256sum "tipple_${version}_${arch}.deb" > "tipple_${version}_${arch}.deb.sha256" && sha256sum "tipple-${version}.${target}.rpm" > "tipple-${version}.${target}.rpm.sha256" )
+          done
+          ls -l dist/*.deb dist/*.rpm
+
+      - name: Verify the deb installs and runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb="$(ls dist/tipple_*_amd64.deb)"
+          sudo dpkg -i "$deb"
+          /usr/bin/tipple --version
+          test -L /usr/bin/tt
+          test -f /usr/share/man/man1/tipple.1
+          test -f /usr/share/bash-completion/completions/tipple
+
+      - name: Verify the rpm metadata and contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          rpm_file="$(ls dist/tipple-*.x86_64.rpm)"
+          rpm -qip "$rpm_file"
+          rpm -qlp "$rpm_file" | tee rpm-contents.txt
+          grep -q '^/usr/bin/tipple$' rpm-contents.txt
+          grep -q '^/usr/bin/tt$' rpm-contents.txt
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/*.deb
+            dist/*.deb.sha256
+            dist/*.rpm
+            dist/*.rpm.sha256
+          if-no-files-found: error
+
+  windows-installer:
+    name: windows installer
+    needs: [assets, build]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Windows archive
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x86_64
+          path: archives
+
+      - name: Extract the release binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Expand-Archive -Path archives/tipple-windows-x86_64.zip -DestinationPath dist
+          if (-not (Test-Path dist/tipple.exe)) { throw "dist/tipple.exe missing" }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          Write-Host "version: $version"
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup is missing at $iscc" }
+          & $iscc "/DAppVersion=$version" packaging/windows/tipple.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "dist/tipple-windows-x86_64-setup.exe"
+          if (-not (Test-Path $setup)) { throw "installer not built" }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$setup.sha256", "$hash  tipple-windows-x86_64-setup.exe`n", [System.Text.Encoding]::ASCII)
+
+      - name: Verify the installer installs and runs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $target = Join-Path $env:RUNNER_TEMP "tipple-install"
+          & "dist/tipple-windows-x86_64-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$target"
+          $exe = Join-Path $target "tipple.exe"
+          if (-not (Test-Path $exe)) { throw "installer did not place tipple.exe" }
+          $version = & $exe --version
+          Write-Host $version
+          if (-not ($version -like "tippletree *")) { throw "unexpected --version output: $version" }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            dist/tipple-windows-x86_64-setup.exe
+            dist/tipple-windows-x86_64-setup.exe.sha256
+          if-no-files-found: error
+
   publish:
     name: publish release
-    needs: build
+    needs: [build, universal, packages, windows-installer]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
@@ -201,11 +497,15 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          FLAGS=()
+          case "${TAG#v}" in
+            *-*) FLAGS=(--prerelease) ;;
+          esac
           if [ -s notes.md ]; then
             gh release view "$TAG" >/dev/null 2>&1 || \
-              gh release create "$TAG" --title "TippleTree ${TAG}" --notes-file notes.md
+              gh release create "$TAG" --title "TippleTree ${TAG}" --notes-file notes.md "${FLAGS[@]}"
           else
             gh release view "$TAG" >/dev/null 2>&1 || \
-              gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes
+              gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes "${FLAGS[@]}"
           fi
-          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 dist/SHA256SUMS --clobber
+          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*-setup.exe dist/*.sha256 dist/SHA256SUMS --clobber

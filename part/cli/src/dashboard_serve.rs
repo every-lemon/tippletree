@@ -17,6 +17,7 @@ use tipple_tools::health::{self, HealthOptions};
 
 const PAGE: &str = include_str!("dashboard.html");
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
+const REPORT_FILE: &str = "dashboard-report.html";
 
 #[derive(Debug, Clone)]
 pub struct DashboardServerState {
@@ -332,6 +333,42 @@ fn whoami_value(state: &DashboardServerState, role: WorkspaceRole) -> Value {
     })
 }
 
+async fn write_report_action(state: &DashboardServerState) -> HttpResponse {
+    let options = DashboardOptions {
+        days: state.days,
+        limit: 5,
+        skip_issues: state.skip_issues,
+        session_limit: state.session_limit,
+    };
+    let value = dashboard::collect(&[state.cwd.clone()], &options).await;
+    let reports: Vec<Value> = value
+        .get("workspaces")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let html = dashboard::render_html(&value, &reports);
+    let dir = state
+        .config
+        .workspace
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.cwd.clone());
+    let target = dir.join(REPORT_FILE);
+    match std::fs::write(&target, html.as_bytes()) {
+        Ok(()) => HttpResponse::json(
+            200,
+            json!({"path": target.display().to_string(), "bytes": html.len()}),
+        ),
+        Err(err) => HttpResponse::json(
+            500,
+            json!({"error": format!("cannot write {}: {err}", target.display())}),
+        ),
+    }
+}
+
 fn query_days(query: &HashMap<String, String>, default: u64) -> u64 {
     query
         .get("days")
@@ -453,6 +490,9 @@ pub async fn handle_request(
                 }),
             );
         }
+        if request.method == "POST" && path == "/api/actions/report" {
+            return write_report_action(state).await;
+        }
         return HttpResponse::json(405, json!({"error": "method not allowed"}));
     }
     match path {
@@ -485,7 +525,7 @@ pub async fn handle_request(
             HttpResponse::json(200, value)
         }
         "/api/stats" => {
-            let days = query_days(&query, 30);
+            let days = query_days(&query, state.days);
             match tipple_tui::stats::load_default(days as usize) {
                 Ok(view) => HttpResponse::json(200, tipple_tui::stats::stats_json(&view)),
                 Err(err) => HttpResponse::json(500, json!({"error": err})),
@@ -779,6 +819,27 @@ mod tests {
         assert_eq!(response.status, 200);
     }
 
+    #[tokio::test]
+    async fn stats_panel_follows_the_configured_window() {
+        let state =
+            DashboardServerState::new(PathBuf::from("."), "secret-token".to_string(), 90, 10, true);
+        let port = 8788u16;
+        let headers = [
+            ("host", "127.0.0.1:8788"),
+            ("authorization", "Bearer secret-token"),
+        ];
+        let response = handle_request(&state, &request("/api/stats", &headers), port).await;
+        assert_eq!(response.status, 200);
+        let payload: Value = serde_json::from_str(&response.body).expect("stats json");
+        assert_eq!(
+            payload["days"], 90,
+            "the cost panel must use the window the server was started with"
+        );
+        let response = handle_request(&state, &request("/api/stats?days=7", &headers), port).await;
+        let payload: Value = serde_json::from_str(&response.body).expect("stats json");
+        assert_eq!(payload["days"], 7);
+    }
+
     #[test]
     fn dashboard_page_is_self_contained_and_renders_sections() {
         assert!(PAGE.contains("TippleTree dashboard"));
@@ -793,6 +854,21 @@ mod tests {
         assert!(PAGE.contains("Sessions"));
         assert!(!PAGE.contains("http://"));
         assert!(!PAGE.contains("https://"));
+    }
+
+    #[test]
+    fn spend_bars_scale_against_the_shown_window() {
+        let shown_at = PAGE
+            .find("var shown = byDay.slice(-14);")
+            .expect("the chart slices the last 14 days");
+        let max_at = PAGE
+            .find("shown.forEach(function (day) { if ((day.cost_usd || 0) > max) max = day.cost_usd; });")
+            .expect("the bar maximum comes from the rendered days");
+        assert!(
+            shown_at < max_at,
+            "the bar maximum must be taken from the sliced days, not the whole window"
+        );
+        assert!(!PAGE.contains("byDay.forEach(function (day) { if ((day.cost_usd || 0) > max)"));
     }
 
     fn workspace_state(members: &str, user: &str) -> (DashboardServerState, PathBuf) {
@@ -952,6 +1028,49 @@ mod tests {
         assert_eq!(payload["role"], "owner");
         assert_eq!(payload["can_act"], true);
         assert!(payload["workspace"].is_null());
+    }
+
+    #[tokio::test]
+    async fn report_action_writes_the_dashboard_html_for_editors_only() {
+        let members = "[[members]]\nname = \"alice\"\nrole = \"owner\"\n[[members]]\nname = \"ed\"\nrole = \"editor\"\n[[members]]\nname = \"carol\"\nrole = \"viewer\"\n";
+        let port = 8788u16;
+        let post = HttpRequest::new(
+            "POST",
+            "/api/actions/report",
+            &[
+                ("host", "127.0.0.1:8788"),
+                ("authorization", "Bearer secret-token"),
+            ],
+        );
+
+        let (viewer_state, viewer_dir) = workspace_state(members, "carol");
+        let response = handle_request(&viewer_state, &post, port).await;
+        assert_eq!(response.status, 403);
+        assert!(!viewer_dir.join("dashboard-report.html").exists());
+        let _ = std::fs::remove_dir_all(&viewer_dir);
+
+        let (editor_state, editor_dir) = workspace_state(members, "ed");
+        let response = handle_request(&editor_state, &post, port).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let payload: Value = serde_json::from_str(&response.body).expect("report json");
+        let path = payload["path"].as_str().unwrap_or_default();
+        assert_eq!(
+            path,
+            editor_dir
+                .join("dashboard-report.html")
+                .display()
+                .to_string()
+        );
+        let written = std::fs::read_to_string(path).unwrap();
+        assert!(written.contains("<!doctype html>"));
+        assert!(written.contains("Recent sessions"));
+        assert!(payload["bytes"].as_u64().unwrap_or(0) > 0);
+        let _ = std::fs::remove_dir_all(&editor_dir);
+
+        let (owner_state, owner_dir) = workspace_state(members, "alice");
+        let response = handle_request(&owner_state, &post, port).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let _ = std::fs::remove_dir_all(&owner_dir);
     }
 
     #[tokio::test]

@@ -8,6 +8,12 @@ use crate::{MultiArgs, Output};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoOutcome {
     pub repo: String,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub commit: Option<String>,
     pub run_exit: i32,
     pub pr_url: Option<String>,
     pub error: Option<String>,
@@ -91,50 +97,67 @@ pub fn multi_command(args: MultiArgs) -> Output {
         return Output::usage("tipple multi: a prompt is required".to_string());
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let repos = match resolve_repos(&args.repos, &cwd) {
-        Ok(repos) => repos,
+    let manifest = match load_workspace_manifest(&args, &cwd) {
+        Ok(manifest) => manifest,
         Err(err) => return Output::error(format!("tipple multi: {err}")),
     };
-    if repos.is_empty() {
+    let targets = match resolve_targets(&args.repos, &cwd, manifest) {
+        Ok(targets) => targets,
+        Err(err) => return Output::error(format!("tipple multi: {err}")),
+    };
+    if targets.is_empty() {
         return Output::error(
-            "tipple multi: no repositories configured; pass --repo <path> or add [multi_repo] repos to config.toml"
+            "tipple multi: no repositories configured; pass --repo <name|path>, add a workspace manifest, or list [multi_repo] repos in config.toml"
                 .to_string(),
         );
     }
     let mut outcomes: Vec<RepoOutcome> = Vec::new();
-    for repo in &repos {
+    for target in &targets {
         let mut outcome = RepoOutcome {
-            repo: repo.display().to_string(),
+            repo: target.path.display().to_string(),
+            branch: target.branch.clone(),
+            base: target.base.clone(),
+            commit: None,
             run_exit: 0,
             pr_url: None,
             error: None,
         };
-        match run_in_repo(repo, &prompt) {
+        if let Some(branch) = &target.branch {
+            if let Err(err) = ensure_branch(&target.path, branch, target.base.as_deref()) {
+                outcome.run_exit = 1;
+                outcome.error = Some(err);
+                outcomes.push(outcome);
+                continue;
+            }
+        }
+        match run_in_repo(&target.path, &prompt) {
             Ok(exit) => outcome.run_exit = exit,
             Err(err) => {
                 outcome.run_exit = 1;
                 outcome.error = Some(err);
             }
         }
+        outcome.commit = head_commit(&target.path);
         outcomes.push(outcome);
     }
     if !args.no_pr {
-        let base = tipple_config::load()
+        let config_base = tipple_config::load()
             .ok()
             .and_then(|config| config.multi_repo.base)
             .filter(|value| !value.trim().is_empty());
-        for (outcome, repo) in outcomes.iter_mut().zip(repos.iter()) {
+        for (outcome, target) in outcomes.iter_mut().zip(targets.iter()) {
             if outcome.run_exit != 0 {
                 continue;
             }
             let options = tipple_tools::AutoPrOptions {
                 branch_prefix: "tipple/".to_string(),
-                base: base.clone(),
+                branch: target.branch.clone(),
+                base: target.base.clone().or_else(|| config_base.clone()),
                 title: Some(pr_title(&prompt)),
                 body: Some(pr_body(&prompt, &[])),
                 ..tipple_tools::AutoPrOptions::default()
             };
-            match tipple_tools::create_auto_pr(repo, &options) {
+            match tipple_tools::create_auto_pr(&target.path, &options) {
                 Ok(report) => outcome.pr_url = report.url,
                 Err(err) => outcome.error = Some(err),
             }
@@ -164,13 +187,141 @@ pub fn multi_command(args: MultiArgs) -> Output {
             }
         }
     }
+    let report = write_report(&outcomes, &tipple_config::paths().state_dir.join("multi"));
     if args.json {
         match serde_json::to_string_pretty(&outcomes) {
             Ok(text) => return Output::ok(format!("{text}\n")),
             Err(err) => return Output::error(format!("tipple multi: {err}")),
         }
     }
-    Output::ok(summary(&outcomes))
+    let mut text = summary(&outcomes);
+    match report {
+        Ok(path) => text.push_str(&format!("report: {}\n", path.display())),
+        Err(err) => text.push_str(&format!("report not written: {err}\n")),
+    }
+    Output::ok(text)
+}
+
+#[derive(Debug)]
+struct Target {
+    path: PathBuf,
+    branch: Option<String>,
+    base: Option<String>,
+}
+
+fn manifest_path(args: &MultiArgs, cwd: &Path) -> Option<PathBuf> {
+    match &args.manifest {
+        Some(path) => Some(path.clone()),
+        None => tipple_config::find_repo_manifest(cwd),
+    }
+}
+
+fn load_workspace_manifest(
+    args: &MultiArgs,
+    cwd: &Path,
+) -> Result<Option<(PathBuf, tipple_config::RepoManifest)>, String> {
+    let Some(path) = manifest_path(args, cwd) else {
+        return Ok(None);
+    };
+    let manifest = tipple_config::load_manifest(&path)?;
+    Ok(Some((path, manifest)))
+}
+
+fn manifest_target(
+    manifest_path: &Path,
+    manifest: &tipple_config::RepoManifest,
+    entry: &tipple_config::RepoEntry,
+) -> Target {
+    Target {
+        path: tipple_config::resolve_repo_dir(manifest_path, entry),
+        branch: entry.branch_name(&manifest.workspace).map(str::to_string),
+        base: manifest.workspace.base.clone(),
+    }
+}
+
+fn resolve_targets(
+    flags: &[PathBuf],
+    cwd: &Path,
+    manifest: Option<(PathBuf, tipple_config::RepoManifest)>,
+) -> Result<Vec<Target>, String> {
+    let Some((path, manifest)) = manifest else {
+        return resolve_repos(flags, cwd).map(|repos| {
+            repos
+                .into_iter()
+                .map(|path| Target {
+                    path,
+                    branch: None,
+                    base: None,
+                })
+                .collect()
+        });
+    };
+    let mut targets: Vec<Target> = Vec::new();
+    let mut unmatched: Vec<PathBuf> = Vec::new();
+    if flags.is_empty() {
+        for entry in &manifest.repo {
+            targets.push(manifest_target(&path, &manifest, entry));
+        }
+    } else {
+        for flag in flags {
+            let name = flag.to_string_lossy();
+            match manifest
+                .repo
+                .iter()
+                .find(|entry| entry.name.eq_ignore_ascii_case(name.trim()))
+            {
+                Some(entry) => targets.push(manifest_target(&path, &manifest, entry)),
+                None => unmatched.push(flag.clone()),
+            }
+        }
+        for target in resolve_repos(&unmatched, cwd)? {
+            targets.push(Target {
+                path: target,
+                branch: None,
+                base: None,
+            });
+        }
+    }
+    for target in &targets {
+        if !target.path.is_dir() {
+            return Err(format!("{} is not a directory", target.path.display()));
+        }
+    }
+    Ok(targets)
+}
+
+fn ensure_branch(repo: &Path, branch: &str, base: Option<&str>) -> Result<(), String> {
+    if tipple_config::current_git_branch(repo).as_deref() == Some(branch) {
+        return Ok(());
+    }
+    let exists = Command::new("git")
+        .current_dir(repo)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/heads/{branch}"))
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+    let mut command = Command::new("git");
+    command.current_dir(repo);
+    if exists {
+        command.args(["checkout", branch]);
+    } else {
+        command.args(["checkout", "-b", branch]);
+        if let Some(base) = base.filter(|value| !value.trim().is_empty()) {
+            command.arg(base);
+        }
+    }
+    let output = command
+        .output()
+        .map_err(|err| format!("git is unavailable in {}: {err}", repo.display()))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "cannot check out branch {branch} in {}: {}",
+        repo.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
 }
 
 fn repo_path(value: &str) -> &Path {
@@ -255,29 +406,64 @@ fn pr_body(prompt: &str, links: &[(String, String)]) -> String {
     body
 }
 
+fn head_commit(repo: &Path) -> Option<String> {
+    let output = Command::new("git")
+        .current_dir(repo)
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if commit.is_empty() {
+        None
+    } else {
+        Some(commit)
+    }
+}
+
+const REPORT_FILE: &str = "multi-report.md";
+
+fn write_report(outcomes: &[RepoOutcome], dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
+    let path = dir.join(REPORT_FILE);
+    std::fs::write(&path, summary(outcomes))
+        .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
+    Ok(path)
+}
+
 fn summary(outcomes: &[RepoOutcome]) -> String {
-    let mut text = String::new();
+    let mut text = String::from(
+        "repo	branch	base	commit	state	pull request	error
+",
+    );
     for outcome in outcomes {
         let state = if outcome.run_exit == 0 {
             "ok".to_string()
         } else {
             format!("failed (exit {})", outcome.run_exit)
         };
-        text.push_str(&format!("{}\t{state}", outcome.repo));
-        if let Some(url) = &outcome.pr_url {
-            text.push_str(&format!("\t{url}"));
-        }
-        if let Some(error) = &outcome.error {
-            text.push_str(&format!("\t{error}"));
-        }
-        text.push('\n');
+        text.push_str(&format!(
+            "{}	{}	{}	{}	{}	{}	{}
+",
+            outcome.repo,
+            outcome.branch.as_deref().unwrap_or("-"),
+            outcome.base.as_deref().unwrap_or("-"),
+            outcome.commit.as_deref().unwrap_or("-"),
+            state,
+            outcome.pr_url.as_deref().unwrap_or("-"),
+            outcome.error.as_deref().unwrap_or("-")
+        ));
     }
     let urls = outcomes
         .iter()
         .filter(|outcome| outcome.pr_url.is_some())
         .count();
     text.push_str(&format!(
-        "{} repositories, {} pull requests\n",
+        "{} repositories, {} pull requests
+",
         outcomes.len(),
         urls
     ));
@@ -417,20 +603,161 @@ mod tests {
         let outcomes = vec![
             RepoOutcome {
                 repo: "/repos/a".to_string(),
+                branch: Some("feature/retry".to_string()),
+                base: Some("main".to_string()),
+                commit: Some("abc1234".to_string()),
                 run_exit: 0,
                 pr_url: Some("https://example/pr/1".to_string()),
                 error: None,
             },
             RepoOutcome {
                 repo: "/repos/b".to_string(),
+                branch: None,
+                base: None,
+                commit: None,
                 run_exit: 1,
                 pr_url: None,
                 error: Some("boom".to_string()),
             },
         ];
         let text = summary(&outcomes);
-        assert!(text.contains("/repos/a\tok\thttps://example/pr/1"));
-        assert!(text.contains("/repos/b\tfailed (exit 1)\tboom"));
+        assert!(text.starts_with("repo\tbranch\tbase\tcommit\tstate\tpull request\terror\n"));
+        assert!(
+            text.contains("/repos/a\tfeature/retry\tmain\tabc1234\tok\thttps://example/pr/1\t-")
+        );
+        assert!(text.contains("/repos/b\t-\t-\t-\tfailed (exit 1)\t-\tboom"));
         assert!(text.contains("2 repositories, 1 pull requests"));
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn git_fixture(name: &str) -> PathBuf {
+        let dir = temp_dir(name);
+        git_in(&dir, &["init", "-q", "-b", "main"]);
+        git_in(&dir, &["config", "user.email", "test@example.com"]);
+        git_in(&dir, &["config", "user.name", "Test"]);
+        git_in(&dir, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.join("README.md"), "fixture\n").unwrap();
+        git_in(&dir, &["add", "-A"]);
+        git_in(&dir, &["commit", "-q", "-m", "Added for fixture"]);
+        dir
+    }
+
+    #[test]
+    fn resolve_targets_uses_the_manifest_branches() {
+        let root = temp_dir("targets");
+        let api = root.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        std::fs::create_dir_all(root.join("web")).unwrap();
+        let manifest_path = root.join("repos.toml");
+        let manifest = tipple_config::parse_manifest(
+            "[workspace]\nbase = \"main\"\nbranch = \"feature/retry\"\n\n[[repo]]\nname = \"api\"\npath = \"api\"\n\n[[repo]]\nname = \"web\"\npath = \"web\"\n",
+            manifest_path.to_str().unwrap_or("repos.toml"),
+        )
+        .unwrap();
+        let all =
+            resolve_targets(&[], &root, Some((manifest_path.clone(), manifest.clone()))).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].path, api);
+        assert_eq!(all[0].branch.as_deref(), Some("feature/retry"));
+        assert_eq!(all[0].base.as_deref(), Some("main"));
+
+        let picked = resolve_targets(
+            &[PathBuf::from("api")],
+            &root,
+            Some((manifest_path.clone(), manifest)),
+        )
+        .unwrap();
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].path, api);
+        assert_eq!(picked[0].branch.as_deref(), Some("feature/retry"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_targets_rejects_missing_manifest_directories() {
+        let root = temp_dir("targets-missing");
+        let manifest_path = root.join("repos.toml");
+        let manifest = tipple_config::parse_manifest(
+            "[[repo]]\nname = \"web\"\npath = \"web\"\n",
+            manifest_path.to_str().unwrap_or("repos.toml"),
+        )
+        .unwrap();
+        let err = resolve_targets(&[], &root, Some((manifest_path, manifest))).unwrap_err();
+        assert!(err.contains("is not a directory"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_branch_creates_a_branch_from_the_base() {
+        let repo = git_fixture("ensure-branch");
+        ensure_branch(&repo, "feature/retry", Some("main")).unwrap();
+        assert_eq!(
+            tipple_config::current_git_branch(&repo).as_deref(),
+            Some("feature/retry")
+        );
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn ensure_branch_checks_out_an_existing_branch() {
+        let repo = git_fixture("ensure-existing");
+        git_in(&repo, &["branch", "feature/web"]);
+        ensure_branch(&repo, "feature/web", Some("main")).unwrap();
+        assert_eq!(
+            tipple_config::current_git_branch(&repo).as_deref(),
+            Some("feature/web")
+        );
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn ensure_branch_reports_a_missing_base() {
+        let repo = git_fixture("ensure-missing-base");
+        let err = ensure_branch(&repo, "feature/nope", Some("release")).unwrap_err();
+        assert!(
+            err.contains("cannot check out branch feature/nope"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn write_report_writes_the_summary_table() {
+        let root = temp_dir("report");
+        let outcomes = vec![RepoOutcome {
+            repo: "/repos/a".to_string(),
+            branch: Some("feature/retry".to_string()),
+            base: Some("main".to_string()),
+            commit: Some("abc1234".to_string()),
+            run_exit: 0,
+            pr_url: None,
+            error: None,
+        }];
+        let path = write_report(&outcomes, &root).unwrap();
+        assert_eq!(path, root.join("multi-report.md"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("/repos/a\tfeature/retry\tmain\tabc1234\tok"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn head_commit_reads_the_current_commit() {
+        let repo = git_fixture("head-commit");
+        let commit = head_commit(&repo).unwrap();
+        assert!(commit.len() >= 7, "{commit}");
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

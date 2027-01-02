@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -353,7 +353,20 @@ impl PermissionRuntime {
     }
 
     fn resolve(&self, tool: &str, input: &Value, fallback: Permission) -> Permission {
+        self.resolve_with_overrides(tool, input, fallback, &BTreeMap::new())
+    }
+
+    fn resolve_with_overrides(
+        &self,
+        tool: &str,
+        input: &Value,
+        fallback: Permission,
+        overrides: &BTreeMap<String, Permission>,
+    ) -> Permission {
         let mut config = self.config.clone();
+        for (tool, permission) in overrides {
+            config.tools.permissions.insert(tool.clone(), *permission);
+        }
         for grant in &self.grants {
             config
                 .tools
@@ -464,6 +477,7 @@ impl PermissionRuntime {
 struct GatedTool {
     inner: Arc<dyn Tool>,
     permission: Permission,
+    permission_overrides: BTreeMap<String, Permission>,
     approvals: Arc<ApprovalState>,
     permissions: Arc<Mutex<PermissionRuntime>>,
 }
@@ -486,7 +500,14 @@ impl Tool for GatedTool {
         let permission = self
             .permissions
             .lock()
-            .map(|runtime| runtime.resolve(self.inner.name(), &input, self.permission))
+            .map(|runtime| {
+                runtime.resolve_with_overrides(
+                    self.inner.name(),
+                    &input,
+                    self.permission,
+                    &self.permission_overrides,
+                )
+            })
             .unwrap_or(self.permission);
         match permission {
             Permission::Allow => self.inner.execute(input, ctx).await,
@@ -495,6 +516,7 @@ impl Tool for GatedTool {
                 self.inner.name().to_string(),
                 format!("permission denied for tool {}", self.inner.name()),
             )),
+            Permission::Ask if ctx.hook_allow => self.inner.execute(input, ctx).await,
             Permission::Ask => {
                 let rx = self.approvals.request(self.inner.name(), &input);
                 match rx.await {
@@ -525,7 +547,7 @@ pub fn build_tool_registry(config: &Config, approvals: Arc<ApprovalState>) -> Ar
     let permissions = Arc::new(Mutex::new(PermissionRuntime::new(config, workspace)));
     let (events, _) = std::sync::mpsc::channel();
     let reviews = Arc::new(ReviewState::new(events));
-    build_tool_registry_with_permissions(config, approvals, permissions, reviews)
+    build_tool_registry_with_permissions(config, approvals, permissions, reviews, &BTreeMap::new())
 }
 
 fn build_tool_registry_with_permissions(
@@ -533,6 +555,7 @@ fn build_tool_registry_with_permissions(
     approvals: Arc<ApprovalState>,
     permissions: Arc<Mutex<PermissionRuntime>>,
     reviews: Arc<ReviewState>,
+    permission_overrides: &BTreeMap<String, Permission>,
 ) -> Arc<ToolRegistry> {
     let mut registry = ToolRegistry::new();
     let reviewer: Option<Arc<dyn ChangeReviewer>> =
@@ -542,7 +565,10 @@ fn build_tool_registry_with_permissions(
             None
         };
     for tool in all_builtin_tools() {
-        let permission = permission_for_config(config, tool.name());
+        let permission = permission_overrides
+            .get(tool.name())
+            .copied()
+            .unwrap_or_else(|| permission_for_config(config, tool.name()));
         let inner = match &reviewer {
             Some(reviewer) => ReviewTool::wrap(tool, reviewer.clone()),
             None => tool,
@@ -550,6 +576,7 @@ fn build_tool_registry_with_permissions(
         registry.register(Arc::new(GatedTool {
             inner,
             permission,
+            permission_overrides: permission_overrides.clone(),
             approvals: approvals.clone(),
             permissions: permissions.clone(),
         }));
@@ -563,6 +590,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
         AgentEvent::TurnStarted { .. } => Vec::new(),
         AgentEvent::TextDelta { text } => vec![AppEvent::Delta(text)],
         AgentEvent::ReasoningDelta { text } => vec![AppEvent::ReasoningDelta(text)],
+        AgentEvent::StreamReset => vec![AppEvent::StreamReset],
         AgentEvent::ToolStart { name, input, .. } => vec![AppEvent::ToolCallStarted {
             name,
             summary: compact_value(&input, 80),
@@ -777,6 +805,7 @@ fn subagent_text(event: &AgentEvent) -> String {
         | AgentEvent::SecondOpinionWarning { .. } => String::new(),
         AgentEvent::TodoUpdated { .. }
         | AgentEvent::ModelFallback { .. }
+        | AgentEvent::StreamReset
         | AgentEvent::AutoContinue { .. }
         | AgentEvent::BudgetWarning { .. }
         | AgentEvent::BudgetExceeded { .. }
@@ -1143,6 +1172,7 @@ impl Worker {
                 instructions: Some(instructions),
                 allowlist: custom.tools.clone(),
                 read_only: custom.is_read_only(),
+                permissions: custom.permissions.clone(),
                 provider: custom.provider.clone(),
                 model: custom.model.clone(),
             };
@@ -1154,6 +1184,7 @@ impl Worker {
                 ),
                 allowlist: None,
                 read_only: true,
+                permissions: BTreeMap::new(),
                 provider: None,
                 model: None,
             },
@@ -1163,6 +1194,7 @@ impl Worker {
                 ),
                 allowlist: None,
                 read_only: true,
+                permissions: BTreeMap::new(),
                 provider: None,
                 model: None,
             },
@@ -1172,6 +1204,7 @@ impl Worker {
                 ),
                 allowlist: None,
                 read_only: false,
+                permissions: BTreeMap::new(),
                 provider: None,
                 model: None,
             },
@@ -1179,6 +1212,7 @@ impl Worker {
                 instructions: None,
                 allowlist: None,
                 read_only: false,
+                permissions: BTreeMap::new(),
                 provider: None,
                 model: None,
             },
@@ -1186,13 +1220,14 @@ impl Worker {
     }
 
     fn agent_tools(&self, name: &str) -> Arc<ToolRegistry> {
+        let spec = self.resolve_agent_spec(name);
         let base = build_tool_registry_with_permissions(
             &self.config,
             self.approvals.clone(),
             self.permissions.clone(),
             self.reviews.clone(),
+            &spec.permissions,
         );
-        let spec = self.resolve_agent_spec(name);
         let include: Option<Vec<&str>> = match &spec.allowlist {
             Some(list) => Some(list.iter().map(String::as_str).collect()),
             None if spec.read_only => Some(vec!["read", "glob", "grep"]),
@@ -2217,6 +2252,7 @@ struct AgentSpec {
     instructions: Option<String>,
     allowlist: Option<Vec<String>>,
     read_only: bool,
+    permissions: BTreeMap<String, Permission>,
     provider: Option<String>,
     model: Option<String>,
 }
@@ -2639,6 +2675,26 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn permission_overrides_apply_to_agent_tools() {
+        let config = Config::default();
+        let runtime = PermissionRuntime::with_config_path(
+            &config,
+            PathBuf::from("."),
+            std::env::temp_dir().join("tipple-agent-permission-test.toml"),
+        );
+        let overrides = BTreeMap::from([("shell".to_string(), Permission::Deny)]);
+        assert_eq!(
+            runtime.resolve_with_overrides(
+                "shell",
+                &json!({"command": "echo hi"}),
+                Permission::Allow,
+                &overrides,
+            ),
+            Permission::Deny
+        );
     }
 
     #[test]

@@ -60,8 +60,15 @@ const RECIPES: &[Recipe] = &[
         description: "Rename an identifier or API symbol in every supported source file",
         args: &["from", "to"],
         query: |language| {
-            matches!(language, "rust" | "python" | "typescript" | "go")
-                .then_some("(identifier) @target")
+            match language {
+            "go" => Some("[(identifier) (field_identifier) (type_identifier)] @target"),
+            "typescript" => Some(
+                "[(identifier) (property_identifier) (shorthand_property_identifier) (shorthand_property_identifier_pattern) (type_identifier)] @target",
+            ),
+            "python" => Some("(identifier) @target"),
+            "rust" => Some("[(identifier) (type_identifier) (field_identifier)] @target"),
+            _ => None,
+        }
         },
     },
     Recipe {
@@ -71,20 +78,20 @@ const RECIPES: &[Recipe] = &[
         args: &["from", "to"],
         query: |language| {
             (language == "rust").then_some(
-                "(macro_invocation macro: [(identifier) @target (scoped_identifier name: (identifier) @target)])",
+                "(macro_invocation macro: [(identifier) @target (scoped_identifier name: (identifier) @target)])\n(token_tree (identifier) @target . \"!\")",
             )
         },
     },
     Recipe {
         id: "rename-method",
-        description: "Rename a method call on any receiver across Rust, Python, TypeScript, and Go",
+        description: "Rename a method and its call sites across Rust, Python, TypeScript, and Go",
         args: &["from", "to"],
         query: |language| {
             match language {
-            "rust" => Some("(call_expression function: (field_expression field: (field_identifier) @target))"),
-            "python" => Some("(call function: (attribute attribute: (identifier) @target))"),
+            "rust" => Some("(call_expression function: [(field_expression field: (field_identifier) @target) (generic_function function: (field_expression field: (field_identifier) @target))])"),
+            "python" => Some("(call function: (attribute attribute: (identifier) @target))\n(function_definition name: (identifier) @target)"),
             "typescript" => Some(
-                "(call_expression function: (member_expression property: (property_identifier) @target))",
+                "(call_expression function: (member_expression property: (property_identifier) @target))\n(method_definition name: (property_identifier) @target)\n(method_signature name: (property_identifier) @target)\n(abstract_method_signature name: (property_identifier) @target)",
             ),
             "go" => Some(
                 "(call_expression function: (selector_expression field: (field_identifier) @target))",

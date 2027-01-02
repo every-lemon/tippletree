@@ -595,6 +595,15 @@ pub fn parse_messages(
     }
 }
 
+pub fn is_native_export(contents: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(contents) else {
+        return false;
+    };
+    value.get("version").is_some()
+        && value.get("exported_at").is_some()
+        && value.get("messages").is_some()
+}
+
 impl SessionStore {
     pub fn export_openai(&self, id: &str) -> Result<String, SessionError> {
         let state = self.load(id)?;
@@ -623,6 +632,18 @@ impl SessionStore {
             session.append_message(message)?;
         }
         Ok(session)
+    }
+
+    pub fn import_auto(&self, contents: &str) -> Result<Session, SessionError> {
+        if is_native_export(contents) {
+            return self.import_json(contents);
+        }
+        self.import_messages(contents, "auto")
+    }
+
+    pub fn import_auto_from(&self, path: &Path) -> Result<Session, SessionError> {
+        let contents = fs::read_to_string(path).map_err(|err| SessionError::Io(err.to_string()))?;
+        self.import_auto(&contents)
     }
 
     pub fn import_messages_from(&self, path: &Path, format: &str) -> Result<Session, SessionError> {
@@ -917,5 +938,26 @@ mod tests {
             ),
             "{blocks:?}"
         );
+    }
+
+    #[test]
+    fn auto_import_keeps_the_exported_cwd_model_and_title() {
+        let dir = TempDir::new("native-auto-import");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "claude-sonnet-4").unwrap();
+        session
+            .append_message(&Message::user("List files"))
+            .unwrap();
+        session.set_title("Demo session").unwrap();
+        let id = session.id().to_string();
+        let exported = store.export_json(&id).unwrap();
+        let target = TempDir::new("native-auto-import-target");
+        let other = SessionStore::new(&target.path);
+        let imported = other.import_auto(&exported).unwrap();
+        let state = other.load(imported.id()).unwrap();
+        assert_eq!(state.cwd, "/workspace/demo");
+        assert_eq!(state.model, "claude-sonnet-4");
+        assert_eq!(state.title.as_deref(), Some("Demo session"));
+        assert_eq!(state.messages.len(), 1);
     }
 }

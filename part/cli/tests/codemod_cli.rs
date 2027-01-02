@@ -114,7 +114,7 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     let project = root.join("project");
     fs::write(
         project.join("main.rs"),
-        "fn main() {\n    todo!();\n    std::todo!();\n}\n",
+        "fn main() {\n    todo!();\n    std::todo!();\n    let _ = vec![todo!(); 2];\n}\n",
     )
     .unwrap();
     let output = run_tipple(
@@ -133,12 +133,17 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(
         fs::read_to_string(project.join("main.rs")).unwrap(),
-        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n}\n"
+        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n    let _ = vec![unimplemented!(); 2];\n}\n"
     );
 
     let root = temp_root("methods");
     let project = root.join("project");
     fs::write(project.join("app.py"), "result = obj.old_run(1)\n").unwrap();
+    fs::write(
+        project.join("app.rs"),
+        "fn call(obj: &Thing) {\n    obj.old_run(1);\n    obj.old_run::<u32>(1);\n}\n",
+    )
+    .unwrap();
     fs::write(project.join("app.ts"), "const x = obj.oldRun(1);\n").unwrap();
     fs::write(
         project.join("app.go"),
@@ -162,6 +167,10 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     assert_eq!(
         fs::read_to_string(project.join("app.py")).unwrap(),
         "result = obj.new_run(1)\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("app.rs")).unwrap(),
+        "fn call(obj: &Thing) {\n    obj.new_run(1);\n    obj.new_run::<u32>(1);\n}\n"
     );
 
     let json = run_tipple(
@@ -233,5 +242,204 @@ fn codemod_leaves_strings_comments_and_prose_untouched() {
     assert_eq!(
         fs::read_to_string(project.join("notes.py")).unwrap(),
         "# old_api in a comment\nlabel = 'old_api'\ndef new_api():\n    return 'old_api'\n"
+    );
+}
+
+#[test]
+fn codemod_renames_go_struct_fields_and_selectors() {
+    let root = temp_root("go-fields");
+    let project = root.join("project");
+    fs::write(
+        project.join("user.go"),
+        "package main\n\ntype User struct {\n\told_field int\n}\n\nfunc f(u User) int {\n\t_ = User{old_field: 1}\n\treturn u.old_field\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_field",
+            "--arg",
+            "to=new_field",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("user.go")).unwrap(),
+        "package main\n\ntype User struct {\n\tnew_field int\n}\n\nfunc f(u User) int {\n\t_ = User{new_field: 1}\n\treturn u.new_field\n}\n"
+    );
+}
+
+#[test]
+fn codemod_renames_typescript_properties_and_shorthand() {
+    let root = temp_root("ts-properties");
+    let project = root.join("project");
+    fs::write(
+        project.join("shape.ts"),
+        "class C {\n    old_api() {}\n}\nconst obj = { old_api: 1 };\nconst bare = obj.old_api;\nconst shorthand = { old_api };\nconst { old_api } = obj;\ninterface Shape {\n    old_api: string;\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_api",
+            "--arg",
+            "to=new_api",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("shape.ts")).unwrap(),
+        "class C {\n    new_api() {}\n}\nconst obj = { new_api: 1 };\nconst bare = obj.new_api;\nconst shorthand = { new_api };\nconst { new_api } = obj;\ninterface Shape {\n    new_api: string;\n}\n"
+    );
+}
+
+#[test]
+fn codemod_renames_go_type_names() {
+    let root = temp_root("go-types");
+    let project = root.join("project");
+    fs::write(
+        project.join("user.go"),
+        "package main\n\ntype old_user struct{}\n\nfunc makeUser() old_user {\n\treturn old_user{}\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_user",
+            "--arg",
+            "to=new_user",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("user.go")).unwrap(),
+        "package main\n\ntype new_user struct{}\n\nfunc makeUser() new_user {\n\treturn new_user{}\n}\n"
+    );
+}
+
+#[test]
+fn codemod_renames_rust_type_and_field_names() {
+    let root = temp_root("rust-types");
+    let project = root.join("project");
+    fs::write(
+        project.join("lib.rs"),
+        "struct old_user {\n    old_name: String,\n}\n\nfn load(u: &old_user) -> String {\n    u.old_name.clone()\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_name",
+            "--arg",
+            "to=new_name",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("lib.rs")).unwrap(),
+        "struct old_user {\n    new_name: String,\n}\n\nfn load(u: &old_user) -> String {\n    u.new_name.clone()\n}\n"
+    );
+    let root2 = temp_root("rust-types2");
+    let project2 = root2.join("project");
+    fs::write(
+        project2.join("lib.rs"),
+        "struct old_user {\n    name: String,\n}\n\nfn load(u: &old_user) -> String {\n    u.name.clone()\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root2,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_user",
+            "--arg",
+            "to=new_user",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project2.join("lib.rs")).unwrap(),
+        "struct new_user {\n    name: String,\n}\n\nfn load(u: &new_user) -> String {\n    u.name.clone()\n}\n"
+    );
+}
+
+#[test]
+fn codemod_renames_typescript_method_definitions_with_calls() {
+    let root = temp_root("ts-method-defs");
+    let project = root.join("project");
+    fs::write(
+        project.join("service.ts"),
+        "interface Api {\n    old_run(): void;\n}\nabstract class Base {\n    abstract old_run(): void;\n}\nclass Service implements Api {\n    old_run() {}\n}\nconst service = new Service();\nservice.old_run();\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-method",
+            "--arg",
+            "from=old_run",
+            "--arg",
+            "to=new_run",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("service.ts")).unwrap(),
+        "interface Api {\n    new_run(): void;\n}\nabstract class Base {\n    abstract new_run(): void;\n}\nclass Service implements Api {\n    new_run() {}\n}\nconst service = new Service();\nservice.new_run();\n"
+    );
+}
+
+#[test]
+fn codemod_renames_python_method_definitions_with_calls() {
+    let root = temp_root("py-method-defs");
+    let project = root.join("project");
+    fs::write(
+        project.join("service.py"),
+        "class Service:\n    def old_run(self):\n        pass\n\ndef helper():\n    pass\n\nservice = Service()\nservice.old_run()\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-method",
+            "--arg",
+            "from=old_run",
+            "--arg",
+            "to=new_run",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("service.py")).unwrap(),
+        "class Service:\n    def new_run(self):\n        pass\n\ndef helper():\n    pass\n\nservice = Service()\nservice.new_run()\n"
     );
 }

@@ -40,6 +40,8 @@ pub struct HookReport {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HookOutcome {
     pub denied: Option<String>,
+    pub allowed: bool,
+    pub tool_result: Option<String>,
     pub args: Option<Value>,
     pub context: Vec<String>,
     pub warnings: Vec<String>,
@@ -54,6 +56,8 @@ pub struct HookEngine {
 #[derive(Debug, Clone, Default)]
 struct HookReply {
     blocked: Option<String>,
+    allowed: bool,
+    tool_result: Option<String>,
     args: Option<Value>,
     context: Option<String>,
 }
@@ -130,6 +134,12 @@ impl HookEngine {
                 .to_string();
             match run_hook(entry, event, session_id, &target_name, &request, sandbox).await {
                 Ok(reply) => {
+                    if reply.allowed {
+                        outcome.allowed = true;
+                    }
+                    if let Some(tool_result) = reply.tool_result {
+                        outcome.tool_result = Some(tool_result);
+                    }
                     if let Some(args) = reply.args {
                         current_args = Some(args.clone());
                         outcome.args = Some(args);
@@ -267,13 +277,16 @@ async fn run_hook(
     };
     let read_stdout = read_capped(stdout, MAX_HOOK_OUTPUT_BYTES);
     let read_stderr = read_capped(stderr, MAX_HOOK_OUTPUT_BYTES);
-    let wait = async { child.wait().await };
     let timeout_ms = entry.timeout.max(1);
-    let joined = tokio::time::timeout(Duration::from_millis(timeout_ms), async {
-        let (_, out, err, status) = tokio::join!(writer, read_stdout, read_stderr, wait);
-        (out, err, status)
-    })
-    .await;
+    let joined = {
+        let child = &mut child;
+        tokio::time::timeout(Duration::from_millis(timeout_ms), async {
+            let wait = child.wait();
+            let (_, out, err, status) = tokio::join!(writer, read_stdout, read_stderr, wait);
+            (out, err, status)
+        })
+        .await
+    };
     let (stdout_bytes, stderr_bytes, status) = match joined {
         Ok(((out, _), (err, _), Ok(status))) => (out, err, status),
         Ok((_, _, Err(err))) => {
@@ -286,6 +299,8 @@ async fn run_hook(
             if let Some(pid) = pid {
                 kill_process_group(pid);
             }
+            let _ = child.start_kill();
+            let _ = child.wait().await;
             return Err(HookFailure {
                 message: format!("timed out after {timeout_ms} ms"),
                 fail_closed: true,
@@ -308,6 +323,8 @@ async fn run_hook(
             };
             Ok(HookReply {
                 blocked: Some(reason),
+                allowed: false,
+                tool_result: None,
                 args: None,
                 context: None,
             })
@@ -334,6 +351,8 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
     if stdout.is_empty() {
         return Ok(HookReply {
             blocked: None,
+            allowed: false,
+            tool_result: None,
             args: None,
             context: None,
         });
@@ -342,12 +361,16 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
         if matches!(event, HookEvent::SessionStart | HookEvent::UserPromptSubmit) {
             return Ok(HookReply {
                 blocked: None,
+                allowed: false,
+                tool_result: None,
                 args: None,
                 context: Some(stdout.to_string()),
             });
         }
         return Ok(HookReply {
             blocked: None,
+            allowed: false,
+            tool_result: None,
             args: None,
             context: None,
         });
@@ -355,6 +378,8 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
     let Some(object) = value.as_object() else {
         return Ok(HookReply {
             blocked: None,
+            allowed: false,
+            tool_result: None,
             args: None,
             context: None,
         });
@@ -362,7 +387,8 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
     let mut reply = HookReply::default();
     if let Some(decision) = object.get("decision").and_then(Value::as_str) {
         match decision.trim().to_ascii_lowercase().as_str() {
-            "allow" | "pass" | "" => {}
+            "allow" | "pass" => reply.allowed = true,
+            "" => {}
             "deny" | "block" => {
                 let reason = object
                     .get("reason")
@@ -374,6 +400,11 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
             _ => {}
         }
     }
+    reply.tool_result = object
+        .get("tool_result")
+        .or_else(|| object.get("result"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     reply.args = object
         .get("args")
         .or_else(|| object.get("modified_args"))
@@ -547,12 +578,14 @@ mod tests {
         assert_eq!(blocked_default.blocked.as_deref(), Some("denied by hook"));
         let allowed = parse_success(
             HookEvent::PreToolUse,
-            r#"{"decision":"allow","args":{"path":"a.txt"},"context":"checked"}"#,
+            r#"{"decision":"allow","args":{"path":"a.txt"},"tool_result":"redacted","context":"checked"}"#,
             "",
         )
         .unwrap();
         assert!(allowed.blocked.is_none());
+        assert!(allowed.allowed);
         assert_eq!(allowed.args, Some(json!({"path": "a.txt"})));
+        assert_eq!(allowed.tool_result.as_deref(), Some("redacted"));
         assert_eq!(allowed.context.as_deref(), Some("checked"));
         let aliases = parse_success(
             HookEvent::PreToolUse,
@@ -829,6 +862,37 @@ mod tests {
         assert!(outcome.denied.is_none());
         assert_eq!(outcome.reports[0].status, HookStatus::Warning);
         assert_eq!(outcome.warnings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn timed_out_hook_child_is_reaped() {
+        let dir = TempDir::new("timeout-reap");
+        let sandbox = sandbox(&dir);
+        let pid_file = dir.path.join("shell.pid");
+        let command = format!("echo $$ > '{}'; sleep 5", pid_file.display());
+        let engine = HookEngine::new(vec![entry(HookEvent::PreToolUse, "", &command, 100)]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.unwrap_or_default().contains("timed out"));
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("pid file")
+            .trim()
+            .parse()
+            .expect("pid");
+        #[cfg(target_os = "linux")]
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "timed out hook child {pid} was not reaped"
+        );
+        #[cfg(not(target_os = "linux"))]
+        let _ = pid;
     }
 
     #[tokio::test]

@@ -321,7 +321,7 @@ fn pytest_failure_regex() -> Option<&'static Regex> {
 fn pytest_count_regex() -> Option<&'static Regex> {
     use std::sync::OnceLock;
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?)").ok())
+    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?|xfailed|xpassed)").ok())
         .as_ref()
 }
 
@@ -441,10 +441,12 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                 .get("name")
                 .and_then(Value::as_str)
                 .map(|value| value.to_string());
-            let tests = match suite.get("assertionResults").and_then(Value::as_array) {
-                Some(tests) => tests,
-                None => continue,
-            };
+            let empty: Vec<Value> = Vec::new();
+            let tests = suite
+                .get("assertionResults")
+                .and_then(Value::as_array)
+                .unwrap_or(&empty);
+            let mut suite_failed = false;
             for test in tests {
                 let name = test
                     .get("fullName")
@@ -456,6 +458,7 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                     "passed" => passed += 1,
                     "failed" => {
                         failed += 1;
+                        suite_failed = true;
                         let messages = test
                             .get("failureMessages")
                             .and_then(Value::as_array)
@@ -478,6 +481,26 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                     "pending" | "skipped" | "todo" | "disabled" => ignored += 1,
                     _ => {}
                 }
+            }
+            if !suite_failed && suite.get("status").and_then(Value::as_str) == Some("failed") {
+                failed += 1;
+                let messages = suite
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let (line_file, line) = extract_location(messages, true);
+                failures.push(TestFailure {
+                    name: file
+                        .clone()
+                        .unwrap_or_else(|| "unnamed test suite".to_string()),
+                    file: line_file.or_else(|| file.clone()),
+                    line,
+                    message: if messages.trim().is_empty() {
+                        "test suite failed to run".to_string()
+                    } else {
+                        clip(messages.trim(), 600)
+                    },
+                });
             }
         }
     }
@@ -534,7 +557,7 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
             });
             continue;
         }
-        if trimmed.contains('=') && contains_summary(trimmed) {
+        if looks_like_summary_line(trimmed) && contains_summary(trimmed) {
             let mut counts_here = false;
             for captures in count_re.captures_iter(trimmed) {
                 let count = captures
@@ -542,16 +565,16 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
                     .and_then(|value| value.as_str().parse::<usize>().ok())
                     .unwrap_or(0);
                 match captures.get(2).map(|value| value.as_str()).unwrap_or("") {
-                    "passed" => {
-                        passed = Some(count);
+                    "passed" | "xpassed" => {
+                        passed = Some(passed.unwrap_or(0) + count);
                         counts_here = true;
                     }
                     "failed" | "error" | "errors" => {
                         failed = count;
                         counts_here = true;
                     }
-                    "skipped" => {
-                        ignored = count;
+                    "skipped" | "xfailed" => {
+                        ignored = ignored + count;
                         counts_here = true;
                     }
                     _ => {}
@@ -563,7 +586,15 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
         }
     }
     if passed.is_none() && failures.is_empty() && failed == 0 {
-        return ParsedTests::default();
+        return match pytest_collection_failure(output) {
+            Some(failure) => ParsedTests {
+                passed: Some(0),
+                failed: 1,
+                ignored: Some(0),
+                failures: vec![failure],
+            },
+            None => ParsedTests::default(),
+        };
     }
     ParsedTests {
         passed: Some(passed.unwrap_or(0)),
@@ -573,8 +604,49 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
     }
 }
 
+fn pytest_collection_failure(output: &str) -> Option<TestFailure> {
+    let mut lines = output.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        let header = line.starts_with("ImportError while loading conftest")
+            || line.starts_with("ImportError while importing test module")
+            || line.starts_with("ERROR collecting ")
+            || line.starts_with("ERROR: ");
+        if !header {
+            continue;
+        }
+        let mut message = line.to_string();
+        for following in lines.by_ref() {
+            if following.starts_with("E ") || following.starts_with("E   ") {
+                let detail = following.trim_start_matches('E').trim();
+                if !detail.is_empty() {
+                    message.push_str(": ");
+                    message.push_str(detail);
+                }
+                break;
+            }
+            if following.starts_with("ImportError") {
+                break;
+            }
+        }
+        return Some(TestFailure {
+            name: "collection error".to_string(),
+            file: None,
+            line: None,
+            message: clip(&message, 600),
+        });
+    }
+    None
+}
+
+fn looks_like_summary_line(line: &str) -> bool {
+    line.starts_with('=') || line.starts_with(|ch: char| ch.is_ascii_digit())
+}
+
 fn contains_summary(line: &str) -> bool {
-    (line.contains("passed") || line.contains("failed") || line.contains("error"))
+    (line.contains("passed")
+        || line.contains("failed")
+        || line.contains("skipped")
+        || line.contains("error"))
         && (line.starts_with('=') || line.contains(" in "))
 }
 
@@ -636,6 +708,11 @@ pub fn parse_go_tests(output: &str) -> ParsedTests {
     if !saw_any {
         return ParsedTests::default();
     }
+    if failures.is_empty() {
+        if let Some(failure) = go_package_failure(output) {
+            failures.push(failure);
+        }
+    }
     for failure in failures.iter_mut() {
         if failure.message.is_empty() {
             failure.message = "test failed".to_string();
@@ -647,6 +724,35 @@ pub fn parse_go_tests(output: &str) -> ParsedTests {
         ignored: None,
         failures,
     }
+}
+
+fn go_package_failure(output: &str) -> Option<TestFailure> {
+    let mut panic_line: Option<String> = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("FAIL") && trimmed.contains('[') && trimmed.contains(']') {
+            let package = trimmed
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("go package")
+                .to_string();
+            return Some(TestFailure {
+                name: package,
+                file: None,
+                line: None,
+                message: clip(trimmed, 600),
+            });
+        }
+        if panic_line.is_none() && trimmed.starts_with("panic:") {
+            panic_line = Some(trimmed.to_string());
+        }
+    }
+    panic_line.map(|message| TestFailure {
+        name: "panic".to_string(),
+        file: None,
+        line: None,
+        message: clip(&message, 600),
+    })
 }
 
 fn parse_any(output: &str) -> ParsedTests {
@@ -679,9 +785,11 @@ pub async fn run_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut process);
     let child = process
         .spawn()
         .map_err(|err| format!("{} is not available: {err}", command.program))?;
+    let pid = child.id();
     let timeout = if timeout_ms == 0 {
         DEFAULT_TIMEOUT_MS
     } else {
@@ -695,7 +803,12 @@ pub async fn run_command(
     {
         Ok(Ok(output)) => output,
         Ok(Err(err)) => return Err(format!("{} failed: {err}", command.program)),
-        Err(_) => return Err(format!("{} timed out after {timeout} ms", command.label)),
+        Err(_) => {
+            if let Some(pid) = pid {
+                tipple_sandbox::kill_process_group(pid);
+            }
+            return Err(format!("{} timed out after {timeout} ms", command.label));
+        }
     };
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -852,6 +965,31 @@ mod tests {
     }
 
     #[test]
+    fn parses_go_package_level_failures_without_failing_tests() {
+        let panicked = "=== RUN   TestBoom\npanic: runtime error: index out of range [3] with length 3 [recovered]\n\nFAIL\texample.com/demo\t0.01s\n";
+        let parsed = parse_go_tests(panicked);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "panic");
+        assert!(parsed.failures[0]
+            .message
+            .contains("runtime error: index out of range"));
+
+        let build = "FAIL\texample.com/demo [build failed]\nFAIL\n";
+        let parsed = parse_go_tests(build);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures[0].name, "example.com/demo");
+        assert!(parsed.failures[0].message.contains("[build failed]"));
+
+        let green =
+            "=== RUN   TestOk\n--- PASS: TestOk (0.00s)\nPASS\nok  \texample.com/demo\t0.01s\n";
+        let parsed = parse_go_tests(green);
+        assert_eq!(parsed.failed, 0);
+        assert!(parsed.failures.is_empty());
+        assert_eq!(parsed.passed, Some(1));
+    }
+
+    #[test]
     fn parses_cargo_test_output_with_failures() {
         let output = "\nrunning 3 tests\ntest a::ok_one ... ok\ntest a::bad_one ... FAILED\ntest a::skipped ... ignored\n\nfailures:\n\n---- a::bad_one stdout ----\nthread 'a::bad_one' panicked at part/tools/src/packages.rs:42:9:\nassertion `left == right` failed\n  left: 1\n right: 2\n\nfailures:\n    a::bad_one\n\ntest result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
         let parsed = parse_cargo_tests(output);
@@ -884,6 +1022,23 @@ mod tests {
     }
 
     #[test]
+    fn parses_jest_suite_level_failures() {
+        let output = "{\"numTotalTests\":3,\"numPassedTests\":1,\"numFailedTests\":2,\"testResults\":[{\"name\":\"/work/web/src/ok.test.ts\",\"status\":\"passed\",\"assertionResults\":[{\"fullName\":\"ok passes\",\"status\":\"passed\"}]},{\"name\":\"/work/web/src/broken.test.ts\",\"status\":\"failed\",\"message\":\"Test suite failed to run\\n\\n  SyntaxError: Unexpected token (3:9) at /work/web/src/broken.test.ts:14:5\",\"assertionResults\":[]},{\"name\":\"/work/web/src/setup.test.ts\",\"status\":\"failed\",\"message\":\"\"}],\"numPendingTests\":0}";
+        let parsed = parse_js_json(output);
+        assert_eq!(parsed.passed, Some(1));
+        assert_eq!(parsed.failed, 2);
+        assert_eq!(parsed.failures.len(), 2);
+        assert_eq!(parsed.failures[0].name, "/work/web/src/broken.test.ts");
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("/work/web/src/broken.test.ts")
+        );
+        assert_eq!(parsed.failures[0].line, Some(14));
+        assert!(parsed.failures[0].message.contains("SyntaxError"));
+        assert_eq!(parsed.failures[1].message, "test suite failed to run");
+    }
+
+    #[test]
     fn parses_pytest_output() {
         let output = "....F\n=================================== FAILURES ===================================\nFAILED tests/test_math.py::test_add - AssertionError: assert 1 == 2\n========================= 1 failed, 4 passed, 1 skipped in 0.12s =========================\n";
         let parsed = parse_pytest(output);
@@ -896,6 +1051,72 @@ mod tests {
             Some("tests/test_math.py")
         );
         assert!(parsed.failures[0].message.contains("assert 1 == 2"));
+    }
+
+    #[test]
+    fn parses_quiet_pytest_summary_without_equals_rules() {
+        let output = "....F                                         [100%]\n=================================== FAILURES ===================================\nFAILED tests/test_math.py::test_add - AssertionError: assert 1 == 2\n1 failed, 4 passed, 1 skipped in 0.12s\n";
+        let parsed = parse_pytest(output);
+        assert_eq!(parsed.passed, Some(4));
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.ignored, Some(1));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "test_add");
+
+        let green = parse_pytest(
+            ".....                                        [100%]\n5 passed in 0.31s\n",
+        );
+        assert_eq!(green.passed, Some(5));
+        assert_eq!(green.failed, 0);
+        assert!(green.failures.is_empty());
+    }
+
+    #[test]
+    fn parses_pytest_collection_errors_without_a_summary() {
+        let conftest = "ImportError while loading conftest '/work/tests/conftest.py'.\ntests/conftest.py:2: in <module>\n    import nope\nE   ModuleNotFoundError: No module named 'nope'\n";
+        let parsed = parse_pytest(conftest);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.passed, Some(0));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "collection error");
+        assert!(parsed.failures[0].message.contains("conftest.py"));
+        assert!(parsed.failures[0]
+            .message
+            .contains("ModuleNotFoundError: No module named 'nope'"));
+
+        let import_error = "ImportError while importing test module '/work/tests/test_app.py'.\nERROR: found no collectors\nE   ImportError: cannot import name 'app'\n";
+        let parsed = parse_pytest(import_error);
+        assert_eq!(parsed.failed, 1);
+        assert!(parsed.failures[0].message.contains("cannot import name"));
+
+        let green = "5 passed in 0.31s\n";
+        let parsed = parse_pytest(green);
+        assert_eq!(parsed.failed, 0);
+        assert_eq!(parsed.passed, Some(5));
+        assert!(parsed.failures.is_empty());
+    }
+
+    #[test]
+    fn counts_skipped_and_xfail_pytest_summaries() {
+        let skipped = parse_pytest(
+            "sss                                          [100%]\n3 skipped in 0.05s\n",
+        );
+        assert_eq!(skipped.passed, Some(0));
+        assert_eq!(skipped.failed, 0);
+        assert_eq!(skipped.ignored, Some(3));
+        assert!(skipped.failures.is_empty());
+
+        let mixed = parse_pytest("1 failed, 2 xfailed, 3 passed, 1 xpassed, 4 skipped in 0.44s\n");
+        assert_eq!(mixed.failed, 1);
+        assert_eq!(mixed.passed, Some(4));
+        assert_eq!(mixed.ignored, Some(6));
+
+        let xfailed_only = parse_pytest(
+            "xx                                           [100%]\n2 xfailed in 0.12s\n",
+        );
+        assert_eq!(xfailed_only.failed, 0);
+        assert_eq!(xfailed_only.passed, Some(0));
+        assert_eq!(xfailed_only.ignored, Some(2));
     }
 
     #[test]
@@ -934,6 +1155,49 @@ mod tests {
             report["failures"][0]["name"],
             Value::String("beta".to_string())
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_background_children() {
+        let root = temp_dir("timeout");
+        let command = TestCommand {
+            program: "sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "sleep 30 & echo $! > child.pid; wait".to_string(),
+            ],
+            label: "sh".to_string(),
+        };
+        let error = run_command(&command, &root, 1_000).await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        let pid_path = root.join("child.pid");
+        let mut pid = String::new();
+        for _ in 0..50 {
+            if let Ok(text) = std::fs::read_to_string(&pid_path) {
+                if !text.trim().is_empty() {
+                    pid = text.trim().to_string();
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!pid.is_empty(), "background child never wrote its pid");
+        let mut alive = true;
+        for _ in 0..40 {
+            let status = std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            alive = matches!(status, Ok(status) if status.success());
+            if !alive {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive, "background child {pid} survived the timeout");
         let _ = std::fs::remove_dir_all(&root);
     }
 

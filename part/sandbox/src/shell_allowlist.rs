@@ -112,7 +112,19 @@ impl ShellAllowlist {
     }
 
     fn match_segment(&self, segment: &str) -> Option<String> {
-        let tokens = strip_env_assignments(tokenize(segment)?);
+        let mut tokens = strip_env_assignments(tokenize(segment)?);
+        loop {
+            match unwrap_wrapper(&tokens) {
+                Wrapper::NotWrapper => break,
+                Wrapper::AlwaysAsk => return None,
+                Wrapper::Inner(inner) => {
+                    tokens = strip_env_assignments(inner);
+                    if tokens.is_empty() {
+                        return None;
+                    }
+                }
+            }
+        }
         if tokens.is_empty() {
             return None;
         }
@@ -144,10 +156,75 @@ impl ShellAllowlist {
     }
 }
 
+fn is_shell_boundary(ch: char) -> bool {
+    matches!(ch, ';' | '|' | '&' | ')' | '(' | '`' | '\n')
+}
+
 fn contains_glob(entry: &str) -> bool {
     entry
         .chars()
         .any(|character| matches!(character, '*' | '?' | '[' | ']'))
+}
+
+enum Wrapper {
+    NotWrapper,
+    AlwaysAsk,
+    Inner(Vec<String>),
+}
+
+fn wrapper_takes_value(program: &str, option: &str) -> bool {
+    match program {
+        "timeout" => matches!(option, "-s" | "-k" | "--signal" | "--kill-after"),
+        "nice" => option == "-n",
+        "stdbuf" => matches!(option, "-i" | "-o" | "-e"),
+        "env" => matches!(option, "-u" | "-C" | "--unset" | "--chdir" | "-S"),
+        "time" => matches!(option, "-f" | "-o" | "--format" | "--output"),
+        _ => false,
+    }
+}
+
+fn unwrap_wrapper(tokens: &[String]) -> Wrapper {
+    let Some(first) = tokens.first() else {
+        return Wrapper::NotWrapper;
+    };
+    let program = first.rsplit('/').next().unwrap_or(first);
+    if program == "xargs" {
+        return Wrapper::AlwaysAsk;
+    }
+    if !matches!(
+        program,
+        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "time" | "command" | "exec"
+    ) {
+        return Wrapper::NotWrapper;
+    }
+    let mut index = 1;
+    while index < tokens.len() {
+        let token = tokens[index].as_str();
+        if token == "--" {
+            index += 1;
+            break;
+        }
+        if token.starts_with('-') && token.len() > 1 {
+            index += if wrapper_takes_value(program, token) {
+                2
+            } else {
+                1
+            };
+            continue;
+        }
+        if program == "env" && is_env_assignment(token) {
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    if program == "timeout" && index < tokens.len() && !tokens[index].starts_with('-') {
+        index += 1;
+    }
+    if index >= tokens.len() {
+        return Wrapper::AlwaysAsk;
+    }
+    Wrapper::Inner(tokens[index..].to_vec())
 }
 
 fn strip_env_assignments(mut tokens: Vec<String>) -> Vec<String> {
@@ -235,16 +312,62 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                     let mut duplicate = String::new();
                     duplicate.push('&');
                     chars.next();
+                    let mut target = String::new();
                     while let Some(peek) = chars.peek().copied() {
                         if peek.is_ascii_digit() || peek == '-' {
-                            duplicate.push(peek);
+                            target.push(peek);
                             chars.next();
                         } else {
                             break;
                         }
                     }
+                    if target.is_empty() {
+                        let mut look = chars.clone();
+                        while let Some(peek) = look.peek().copied() {
+                            if peek.is_whitespace() {
+                                look.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        while let Some(peek) = look.peek().copied() {
+                            if peek.is_ascii_digit() || peek == '-' {
+                                target.push(peek);
+                                look.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        let boundary = look
+                            .peek()
+                            .copied()
+                            .map(|ch| ch.is_whitespace() || is_shell_boundary(ch))
+                            .unwrap_or(true);
+                        if target.is_empty() || !boundary {
+                            return Err("file redirection requires approval".to_string());
+                        }
+                        while let Some(peek) = chars.peek().copied() {
+                            if peek.is_whitespace() {
+                                chars.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        for _ in 0..target.chars().count() {
+                            chars.next();
+                        }
+                    }
+                    let boundary = chars
+                        .peek()
+                        .copied()
+                        .map(|ch| ch.is_whitespace() || is_shell_boundary(ch))
+                        .unwrap_or(true);
+                    if !boundary {
+                        return Err("file redirection requires approval".to_string());
+                    }
                     current.push(character);
                     current.push_str(&duplicate);
+                    current.push_str(&target);
                     continue;
                 }
                 return Err("file redirection requires approval".to_string());
@@ -524,6 +647,45 @@ mod tests {
     }
 
     #[test]
+    fn wrapper_programs_match_the_wrapped_command_not_the_wrapper() {
+        let list = allowlist(&["cargo test", "env", "timeout", "nice", "xargs"]);
+        for command in [
+            "env rm -rf /",
+            "env FOO=1 rm -rf /",
+            "timeout 5 sh -c 'rm -rf /'",
+            "nice -n 10 rm -rf /",
+            "xargs rm",
+            "env",
+            "timeout 30",
+            "command rm -rf /",
+        ] {
+            assert_eq!(
+                decision(&list, command),
+                Some(PolicyDecision::Ask),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            decision(&list, "timeout 30 cargo test --all"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "env cargo test"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "nice -n 5 cargo test"),
+            Some(PolicyDecision::Allow)
+        );
+        let scoped = allowlist(&["cargo test"]);
+        assert_eq!(
+            decision(&scoped, "env cargo test"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(decision(&scoped, "env rm -rf /"), Some(PolicyDecision::Ask));
+    }
+
+    #[test]
     fn quoted_arguments_and_redirections_stay_intact() {
         let list = allowlist(&["cargo test", "echo"]);
         assert_eq!(
@@ -597,6 +759,26 @@ mod tests {
             Some(PolicyDecision::Ask)
         );
         assert_eq!(decision(&list, "echo hi 2>&1"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "cargo test >&out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >& out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>&1 out.txt"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>& 1"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >&1x"),
+            Some(PolicyDecision::Ask)
+        );
         assert_eq!(
             decision(&list, "echo \"a > b\""),
             Some(PolicyDecision::Allow)

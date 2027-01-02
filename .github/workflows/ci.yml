@@ -51,6 +51,8 @@ jobs:
         run: bash scripts/test-combine-checksums.sh
       - name: Release version check fixture test
         run: bash scripts/test-release-version.sh
+      - name: Release workflow fixture test
+        run: bash scripts/test-release-workflow.sh
       - name: Compatibility matrix check
         run: python3 scripts/test-compatibility.py
       - name: Build docs site
@@ -61,6 +63,11 @@ jobs:
           name: docs-site
           path: site
           if-no-files-found: error
+      - name: Performance budgets (informative)
+        continue-on-error: true
+        run: |
+          cargo build --release -p tipple-cli --bin tipple
+          python3 scripts/perf-budget.py --binary target/release/tipple --gate
 
   cross:
     name: check ${{ matrix.target }}
@@ -77,6 +84,8 @@ jobs:
           - target: aarch64-apple-darwin
             runner: macos-latest
           - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - target: aarch64-pc-windows-msvc
             runner: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +119,8 @@ jobs:
             runner: macos-latest
           - target: x86_64-apple-darwin
             runner: macos-latest
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
     steps:
@@ -121,7 +132,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "."
-          key: cross-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          key: nightly-cross-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check
         run: cargo check --workspace --target ${{ matrix.target }}

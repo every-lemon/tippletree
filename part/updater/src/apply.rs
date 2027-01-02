@@ -256,6 +256,13 @@ pub fn restore_backup(
     Ok(())
 }
 
+pub fn restore_installed_backup(fs: &dyn FileSystem, request: &ApplyRequest) -> bool {
+    if !fs.exists(&request.backup) {
+        return false;
+    }
+    restore_backup(fs, &request.target, &request.backup).is_ok()
+}
+
 pub fn finalize_verify(
     fs: &dyn FileSystem,
     healthy: bool,
@@ -658,6 +665,30 @@ mod tests {
         let result = finalize_verify(&fs, true, &target, &backup, &staging).unwrap();
         assert_eq!(result, "update verified");
         assert!(!fs.contains(&old_sibling(&target)));
+    }
+
+    #[test]
+    fn installed_backup_is_restored_after_a_killed_apply() {
+        let target = PathBuf::from("/bin/tipple");
+        let staged = PathBuf::from("/state/updates/tipple.staged");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let request = ApplyRequest {
+            target: target.clone(),
+            staged: staged.clone(),
+            backup: backup.clone(),
+            staging_dir: PathBuf::from("/state/updates"),
+        };
+        let fs = MemoryFs::default();
+        fs.put(target.clone(), b"new-binary");
+        fs.put(backup.clone(), b"old-binary");
+        assert!(restore_installed_backup(&fs, &request));
+        assert_eq!(fs.get(&target).unwrap(), b"old-binary");
+        assert!(!fs.contains(&backup));
+
+        let fs = MemoryFs::default();
+        fs.put(target.clone(), b"new-binary");
+        assert!(!restore_installed_backup(&fs, &request));
+        assert_eq!(fs.get(&target).unwrap(), b"new-binary");
     }
 
     #[test]
