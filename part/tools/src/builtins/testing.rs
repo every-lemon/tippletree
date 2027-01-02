@@ -206,11 +206,6 @@ mod tests {
         assert!(output.content.contains("inside the workspace"));
         let _ = std::fs::remove_dir_all(&root);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn model_commands_cannot_override_test_run() {
