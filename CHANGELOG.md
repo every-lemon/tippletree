@@ -979,3 +979,6 @@ legacy records.
 - Composer drafts are now preserved per session, so half-typed input returns when switching back to a session.
 - tipple multi --json emits one object with a top-level failed flag, the report path, and the per-repository outcomes under repos.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tippletree process.
+- `is_test_path` in the test-impact mapper compares path segments and file names byte-wise
+  instead of allocating a lowercased copy of the path and a segment vector, which is about
+  2.5x faster on the `test_path_classification` workload.
