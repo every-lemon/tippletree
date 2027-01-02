@@ -1113,6 +1113,7 @@ mod tests {
             model,
             provider,
             max_turns,
+            read_only,
         })) = cli.command
         else {
             panic!("expected chat command");
@@ -1121,6 +1122,7 @@ mod tests {
         assert_eq!(model.as_deref(), Some("m"));
         assert_eq!(provider.as_deref(), Some("p"));
         assert_eq!(max_turns, Some(4));
+        assert!(!read_only);
         let cli = crate::Cli::try_parse_from(["tipple", "-i"]).unwrap();
         assert!(cli.interactive);
         assert!(cli.command.is_none());
