@@ -1005,5 +1005,6 @@ legacy records.
   2.5x faster on the `test_path_classification` workload.
 - tipple multi runs each repository once: repeated --repo flags or two manifest names pointing at the same directory no longer run the prompt and open pull requests twice for that repository.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tipple process.
+- `apply_patch` now validates a deletion section's hunks against the file before removing it, so a patch whose removed lines do not match the file reports `hunk context not found` and leaves the file untouched, matching `PatchTool`.
 - tipple multi --list now reports the current branch of a repository checked out as a git worktree: the branch reader follows the .git pointer file to its worktree HEAD instead of only reading a .git directory.
 - ast_edit rename rejects replacements that are not identifiers (for example a name with a space or a leading digit) instead of writing broken source, and both from and to must be identifier-shaped.

@@ -313,6 +313,9 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<Planned
                     ToolError::Io(err.to_string())
                 }
             })?;
+            if !file.hunks.is_empty() {
+                apply_hunks(&original, &file.hunks, false).map_err(ToolError::InvalidArgs)?;
+            }
             Ok(PlannedFile::Delete {
                 resolved,
                 label: old_path.clone(),
@@ -561,6 +564,25 @@ mod tests {
         let output = tool.execute(json!({"patch": delete}), &ctx).await.unwrap();
         assert!(output.content.contains("deleted new.txt"));
         assert!(!dir.join("new.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn delete_with_unmatched_hunk_keeps_the_file() {
+        let dir = temp_dir("delete-conflict");
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        fs::write(dir.join("gone.txt"), "actual\n").unwrap();
+        let delete = "--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
+        let err = tool
+            .execute(json!({"patch": delete}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("hunk context not found"));
+        assert_eq!(
+            fs::read_to_string(dir.join("gone.txt")).unwrap(),
+            "actual\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
