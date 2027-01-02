@@ -28,9 +28,13 @@ fn config_dir(root: &Path) -> PathBuf {
 }
 
 fn run_tipple(root: &Path, args: &[&str]) -> std::process::Output {
+    run_tipple_in(root, &root.join("work"), args)
+}
+
+fn run_tipple_in(root: &Path, work: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_tipple"))
         .args(args)
-        .current_dir(root.join("work"))
+        .current_dir(work)
         .env("HOME", root)
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_STATE_HOME", root.join("state"))
@@ -153,6 +157,36 @@ fn hub_download_keeps_an_edited_local_file_and_saves_the_remote_copy() {
         fs::read_to_string(dir.join("memory.md.sync-conflict")).unwrap(),
         "remote v2\n"
     );
+}
+
+#[test]
+fn hub_download_skips_records_without_a_local_target() {
+    let hub_root = temp_root("hub-project-note");
+    let hub = start_hub(&hub_root);
+    let alice = temp_root("alice-project-note");
+
+    connect(&alice, &hub);
+    let project = alice.join("proj-alpha");
+    fs::create_dir_all(project.join(".tippletree")).unwrap();
+    fs::write(
+        project.join(".tippletree").join("memory.md"),
+        "- alpha note\n",
+    )
+    .unwrap();
+    let upload = run_tipple_in(&alice, &project, &["sync", "upload"]);
+    assert!(upload.status.success(), "{}", stdout(&upload));
+    assert!(
+        stdout(&upload).contains("projects/proj-alpha/memory.md"),
+        "{}",
+        stdout(&upload)
+    );
+
+    let bob = temp_root("bob-project-note");
+    connect(&bob, &hub);
+    let download = run_tipple(&bob, &["sync", "download"]);
+    assert!(download.status.success(), "{}", stdout(&download));
+    let text = stdout(&download);
+    assert!(!text.contains("projects/proj-alpha/memory.md"), "{text}");
 }
 
 #[test]

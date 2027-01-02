@@ -629,6 +629,9 @@ fn hub_download(paths: &Paths, config: &tipple_config::Config) -> Output {
         let mut unchanged = 0;
         let mut conflicts = Vec::new();
         for record in &records {
+            let Some(target) = local_target(&ctx.paths, &record.path) else {
+                continue;
+            };
             let local_text = local
                 .get(&record.path)
                 .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
@@ -650,14 +653,12 @@ fn hub_download(paths: &Paths, config: &tipple_config::Config) -> Output {
                     .insert(record.path.clone(), hash_text(&record.content));
                 pulled.push(record.path.clone());
             } else {
-                if let Some(target) = local_target(&ctx.paths, &record.path) {
-                    let conflict_path = conflict_target(&target);
-                    if let Err(err) = write_atomic(&conflict_path, record.content.as_bytes()) {
-                        return Output::error(format!(
-                            "tipple sync download: {}: {err}",
-                            conflict_path.display()
-                        ));
-                    }
+                let conflict_path = conflict_target(&target);
+                if let Err(err) = write_atomic(&conflict_path, record.content.as_bytes()) {
+                    return Output::error(format!(
+                        "tipple sync download: {}: {err}",
+                        conflict_path.display()
+                    ));
                 }
                 conflicts.push(record.path.clone());
             }
