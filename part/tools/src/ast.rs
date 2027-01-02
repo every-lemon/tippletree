@@ -89,6 +89,34 @@ fn parse(source: &str, language: AstLanguage, path: &Path) -> Result<tree_sitter
         .ok_or_else(|| "tree-sitter failed to parse source".to_string())
 }
 
+fn first_error_byte(node: tree_sitter::Node) -> Option<usize> {
+    if node.is_error() || node.is_missing() {
+        return Some(node.start_byte());
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.has_error() || child.is_missing() {
+            if let Some(byte) = first_error_byte(child) {
+                return Some(byte);
+            }
+        }
+    }
+    None
+}
+
+fn ensure_parses(tree: &tree_sitter::Tree, source: &str, path: &Path) -> Result<(), String> {
+    let root = tree.root_node();
+    if !root.has_error() {
+        return Ok(());
+    }
+    let byte = first_error_byte(root).unwrap_or(root.start_byte());
+    let (line, column) = line_and_column(source, byte);
+    Err(format!(
+        "cannot edit {}: parse error at line {line}, column {column}",
+        path.display()
+    ))
+}
+
 fn line_and_column(source: &str, byte: usize) -> (usize, usize) {
     let byte = byte.min(source.len());
     let before = &source[..byte];
@@ -279,6 +307,9 @@ pub fn replace_capture(
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
     let tree = parse(&source, language, path)?;
+    if write {
+        ensure_parses(&tree, &source, path)?;
+    }
     let grammar = language.grammar(path);
     let query =
         Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
@@ -394,6 +425,9 @@ pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Resu
     let source =
         fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     let tree = parse(&source, language, path)?;
+    if write {
+        ensure_parses(&tree, &source, path)?;
+    }
     let grammar = language.grammar(path);
     let query =
         Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
@@ -558,7 +592,7 @@ mod tests {
     #[test]
     fn rename_refuses_to_write_through_a_symlink() {
         use std::os::unix::fs::symlink;
-        let dir = temp_dir("ast-symlink");
+        let dir = temp_dir("ast-symlink-write");
         let outside = dir.join("outside.rs");
         fs::write(&outside, "fn alpha() {}\n").unwrap();
         let link = dir.join("link.rs");
@@ -566,6 +600,33 @@ mod tests {
         let result = rename_identifier(&link, "alpha", "beta", true);
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "fn alpha() {}\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_and_rename_refuse_a_source_that_does_not_parse() {
+        let dir = temp_dir("ast-broken");
+        let file = dir.join("broken.rs");
+        let broken = "fn alpha() {\n    let value = 1;\n";
+        fs::write(&file, broken).unwrap();
+
+        let replaced = replace_capture(
+            &file,
+            "(function_item name: (identifier) @name)",
+            "name",
+            "beta",
+            true,
+        )
+        .unwrap_err();
+        assert!(replaced.contains("cannot edit"), "{replaced}");
+        assert!(replaced.contains("broken.rs"), "{replaced}");
+        assert!(replaced.contains("parse error at line"), "{replaced}");
+
+        let renamed = rename_identifier(&file, "alpha", "beta", true).unwrap_err();
+        assert!(renamed.contains("cannot edit"), "{renamed}");
+        assert!(renamed.contains("broken.rs"), "{renamed}");
+        assert!(renamed.contains("parse error at line"), "{renamed}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), broken);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -595,7 +656,7 @@ mod tests {
 
     #[test]
     fn walker_skips_symlinks_out_of_the_workspace() {
-        let base = temp_dir("ast-symlink");
+        let base = temp_dir("ast-walk-symlink");
         let workspace = base.join("workspace");
         let outside = base.join("outside");
         fs::create_dir_all(&workspace).unwrap();

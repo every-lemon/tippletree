@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use tipple_config::Permission;
@@ -81,6 +81,7 @@ fn parse_range(raw: &str) -> Result<(usize, usize), String> {
 pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
     let raw_lines: Vec<&str> = text.lines().collect();
     let mut files = Vec::new();
+    let mut seen_paths: Vec<String> = Vec::new();
     let mut index = 0usize;
     while index < raw_lines.len() {
         let line = raw_lines[index];
@@ -158,6 +159,15 @@ pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
             }
             if hunks.is_empty() && old_path.is_some() && new_path.is_some() {
                 return Err("file section has no hunks".to_string());
+            }
+            let target = new_path.clone().or_else(|| old_path.clone());
+            if let Some(target) = target {
+                if seen_paths.contains(&target) {
+                    return Err(format!(
+                        "patch touches {target} more than once; split it into separate patches"
+                    ));
+                }
+                seen_paths.push(target);
             }
             files.push(PatchFile {
                 old_path,
@@ -327,6 +337,18 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolErr
     }
 }
 
+fn create_parent_directory(parent: Option<&Path>) -> Result<(), ToolError> {
+    let Some(parent) = parent else {
+        return Ok(());
+    };
+    fs::create_dir_all(parent).map_err(|err| {
+        ToolError::Io(format!(
+            "cannot create directory {}: {err}",
+            parent.display()
+        ))
+    })
+}
+
 fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, String), ToolError> {
     match planned {
         PlannedFile::Add {
@@ -334,9 +356,7 @@ fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, Str
             label,
             content,
         } => {
-            if let Some(parent) = resolved.parent() {
-                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
-            }
+            create_parent_directory(resolved.parent())?;
             tipple_sandbox::write_file_no_follow(&resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
             ctx.record_content(&resolved, &content);
@@ -358,9 +378,7 @@ fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, Str
             label,
             content,
         } => {
-            if let Some(parent) = new_resolved.parent() {
-                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
-            }
+            create_parent_directory(new_resolved.parent())?;
             tipple_sandbox::write_file_no_follow(&new_resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
             ctx.record_content(&new_resolved, &content);
@@ -519,6 +537,17 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_patch_that_touches_the_same_file_twice() {
+        let patch = "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n--- a/f.txt\n+++ b/f.txt\n@@ -2,1 +2,1 @@\n-b\n+B\n";
+        let error = match parse_patch(patch) {
+            Ok(_) => panic!("expected the duplicate path to be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.contains("f.txt"), "{error}");
+        assert!(error.contains("more than once"), "{error}");
+    }
+
+    #[test]
     fn removing_the_no_newline_marker_adds_the_trailing_newline() {
         let patch = parse_patch(
             "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n",
@@ -577,6 +606,39 @@ mod tests {
             fs::read_to_string(&file).unwrap(),
             "alpha\r\nBETA\r\ngamma\r\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn creates_missing_parent_directories_for_added_files() {
+        let dir = temp_dir("parents");
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- /dev/null\n+++ b/deep/nested/new.txt\n@@ -0,0 +1,1 @@\n+hello\n";
+        let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(
+            fs::read_to_string(dir.join("deep/nested/new.txt")).unwrap(),
+            "hello\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn names_the_directory_when_a_parent_cannot_be_created() {
+        let dir = temp_dir("blocked-parent");
+        fs::write(dir.join("blocker"), "x").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- /dev/null\n+++ b/blocker/new.txt\n@@ -0,0 +1,1 @@\n+hello\n";
+        let error = tool.execute(json!({"patch": patch}), &ctx).await;
+        match error {
+            Err(ToolError::Io(message)) => {
+                assert!(message.contains("cannot create directory"), "{message}");
+                assert!(message.contains("blocker"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

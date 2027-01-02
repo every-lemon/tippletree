@@ -298,7 +298,7 @@ mod tests {
             labels: labels.iter().map(|label| label.to_string()).collect(),
             assignees: Vec::new(),
             url: Some(format!(
-                "https://github.com/every-lemon/tippletree/issues/{number}"
+                "https://github.com/TippleTree/tippleagent/issues/{number}"
             )),
             updated_at: None,
             provider: "github".to_string(),

@@ -72,6 +72,36 @@ fn audit_log_prints_entries_and_filters_by_tool() {
 }
 
 #[test]
+fn audit_log_verify_json_reports_intact_and_broken_chains() {
+    let root = temp_root("verify-json");
+    let log = root.join("audit.jsonl");
+    write_config(&root, &format!("[audit]\npath = \"{}\"\n", log.display()));
+
+    let intact = run_tipple(&root, &["audit-log", "--verify", "--json"]);
+    assert!(intact.status.success());
+    assert!(intact.stderr.is_empty());
+    let payload: serde_json::Value =
+        serde_json::from_slice(&intact.stdout).expect("verify json parses");
+    assert_eq!(payload["intact"], true);
+    assert_eq!(payload["entries"], 0);
+
+    fs::write(&log, "not json\n").unwrap();
+    let broken = run_tipple(&root, &["audit-log", "--verify", "--json"]);
+    assert_eq!(broken.status.code(), Some(1));
+    assert!(broken.stderr.is_empty());
+    let payload: serde_json::Value =
+        serde_json::from_slice(&broken.stdout).expect("verify failure json parses");
+    assert!(
+        payload["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("audit chain broken"),
+        "{payload}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn config_set_preserves_sparse_user_config() {
     let root = temp_root("sparse-set");
     write_config(&root, "[general]\ntheme = \"forest\"\n");
@@ -88,6 +118,42 @@ fn config_set_preserves_sparse_user_config() {
     assert_eq!(document["budget"]["daily_usd"].as_float(), Some(10.0));
     assert!(document.get("config_version").is_none(), "{written}");
     assert!(document.get("providers").is_none(), "{written}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn config_list_and_validate_support_json() {
+    let root = temp_root("config-json");
+    write_config(
+        &root,
+        "[providers.openai]\napi_key = \"sk-json-secret\"\n\n[general]\ntheme = \"forest\"\n",
+    );
+    let list = run_tipple(&root, &["config", "list", "--json"]);
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let listed = String::from_utf8_lossy(&list.stdout);
+    assert!(!listed.contains("sk-json-secret"), "{listed}");
+    let parsed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(parsed["providers.openai.api_key"], "<redacted>");
+    assert_eq!(parsed["general.theme"], "forest");
+
+    let validate = run_tipple(&root, &["config", "validate", "--json"]);
+    assert!(validate.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&validate.stdout).expect("validate json parses");
+    assert_eq!(parsed["valid"], true);
+    assert_eq!(parsed["errors"], 0);
+
+    write_config(&root, "[general]\ntheme = \"missing-theme\"\n");
+    let invalid = run_tipple(&root, &["config", "validate", "--json"]);
+    assert!(!invalid.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&invalid.stdout).expect("invalid validate json parses");
+    assert_eq!(parsed["valid"], false);
+    assert!(parsed["errors"].as_u64().unwrap_or(0) >= 1);
     let _ = fs::remove_dir_all(&root);
 }
 

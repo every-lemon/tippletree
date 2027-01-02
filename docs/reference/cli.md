@@ -278,6 +278,14 @@ Compare two forks side by side
 
 Rebuild the session search index
 
+### `tipple sessions rm`
+
+Delete a saved session along with its index entry
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+
 ### `tipple sessions prune`
 
 Delete sessions older than a number of days
@@ -839,7 +847,23 @@ Check for and apply updates
 
 ## `tipple config`
 
-Show, validate, migrate, or set configuration
+Show, validate, migrate, set, or unset configuration
+
+### `tipple config list`
+
+List effective config keys with secret values masked
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit machine-readable JSON |  |
+
+### `tipple config get`
+
+Print one effective config value
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<KEY>` | Config key, e.g. providers.openai.api_key |  |
 
 ### `tipple config show`
 
@@ -848,6 +872,10 @@ Print the effective config as redacted TOML
 ### `tipple config validate`
 
 Validate config values and print issues with key paths
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit machine-readable JSON |  |
 
 ### `tipple config migrate`
 
@@ -861,6 +889,15 @@ Set a scalar config key with validation
 | --- | --- | --- |
 | `<KEY>` | Config key, e.g. general.model or budget.daily_usd |  |
 | `<VALUE>` | New value |  |
+
+### `tipple config unset`
+
+Remove one config key from config.toml
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<KEY>` | Config key to remove, e.g. general.model |  |
+| `--json` | Print the result as JSON |  |
 
 ### `tipple config profile`
 
@@ -1111,6 +1148,16 @@ Evaluate the configured policy rules for one action and target
 | --- | --- | --- |
 | `<ACTION>` | Action to evaluate: read, write, or exec |  |
 | `<TARGET>` | Path for read/write, or the command string for exec |  |
+| `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy explain`
+
+Explain which policy rule or allowlist entry matches a shell command, or that it would ask
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Shell command line to explain |  |
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
@@ -1614,7 +1661,11 @@ List built-in and custom themes
 
 ### `tipple themes list`
 
-List built-in and custom themes
+List built-in and custom themes and mark the active one
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print themes as JSON |  |
 
 ## `tipple git`
 
@@ -1631,6 +1682,10 @@ List, show, attach to, wait for, or kill background jobs
 ### `tipple jobs list`
 
 List background jobs
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the jobs as JSON |  |
 
 ### `tipple jobs show`
 

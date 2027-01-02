@@ -248,7 +248,8 @@ install is verified before anything is written:
   mismatch or a missing `sha256` fails the install and leaves the existing
   plugin untouched;
 - archives are unpacked in a temporary directory, and entries with absolute
-  paths or `..` components are rejected;
+  paths or `..` components are rejected (`./` prefixes are normalised, so
+  `tar -czf pkg.tar.gz -C plugin .` archives install fine);
 - the archive must hold `.tipple-plugin.toml` at its root or inside a single
   top-level directory, and the manifest name and version must match the index
   entry;
