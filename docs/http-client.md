@@ -91,6 +91,13 @@ body = "{\"id\": 42}"
   start with `/`, a path carrying a query string, or an invalid glob pattern is
   an error instead of a route that never matches.
 
+`tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` runs the
+same mock server from a table file, `.tippletree/mock-routes.toml` by default,
+and `tipple mock check [routes] [--json]` validates a table without binding a
+socket. Both `[[route]]` and `[[routes]]` table names are accepted there, and
+`serve` prints the listening URL on stderr (with `--port 0` the chosen port is
+in that line).
+
 The same server is available to tests as `tipple_tools::http_mock::MockServer`:
 `start(routes)` binds an ephemeral port, `url(path)` builds request URLs,
 `records()` returns the method, path, query, headers, and body of every request
@@ -139,44 +146,3 @@ body (JSON bodies are pretty-printed). `format: "json"` returns the same data as
 `status`, `url`, `headers`, `body`, `truncated`, and `redacted_headers`.
 A non-2xx response is returned as normal output with its status so the agent can
 read and branch on it.
-
-## Local mock server
-
-`tipple mock serve` answers HTTP requests from a route table instead of the
-network, so requests and tools can be exercised offline.
-
-```toml
-# .tippletree/mock-routes.toml
-[[routes]]
-method = "GET"
-path = "/v1/health"
-status = 200
-body = '{"status":"ok"}'
-description = "health check"
-
-[[routes]]
-method = "POST"
-path = "/v1/items"
-status = 201
-headers = { X-Mock = "yes" }
-body = '{"id":1}'
-```
-
-```sh
-tipple mock check
-tipple mock serve --port 8080
-tipple mock serve --routes ./routes.toml --host 127.0.0.1 --port 0
-```
-
-Each route needs a `path` starting with `/`; `method` defaults to `*` (any
-method, otherwise matched case-insensitively), `status` to 200 and must be in
-100-599, `headers` to none, and `body` to empty. Query strings are ignored when
-matching. A JSON body without an explicit `content-type` is served as
-`application/json`, any other body as `text/plain`.
-
-`serve` prints `mock server listening on http://<addr>` (with `--port 0` the
-chosen port is in that line) and logs `METHOD /path -> status` per request
-unless `--quiet` is set. A request that matches no route gets a 404 JSON body
-naming the method, the path, and every route the server knows, so a typo in a
-saved request is easy to spot. `check` validates the table and prints the
-routes without binding a socket.
