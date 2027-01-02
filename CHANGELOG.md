@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `tipple multi` now drives a workspace manifest: the run targets every manifest repository (or the ones named by `--repo <name>`), checks out each repository's manifest branch (creating it from `workspace.base` when missing), and opens the pull request against `workspace.base`; a repository whose branch cannot be checked out is reported and skipped.
 - Patch policy rules no longer skip an `ask` decision when a patch touches one allowed path and one path with an `ask` rule; the tool now requires confirmation as expected.
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved

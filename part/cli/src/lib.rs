@@ -2610,7 +2610,7 @@ pub struct MultiArgs {
     pub prompt: Vec<String>,
     #[arg(
         long = "repo",
-        help = "Repository directory (repeatable; defaults to [multi_repo] repos)"
+        help = "Manifest repository name or directory (repeatable; defaults to the manifest repos, then [multi_repo] repos)"
     )]
     pub repos: Vec<PathBuf>,
     #[arg(long, help = "Do not open pull requests after each run")]

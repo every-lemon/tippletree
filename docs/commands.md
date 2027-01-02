@@ -1719,7 +1719,7 @@ the pull requests linked to one another.
 
 | Flag | Meaning |
 | --- | --- |
-| `--repo <path>` | repository directory (repeatable; defaults to `[multi_repo] repos`) |
+| `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
 | `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
@@ -1736,6 +1736,13 @@ a pull request titled from the prompt with the prompt in its body. Once every
 repository has a pull request, each body gets a `### Linked pull requests`
 list naming the others, updated through `gh pr edit`. A repository whose run
 exits non-zero is reported and skipped for pull request creation.
+
+When a workspace manifest is present it drives the run: `tipple multi` without
+`--repo` targets every manifest repository, and `--repo <name>` picks entries
+by name. Before the prompt runs, each repository checks out its manifest
+branch (creating it from `workspace.base` when it does not exist yet), and the
+pull request targets that branch on top of `workspace.base`. A repository
+whose branch cannot be checked out is reported and skipped.
 
 ### Workspace manifest
 

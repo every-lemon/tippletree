@@ -2413,7 +2413,7 @@ Run one prompt across several repositories with linked pull requests
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<PROMPT>` | Prompt sent to every repository |  |
-| `--repo <REPOS>` | Repository directory (repeatable; defaults to [multi_repo] repos) |  |
+| `--repo <REPOS>` | Manifest repository name or directory (repeatable; defaults to the manifest repos, then [multi_repo] repos) |  |
 | `--no-pr` | Do not open pull requests after each run |  |
 | `--json` | Emit the summary as JSON |  |
 | `--list` | List the repositories in the workspace manifest without running a prompt |  |
