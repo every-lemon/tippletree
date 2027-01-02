@@ -574,9 +574,11 @@ mod tests {
         let ctx = ToolContext::new(&dir);
         fs::write(dir.join("gone.txt"), "actual\n").unwrap();
         let delete = "--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
-        let output = tool.execute(json!({"patch": delete}), &ctx).await.unwrap();
-        assert!(output.is_error);
-        assert!(output.content.contains("hunk context not found"));
+        let err = tool
+            .execute(json!({"patch": delete}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("hunk context not found"));
         assert_eq!(
             fs::read_to_string(dir.join("gone.txt")).unwrap(),
             "actual\n"
