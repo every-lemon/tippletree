@@ -393,6 +393,28 @@ fn pr_suffix(pr: Option<u32>, repo_url: Option<&str>) -> String {
     }
 }
 
+pub fn strip_unreleased(existing: &str) -> String {
+    let existing = existing.trim_start_matches('\u{feff}');
+    let trimmed = existing.trim();
+    if trimmed.is_empty() {
+        return existing.to_string();
+    }
+    let (title, body) = split_title(trimmed);
+    let body = strip_version_section(body, "Unreleased");
+    let body = body.trim_matches('\n').trim();
+    let mut out = String::new();
+    if let Some(title) = title {
+        out.push_str(title.trim_end());
+        out.push('\n');
+    }
+    if !body.is_empty() {
+        out.push('\n');
+        out.push_str(body);
+        out.push('\n');
+    }
+    out
+}
+
 pub fn insert_section(existing: &str, section: &str, version: &str) -> String {
     let section = section.trim();
     let existing = existing.trim_start_matches('\u{feff}');
