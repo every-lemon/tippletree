@@ -449,6 +449,13 @@ pub fn validate_config(
         }
     }
 
+    if config.ci_watch.enabled && config.ci_watch.poll_interval_secs == 0 {
+        issues.push(ConfigIssue::error(
+            "ci_watch.poll_interval_secs",
+            "poll interval must be at least 1 second",
+        ));
+    }
+
     if config.routing.enabled {
         let mut references: Vec<(String, String)> = Vec::new();
         if let Some(tier) = config
@@ -2076,6 +2083,33 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_ci_watch_poll_interval() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key == "ci_watch.poll_interval_secs")
+        );
+
+        config.ci_watch.poll_interval_secs = 0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.key == "ci_watch.poll_interval_secs"
+                    && issue.message.contains("at least 1 second")),
+            "{issues:?}"
+        );
+
+        config.ci_watch.enabled = false;
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key == "ci_watch.poll_interval_secs")
+        );
     }
 
     #[test]
