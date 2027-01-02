@@ -235,6 +235,13 @@ pub fn watch_command(args: WatchArgs) -> Output {
         let outcome = run_shell(&cwd, &command, timeout_secs);
         if outcome.success {
             transcript.push_str(&format!("watch: green after {attempt} attempt(s)\n"));
+            if args.notify {
+                transcript.push_str(&crate::notify::push_notification(
+                    "TippleTree watch",
+                    &format!("green after {attempt} attempt(s): {command}"),
+                    true,
+                ));
+            }
             return Output::ok(transcript);
         }
         let excerpt = failure_excerpt(&outcome.output);
@@ -253,6 +260,13 @@ pub fn watch_command(args: WatchArgs) -> Output {
             if !excerpt.trim().is_empty() && previous == &excerpt {
                 transcript
                     .push_str("watch: failure output unchanged after the last fix; stopping\n");
+                if args.notify {
+                    transcript.push_str(&crate::notify::push_notification(
+                        "TippleTree watch",
+                        &format!("still failing after {attempt} attempt(s): {command}"),
+                        true,
+                    ));
+                }
                 return Output {
                     stdout: transcript,
                     stderr: String::new(),
@@ -276,6 +290,13 @@ pub fn watch_command(args: WatchArgs) -> Output {
             Err(message) => {
                 transcript.push_str(&format!("watch: fix: {message}\n"));
                 if args.fix.is_some() || args.no_agent {
+                    if args.notify {
+                        transcript.push_str(&crate::notify::push_notification(
+                            "TippleTree watch",
+                            &format!("fix failed after {attempt} attempt(s): {command}"),
+                            true,
+                        ));
+                    }
                     return Output {
                         stdout: transcript,
                         stderr: String::new(),
@@ -288,6 +309,13 @@ pub fn watch_command(args: WatchArgs) -> Output {
     transcript.push_str(&format!(
         "watch: still failing after {max_attempts} attempt(s)\n"
     ));
+    if args.notify {
+        transcript.push_str(&crate::notify::push_notification(
+            "TippleTree watch",
+            &format!("still failing after {max_attempts} attempt(s): {command}"),
+            true,
+        ));
+    }
     Output {
         stdout: transcript,
         stderr: String::new(),
@@ -312,6 +340,7 @@ pub(crate) struct RerunOptions {
     pub poll_ms: u64,
     pub max_runs: usize,
     pub clear: bool,
+    pub notify: bool,
 }
 
 fn collect_tree(
@@ -436,6 +465,13 @@ pub(crate) fn rerun_watch(
             }
         };
         emit(&format!("watch: run {runs} {status} in {elapsed}ms"));
+        if options.notify {
+            emit(&crate::notify::push_notification(
+                "TippleTree watch",
+                &format!("run {runs} {status} in {elapsed}ms: {}", options.command),
+                true,
+            ));
+        }
         let tail = failure_excerpt(&outcome.output);
         if !tail.trim().is_empty() {
             emit(&tail);
@@ -456,6 +492,7 @@ fn rerun_watch_command(args: &WatchArgs, command: &str) -> Output {
         poll_ms: args.poll_ms,
         max_runs: args.max_runs,
         clear: args.clear,
+        notify: args.notify,
     };
     let mut lines: Vec<String> = Vec::new();
     let mut run = |command: &str| run_shell(&cwd, command, args.timeout_secs.max(1));
@@ -507,6 +544,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 0,
             clear: false,
+            notify: false,
         };
         let output = watch_command(args);
         assert_eq!(output.code, 2);
@@ -608,6 +646,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 1,
             clear: false,
+            notify: false,
         };
         let (runs, green) =
             rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
@@ -661,6 +700,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 2,
             clear: false,
+            notify: false,
         };
         let (runs, _green) =
             rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
@@ -753,6 +793,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 1,
             clear: true,
+            notify: false,
         };
         let (_runs, green) =
             rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
@@ -801,6 +842,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 1,
             clear: false,
+            notify: false,
         };
         let (runs, green) =
             rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
