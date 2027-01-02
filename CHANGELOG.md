@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- The `read` tool now opens the checked path with `O_NOFOLLOW`, like the write tools, so a component swapped for a symlink after the sandbox check fails with `ELOOP` instead of reading a file outside the workspace.
 - `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
