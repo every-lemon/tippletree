@@ -149,6 +149,7 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple container run` with an empty command now exits `2` (bad usage) like `tipple remote run` and the CLI exit-code convention in docs/commands.md, instead of `1`.
 - Container sandbox command timeouts kill the whole process group: docker build/run/exec commands are isolated in their own process group and a timed-out command kills that group, so child processes spawned by a timed-out container command no longer survive the timeout.
 - Session files migrate on open: loading a session written before the schema `version` field (or at an older version) rewrites its header to the current version atomically, keeping every message and event line; if the file cannot be rewritten the session still loads.
 - Persistent shell `cwd` overrides fail cleanly: a `cwd` that does not exist now exits with status 2 and skips the command instead of warning and running it in the previous directory, and the session stays usable afterward.
