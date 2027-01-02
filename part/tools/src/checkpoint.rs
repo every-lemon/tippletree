@@ -185,7 +185,8 @@ fn restore_record(record: &CheckpointRecord) -> Result<(), CheckpointError> {
             fs::create_dir_all(parent).map_err(|err| CheckpointError::Io(err.to_string()))?;
         }
         let content = record.prior_content.as_deref().unwrap_or("");
-        fs::write(path, content).map_err(|err| CheckpointError::Io(err.to_string()))?;
+        tipple_sandbox::write_file_no_follow(path, content.as_bytes())
+            .map_err(|err| CheckpointError::Io(err.to_string()))?;
     } else if path.exists() {
         fs::remove_file(path).map_err(|err| CheckpointError::Io(err.to_string()))?;
     }
@@ -215,6 +216,30 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn undo_refuses_a_symlinked_restore_target() {
+        let dir = temp_dir("symlink");
+        let store = CheckpointStore::new(dir.join("state"));
+        let file = dir.join("file.txt");
+        fs::write(&file, "one").unwrap();
+        store
+            .capture_before("session-symlink", "call-1", "write", &file)
+            .unwrap();
+        let outside = dir.join("outside.txt");
+        fs::write(&outside, "keep").unwrap();
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&outside, &file).unwrap();
+        let error = store.undo_last("session-symlink", 1).unwrap_err();
+        assert!(
+            error.to_string().contains("Too many levels")
+                || error.to_string().contains("symbolic link"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

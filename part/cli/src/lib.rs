@@ -981,6 +981,16 @@ pub enum SessionsAction {
     },
     #[command(about = "Rebuild the session search index")]
     Reindex,
+    #[command(
+        name = "rm",
+        alias = "delete",
+        alias = "remove",
+        about = "Delete a saved session along with its index entry"
+    )]
+    Rm {
+        #[arg(help = "Session id")]
+        id: String,
+    },
     #[command(about = "Delete sessions older than a number of days")]
     Prune {
         #[arg(long, help = "Remove sessions not updated in this many days")]
@@ -1744,8 +1754,11 @@ pub struct ThemesArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ThemesAction {
-    #[command(about = "List built-in and custom themes")]
-    List,
+    #[command(about = "List built-in and custom themes and mark the active one")]
+    List {
+        #[arg(long, help = "Print themes as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1818,6 +1831,20 @@ pub enum PolicyCheckAction {
         action: String,
         #[arg(help = "Path for read/write, or the command string for exec")]
         target: String,
+        #[arg(
+            long,
+            help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(
+        about = "Explain which policy rule or allowlist entry matches a shell command, or that it would ask"
+    )]
+    Explain {
+        #[arg(help = "Shell command line to explain")]
+        command: String,
         #[arg(
             long,
             help = "Workspace directory for path normalization (defaults to cwd)"
@@ -6832,6 +6859,10 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 )),
                 Err(err) => sessions_error(err),
             },
+            SessionsAction::Rm { id } => match store.delete(&id) {
+                Ok(()) => Output::ok(format!("removed session {id}\n")),
+                Err(err) => sessions_error(err),
+            },
             SessionsAction::Prune { older_than } => match store.prune_days(older_than) {
                 Ok(removed) if removed.is_empty() => Output::ok("no sessions pruned\n".to_string()),
                 Ok(removed) => Output::ok(format!(
@@ -7629,6 +7660,65 @@ fn undo_command(args: UndoArgs) -> Output {
 fn policy_command(args: PolicyCheckArgs) -> Output {
     let config = load_config().unwrap_or_default();
     match args.action {
+        PolicyCheckAction::Explain { command, cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            let effective = match policy_effective(&config, &workspace) {
+                Ok(effective) => effective,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let rules = match tipple_sandbox::PolicyRuleSet::from_config(&effective.policy.rules) {
+                Ok(rules) => rules,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation = rules.evaluate_with_home(
+                tipple_sandbox::PolicyAction::Exec,
+                &command,
+                &workspace,
+                home.as_deref(),
+            );
+            if evaluation.decision.is_none() && effective.policy.shell_allowlist_mode {
+                let allowlist =
+                    tipple_sandbox::ShellAllowlist::new(true, &effective.policy.shell_allowlist);
+                evaluation = allowlist.evaluate(&command);
+            }
+            let decision = evaluation
+                .decision
+                .map(|decision| decision.label())
+                .unwrap_or("ask");
+            if json {
+                let body = serde_json::json!({
+                    "action": evaluation.action.label(),
+                    "target": evaluation.target,
+                    "decision": decision,
+                    "rule": evaluation.rule.as_ref().map(|rule| rule.label()),
+                    "pattern": evaluation.rule.as_ref().map(|rule| rule.pattern.clone()),
+                    "reason": evaluation.rule.as_ref().and_then(|rule| rule.reason.clone()),
+                    "matching": evaluation.matching,
+                    "allowlist_mode": effective.policy.shell_allowlist_mode,
+                    "explanation": evaluation.explanation,
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            let mut out = format!("decision: {decision}\n");
+            match &evaluation.rule {
+                Some(rule) => {
+                    out.push_str(&format!(
+                        "rule: {} ({} {})\n",
+                        rule.label(),
+                        rule.action.label(),
+                        rule.pattern
+                    ));
+                    if let Some(reason) = &rule.reason {
+                        out.push_str(&format!("reason: {reason}\n"));
+                    }
+                }
+                None => out.push_str("rule: no rule or allowlist entry matched\n"),
+            }
+            out.push_str(&format!("target: {}\n", evaluation.target));
+            out.push_str(&format!("{}\n", evaluation.explanation));
+            Output::ok(out)
+        }
         PolicyCheckAction::Layers { cwd, json } => {
             let workspace = policy_workspace(cwd);
             policy_layers_report(&config, &workspace, json)
@@ -8200,7 +8290,7 @@ pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Pa
     out
 }
 
-pub fn format_themes(catalog: &tipple_tui::theme::ThemeCatalog) -> String {
+pub fn format_themes(catalog: &tipple_tui::theme::ThemeCatalog, active: &str) -> String {
     let width = catalog
         .themes()
         .iter()
@@ -8209,7 +8299,12 @@ pub fn format_themes(catalog: &tipple_tui::theme::ThemeCatalog) -> String {
         .unwrap_or(4);
     let mut out = String::new();
     for (theme, source, path) in catalog.entries() {
-        let name = format!("{:width$}", theme.name);
+        let marker = if theme.name.eq_ignore_ascii_case(active) {
+            "*"
+        } else {
+            " "
+        };
+        let name = format!("{marker} {:width$}", theme.name);
         match path {
             Some(path) => out.push_str(&format!(
                 "{name}  {:<8}  {}\n",
@@ -8458,16 +8553,47 @@ fn keys_command(args: KeysArgs) -> Output {
 }
 
 fn themes_command(args: ThemesArgs) -> Output {
-    match args.action {
-        None | Some(ThemesAction::List) => {
-            let catalog = tipple_tui::theme::default_catalog();
-            let mut output = Output::ok(format_themes(&catalog));
-            if !catalog.warnings().is_empty() {
-                output.stderr = format!("{}\n", catalog.warnings().join("\n"));
-            }
-            output
-        }
+    let json = matches!(args.action, Some(ThemesAction::List { json: true }));
+    let catalog = tipple_tui::theme::default_catalog();
+    let active = active_theme_name();
+    let text = if json {
+        format_themes_json(&catalog, &active)
+    } else {
+        format_themes(&catalog, &active)
+    };
+    let mut output = Output::ok(text);
+    if !catalog.warnings().is_empty() {
+        output.stderr = format!("{}\n", catalog.warnings().join("\n"));
     }
+    output
+}
+
+fn active_theme_name() -> String {
+    let configured = load_config()
+        .map(|config| config.general.theme)
+        .unwrap_or_default();
+    let trimmed = configured.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "default" {
+        tipple_tui::theme::DEFAULT_THEME.to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn format_themes_json(catalog: &tipple_tui::theme::ThemeCatalog, active: &str) -> String {
+    let themes: Vec<_> = catalog
+        .entries()
+        .map(|(theme, source, path)| {
+            serde_json::json!({
+                "name": theme.name,
+                "source": source.label(),
+                "path": path.map(|path| path.display().to_string()),
+                "active": theme.name.eq_ignore_ascii_case(active),
+            })
+        })
+        .collect();
+    let payload = serde_json::json!({ "active": active, "themes": themes });
+    serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
 }
 
 fn skills_command(args: SkillsArgs) -> Output {
@@ -10793,6 +10919,30 @@ mod tests {
     }
 
     #[test]
+    fn sessions_rm_parses_and_reports_unknown_ids() {
+        match Cli::try_parse_from(["tipple", "sessions", "rm", "abc123"])
+            .unwrap()
+            .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Rm { id }) => assert_eq!(id, "abc123"),
+                _ => panic!("expected rm"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        let missing = run(["tipple", "sessions", "rm", "missing-session-id"]);
+        assert_eq!(missing.code, 1);
+        assert!(missing.stdout.is_empty());
+        assert!(
+            missing
+                .stderr
+                .contains("session not found: missing-session-id"),
+            "{}",
+            missing.stderr
+        );
+    }
+
+    #[test]
     fn run_rewind_requires_resume() {
         let output = run(["tipple", "run", "--rewind", "1", "hello"]);
         assert_eq!(output.code, 2);
@@ -12297,7 +12447,7 @@ mod tests {
         std::fs::write(project.join("aurora.toml"), "accent = \"#222222\"\n").unwrap();
         std::fs::write(user.join("broken.toml"), "accent = \"oops\"\n").unwrap();
         let catalog = tipple_tui::theme::ThemeCatalog::load_with_dirs(&user, &project);
-        let text = format_themes(&catalog);
+        let text = format_themes(&catalog, "tippletree");
         assert!(text.contains("dark"));
         assert!(text.contains("built-in"));
         assert!(text.contains("aurora"));
@@ -12313,6 +12463,48 @@ mod tests {
         assert_eq!(output.code, 0);
         assert!(output.stdout.contains("dark"));
         assert!(output.stdout.contains("high-contrast"));
+        assert_eq!(
+            output
+                .stdout
+                .lines()
+                .filter(|line| line.starts_with("* "))
+                .count(),
+            1
+        );
+        let json = run(["tipple", "themes", "list", "--json"]);
+        assert_eq!(json.code, 0);
+        let parsed: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+        let themes = parsed["themes"].as_array().unwrap();
+        assert!(themes.len() >= 6);
+        let active: Vec<_> = themes
+            .iter()
+            .filter(|theme| theme["active"] == true)
+            .map(|theme| theme["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(active.len(), 1);
+        assert_eq!(parsed["active"], active[0]);
+    }
+
+    #[test]
+    fn theme_listing_marks_the_active_theme_and_reports_json() {
+        let catalog = tipple_tui::theme::ThemeCatalog::builtin();
+        let text = format_themes(&catalog, "light");
+        let active_lines: Vec<_> = text.lines().filter(|line| line.starts_with("* ")).collect();
+        assert_eq!(active_lines.len(), 1);
+        assert!(active_lines[0].starts_with("* light"));
+        assert!(text.contains("  dark"));
+        let raw = format_themes_json(&catalog, "light");
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["active"], "light");
+        let light = parsed["themes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|theme| theme["name"] == "light")
+            .unwrap();
+        assert_eq!(light["active"], true);
+        assert_eq!(light["source"], "built-in");
+        assert!(light["path"].is_null());
     }
 
     #[test]
