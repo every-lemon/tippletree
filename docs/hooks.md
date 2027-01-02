@@ -49,8 +49,9 @@ environment.
 | Other | Warn and continue. The failure is reported as a warning without blocking. |
 
 Timeouts and spawn failures produce a friendly warning or block result rather
-than a panic. Stdout and stderr are capped at 64 KiB per hook and hooks run
-without pipe deadlocks by draining output concurrently with stdin.
+than a panic. Stdout and stderr are capped at 64 KiB per hook; truncated output ends with a
+`[hook output truncated after 64 KiB]` marker. Hooks run without pipe deadlocks
+by draining output concurrently with stdin.
 
 ## CLI
 

@@ -90,12 +90,13 @@ The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what com
 `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
-`/help`, `/quit`), `@` file mentions (including image attachments such as
+`/status`, `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
 `/explain [text]`, or `e` in visual mode) sends the selected transcript blocks,
 the composer draft, or the last tool command to the agent as an "Explain this"
-prompt. Image chips show filename,
+prompt. `/status` prints a compact summary of the current session id, model,
+token totals, cwd, and queued approval count. Image chips show filename,
 dimensions, and size; `Alt+Backspace` removes the last chip before sending, and
 text-only models warn and drop attachments cleanly. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -353,11 +354,14 @@ log directory and the last crash file if present.
 
 Lists every available theme with its source: `built-in`, `user`
 (`$XDG_CONFIG_HOME/tippletree/themes/<name>.toml`), or `project`
-(`.tippletree/themes/<name>.toml`). Malformed theme files are skipped and
-reported on stderr.
+(`.tippletree/themes/<name>.toml`), and marks the theme selected by
+`general.theme` with a leading `*`. Malformed theme files are skipped and
+reported on stderr. `--json` prints the active theme plus one object per theme
+with `name`, `source`, `path`, and `active` fields.
 
 ```sh
 tipple themes list
+tipple themes list --json
 ```
 
 The first run writes a starter template to
@@ -2412,12 +2416,13 @@ defaults (theme, default provider/model, tool permissions, providers).
 | Subcommand | What it does |
 | --- | --- |
 | `tipple config` | print config path, existence, and effective defaults |
-| `tipple config list` | list effective config keys with token/secret values masked |
+| `tipple config list [--json]` | list effective config keys with token/secret values masked, optionally as JSON |
 | `tipple config get <key>` | print one effective config value, including secrets |
 | `tipple config show` | print effective config as TOML with secrets redacted |
-| `tipple config validate` | validate values and print issues with key paths; exits non-zero on errors |
+| `tipple config validate [--json]` | validate values and print issues with key paths, optionally as JSON; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
 | `tipple config set <key> <value>` | validate and set a common scalar key (e.g. `general.model`, `general.theme`, `general.default_provider`, `budget.daily_usd`, `tui.theme`, `keys.quit`) |
+| `tipple config unset <key> [--json]` | remove one dotted key from `config.toml`, leaving the rest of the file as it was; exits 1 when the key is not set |
 | `tipple config profile list\|show <name>` | list saved profiles (marking the active one) or print a profile overlay |
 | `tipple config profile create <name> [--force]` | snapshot the current effective config into a new profile |
 | `tipple config profile use <name> [--global]` | select a profile for this project (`.tippletree/profile`) or as the global default |
@@ -2431,6 +2436,7 @@ tipple config show
 tipple config set safe_mode.enabled true
 tipple config set general.theme forest
 tipple config set budget.daily_usd 10
+tipple config unset general.default_model
 tipple config migrate
 tipple config profile create work
 tipple config profile set work general.theme dark

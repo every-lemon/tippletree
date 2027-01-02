@@ -98,6 +98,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
+    (
+        "/status",
+        "Show session id, model, tokens, cwd, and queued approvals",
+    ),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
     ("/stack", "Stacked branches: create, restack, submit, list"),
@@ -5002,6 +5006,8 @@ impl TuiState {
             KeyCode::Down => self.scroll_down(1),
             KeyCode::PageUp => self.scroll_up(10),
             KeyCode::PageDown => self.scroll_down(10),
+            KeyCode::Home => self.scroll_up(usize::MAX / 2),
+            KeyCode::End => self.follow_tail(),
             KeyCode::Char('g') => self.scroll_up(usize::MAX / 2),
             KeyCode::Char('G') => self.follow_tail(),
             KeyCode::Char('j') => self.scroll_down(1),
@@ -6777,6 +6783,28 @@ impl TuiState {
                 self.messages.clear();
                 self.info = Some("cleared".to_string());
             }
+            "/status" => {
+                let session = if self.session_id.trim().is_empty() {
+                    "none yet — send a prompt to start one".to_string()
+                } else {
+                    self.session_id.clone()
+                };
+                let model = if self.provider.trim().is_empty() {
+                    self.model.clone()
+                } else {
+                    format!("{}/{}", self.provider, self.model)
+                };
+                let queued = self.approval_queue.len() + usize::from(self.approval.is_some());
+                let text = format!(
+                    "status\nsession {session}\nmodel {model}\ntokens {} ({} in / {} out)\ncwd {}\nqueued {queued}",
+                    self.tokens(),
+                    self.input_tokens,
+                    self.output_tokens,
+                    self.cwd
+                );
+                self.messages.push(Message::new(Role::System, text));
+                self.scroll_from_bottom = 0;
+            }
             "/help" => {
                 self.help_open = true;
             }
@@ -7641,6 +7669,26 @@ mod tests {
     }
 
     #[test]
+    fn transcript_pages_and_home_end_scroll() {
+        let mut state = TuiState::new();
+        state.focus = Focus::Transcript;
+        state.apply(key(KeyCode::PageUp));
+        assert_eq!(state.scroll_from_bottom, 10);
+        state.apply(key(KeyCode::PageUp));
+        assert_eq!(state.scroll_from_bottom, 20);
+        state.apply(key(KeyCode::PageDown));
+        assert_eq!(state.scroll_from_bottom, 10);
+        state.apply(key(KeyCode::Home));
+        assert!(state.scroll_from_bottom >= usize::MAX / 2);
+        state.apply(key(KeyCode::End));
+        assert_eq!(state.scroll_from_bottom, 0);
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.scroll_from_bottom, 1);
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
     fn streaming_events_keep_the_scrolled_transcript_position() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
@@ -7805,7 +7853,7 @@ mod tests {
     #[test]
     fn unknown_slash_command_shows_help_hint() {
         let mut state = TuiState::new();
-        typed(&mut state, "/status");
+        typed(&mut state, "/nope");
         assert!(state.palette_active());
         assert!(state.palette_matches().is_empty());
         let effects = state.apply(key(KeyCode::Enter));
@@ -7821,8 +7869,58 @@ mod tests {
                 _ => None,
             })
             .collect::<String>();
-        assert!(text.contains("unknown command /status"), "{text}");
+        assert!(text.contains("unknown command /nope"), "{text}");
         assert!(text.contains("/help"), "{text}");
+    }
+
+    #[test]
+    fn status_slash_command_reports_compact_summary() {
+        let mut state = TuiState::new();
+        assert!(state
+            .palette_matches()
+            .iter()
+            .any(|(name, _)| name == "/status"));
+        state.session_id = "abc123".to_string();
+        state.provider = "anthropic".to_string();
+        state.model = "claude-sonnet-4-5".to_string();
+        state.input_tokens = 120;
+        state.output_tokens = 30;
+        state.cwd = "/tmp/project".to_string();
+        state.approval_queue.push(ApprovalPrompt {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: "ls".to_string(),
+        });
+        let effects = state.execute_command("/status");
+        assert!(effects.is_empty());
+        let last = state.messages.last().expect("status message");
+        assert_eq!(last.role, Role::System);
+        let text = last
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("session abc123"), "{text}");
+        assert!(text.contains("model anthropic/claude-sonnet-4-5"), "{text}");
+        assert!(text.contains("tokens 150 (120 in / 30 out)"), "{text}");
+        assert!(text.contains("cwd /tmp/project"), "{text}");
+        assert!(text.contains("queued 1"), "{text}");
+        let mut fresh = TuiState::new();
+        fresh.session_id.clear();
+        fresh.execute_command("/status");
+        let last = fresh.messages.last().expect("status message");
+        let text = last
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("session none yet"), "{text}");
     }
 
     #[test]

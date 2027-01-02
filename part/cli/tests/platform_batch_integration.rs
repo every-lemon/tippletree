@@ -670,3 +670,69 @@ fn plugin_update_accepts_case_insensitive_name() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn plugin_install_accepts_an_archive_with_dot_slash_entries() {
+    let root = temp_root("dotslash");
+    if !command_available(&root, &["plugins", "install"]) {
+        eprintln!("skipping dot-slash archive test: `tipple plugins install` is not available");
+        return;
+    }
+
+    let plugin_src = root.join("packages").join("dotted");
+    fs::create_dir_all(&plugin_src).unwrap();
+    fs::write(
+        plugin_src.join(".tipple-plugin.toml"),
+        "name = \"dotted\"\nversion = \"1.0.0\"\ndescription = \"Dotted archive\"\n",
+    )
+    .unwrap();
+    let archive = root.join("dotted-1.0.0.tar.gz");
+    let status = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&plugin_src)
+        .arg(".")
+        .status()
+        .expect("tar");
+    assert!(
+        status.success(),
+        "tar failed creating {}",
+        archive.display()
+    );
+    let digest = sha256_file(&archive);
+
+    let index = root.join("index.json");
+    let index_body = serde_json::json!({
+        "version": 1,
+        "plugins": [
+            {
+                "name": "dotted",
+                "kind": "plugin",
+                "version": "1.0.0",
+                "description": "Dotted archive",
+                "author": "every-lemon",
+                "source": format!("file://{}", archive.display()),
+                "sha256": digest
+            }
+        ]
+    });
+    fs::write(&index, serde_json::to_string_pretty(&index_body).unwrap()).unwrap();
+    write_config(
+        &root,
+        &format!("[marketplace]\nindex = \"{}\"\n", index.display()),
+    );
+
+    let install = run_tipple(&root, &["plugins", "install", "dotted"]);
+    assert!(install.status.success(), "{}", stderr(&install));
+    assert!(
+        root.join("config")
+            .join("tippletree")
+            .join("plugins")
+            .join("dotted")
+            .join(".tipple-plugin.toml")
+            .is_file(),
+        "plugin was not installed from the dot-slash archive"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
