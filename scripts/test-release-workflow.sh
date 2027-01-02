@@ -20,6 +20,7 @@ fail() {
 
 python3 - "$root" "$tmp" <<'PY'
 import pathlib
+import re
 import sys
 
 root = pathlib.Path(sys.argv[1])
@@ -73,6 +74,18 @@ for line in ci.splitlines():
         keys[expression] = job
 
 release = (root / ".github/workflows/release.yml").read_text()
+
+# The package file names keep the manifest version: GitHub rewrites "~" in
+# release asset names, which leaves the checksum files pointing at a name that
+# is not in the release. Only the nfpm metadata carries the "~" version.
+if 'NFPM_VERSION="$pkg_version"' not in release:
+    raise SystemExit("FAIL: the packages job does not pass the nfpm version")
+names = re.findall(r'--target "([^"]+)"', release) + re.findall(
+    r'sha256sum "([^"]+)"', release
+)
+for name in names:
+    if "~" in name or "pkg_version" in name:
+        raise SystemExit(f"FAIL: a package file name uses the nfpm version: {name}")
 marker = "      - name: Publish GitHub release"
 index = release.find(marker)
 if index < 0:
@@ -131,4 +144,4 @@ case "$stable_log" in
   *) ;;
 esac
 
-echo "release workflow: suffixed tags publish as prereleases, plain tags do not; cross legs skip pull requests"
+echo "release workflow: suffixed tags publish as prereleases, plain tags do not; cross legs skip pull requests; package names keep the manifest version"
