@@ -48,6 +48,7 @@ tipple jobs list
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
+tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
@@ -56,6 +57,14 @@ tipple jobs watch [--once] [--notify] [--interval-ms N]
 - `attach` prints the last `--lines` lines (default 20) and then follows the
   log until the job finishes.
 - `kill` stops a running job and prints its final status.
+- `wait` blocks until the job ends or `--timeout` seconds pass (default 60).
+  It exits 0 only when the job exited with code 0, and exits 1 when the job
+  is still running at the timeout (`job <id> still running after Ns` on
+  stdout, a `did not finish within Ns` line on stderr) or ended failed,
+  killed, or lost. `--json` prints the job record (`id`, `command`, `cwd`,
+  `pid`, `status`, `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`,
+  `logPath`, `running`) instead of the status line and keeps the same exit
+  code.
 - `watch` waits for the running jobs to finish and prints one line per
   completion (`job <id> exited (code 0) · <command>`), exiting 1 when any of
   them failed. `--once` reports the current state and returns, `--notify` also
