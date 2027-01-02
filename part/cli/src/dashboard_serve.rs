@@ -532,7 +532,7 @@ pub async fn handle_request(
             }
         }
         "/api/health" => {
-            let days = query_days(&query, 90);
+            let days = query_days(&query, state.days);
             let options = HealthOptions {
                 days,
                 limit: 10,
@@ -838,6 +838,27 @@ mod tests {
         let response = handle_request(&state, &request("/api/stats?days=7", &headers), port).await;
         let payload: Value = serde_json::from_str(&response.body).expect("stats json");
         assert_eq!(payload["days"], 7);
+    }
+
+    #[tokio::test]
+    async fn health_panel_follows_the_configured_window() {
+        let state =
+            DashboardServerState::new(PathBuf::from("."), "secret-token".to_string(), 90, 10, true);
+        let port = 8788u16;
+        let headers = [
+            ("host", "127.0.0.1:8788"),
+            ("authorization", "Bearer secret-token"),
+        ];
+        let response = handle_request(&state, &request("/api/health", &headers), port).await;
+        assert_eq!(response.status, 200);
+        let payload: Value = serde_json::from_str(&response.body).expect("health json");
+        assert_eq!(
+            payload["window_days"], 90,
+            "the health panel must use the window the server was started with"
+        );
+        let response = handle_request(&state, &request("/api/health?days=7", &headers), port).await;
+        let payload: Value = serde_json::from_str(&response.body).expect("health json");
+        assert_eq!(payload["window_days"], 7);
     }
 
     #[test]
