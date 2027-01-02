@@ -241,6 +241,10 @@ that leaves them at their defaults never overrides the org or project layer.
 The list-valued `shell_allowlist` follows the same rule: a stronger layer
 replaces the weaker list as a whole rather than appending to it, and a layer
 that omits the setting leaves the weaker value in place.
+
+When a project `.tippletree/policy.toml` sets `preset`, `tipple config set
+policy.preset <value>` updates that project document instead of the user
+config, since a default-valued user preset cannot override the project layer.
 Within the merged set the evaluation order is unchanged: `deny` over `ask` over
 `allow`.
 
