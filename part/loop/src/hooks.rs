@@ -917,7 +917,12 @@ mod tests {
             "printf 'lifecycle context'",
             5_000,
         )]);
-        assert_eq!(engine.matching(HookEvent::SessionStart, "session_start").len(), 1);
+        assert_eq!(
+            engine
+                .matching(HookEvent::SessionStart, "session_start")
+                .len(),
+            1
+        );
         let outcome = engine
             .run(
                 HookEvent::SessionStart,
