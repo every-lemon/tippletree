@@ -187,6 +187,7 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
 - `tipple sessions export` and `tipple sessions import` with an unknown `--format` now return a usage error (exit 2) instead of exit 1, matching the CLI exit-code convention for an invalid option value.
 - `tipple remote run --target <unknown>` now reports a usage error (exit 2) naming the expected targets instead of treating the invalid option value as a handled failure (exit 1).
 - `tipple container run` with an empty command now exits `2` (bad usage) like `tipple remote run` and the CLI exit-code convention in docs/commands.md, instead of `1`.
