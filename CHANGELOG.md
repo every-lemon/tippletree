@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Tool-call audit records are written under a process-wide lock, so
+  concurrent agents sharing one audit log no longer read the same tail hash
+  and append two records claiming the same predecessor, which made
+  `tipple audit-log --verify` report a broken chain.
 `tipple policy explain "<command>"` shows which policy rule or shell allowlist
 entry matches a shell command line, or that it would ask; `--json` emits the
 same report as JSON.
