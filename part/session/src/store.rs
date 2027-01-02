@@ -1820,6 +1820,13 @@ impl Session {
     }
 
     pub fn add_bookmark(&self, message_index: usize, label: &str) -> Result<(), SessionError> {
+        let state = self.state()?;
+        if message_index >= state.messages.len() {
+            return Err(SessionError::InvalidBookmark(format!(
+                "message index {message_index} is out of range (transcript has {} messages)",
+                state.messages.len()
+            )));
+        }
         self.append_event(&SessionEvent::custom(
             "bookmark",
             serde_json::json!({"message_index": message_index, "label": label.trim()}),
@@ -2512,6 +2519,9 @@ mod tests {
         let store = SessionStore::new(&dir.path);
         let first = store.create("/repo", "model").unwrap();
         let first_id = first.id().to_string();
+        for message in sample_messages() {
+            first.append_message(&message).unwrap();
+        }
         first
             .set_tags(&[
                 "#bug".to_string(),
@@ -2547,6 +2557,27 @@ mod tests {
         assert!(state.folder.is_none());
         assert!(!state.pinned);
         assert!(state.tags.is_empty());
+    }
+
+    #[test]
+    fn add_bookmark_rejects_index_past_transcript() {
+        let dir = TestDir::new("bookmark-range");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        for message in sample_messages() {
+            session.append_message(&message).unwrap();
+        }
+        let err = session.add_bookmark(3, "past end").unwrap_err();
+        assert!(matches!(err, SessionError::InvalidBookmark(_)));
+        let text = err.to_string();
+        assert!(text.contains("message index 3"), "{text}");
+        assert!(text.contains("3 messages"), "{text}");
+        let state = store.load(session.id()).unwrap();
+        assert!(state.bookmarks.is_empty());
+        session.add_bookmark(2, "last").unwrap();
+        let state = store.load(session.id()).unwrap();
+        assert_eq!(state.bookmarks.len(), 1);
+        assert_eq!(state.bookmarks[0].message_index, 2);
     }
 
     #[test]
