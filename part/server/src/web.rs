@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -430,6 +430,7 @@ struct Bridge {
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     relay: Arc<ApprovalRelay>,
     next_id: AtomicU64,
+    shutting_down: AtomicBool,
 }
 
 impl Bridge {
@@ -573,6 +574,7 @@ impl Bridge {
             pending,
             relay,
             next_id: AtomicU64::new(1),
+            shutting_down: AtomicBool::new(false),
         })
     }
 
@@ -1049,7 +1051,16 @@ impl Bridge {
         }
     }
 
+    fn begin_shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+    }
+
+    fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
     async fn shutdown_tasks(&self) {
+        self.begin_shutdown();
         let session_id = {
             let mut store = self.tasks.lock().unwrap();
             store.cancel_queued("server shutting down");
@@ -1443,6 +1454,14 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             return write_json(&mut writer, 200, bridge.list_tasks()).await;
         }
         if req.method == "POST" {
+            if bridge.is_shutting_down() {
+                return write_json(
+                    &mut writer,
+                    503,
+                    json!({"error": "server is shutting down"}),
+                )
+                .await;
+            }
             let Some(body) = req.body_json() else {
                 return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
             };
@@ -1552,6 +1571,7 @@ async fn write_response(
         413 => "Payload Too Large",
         429 => "Too Many Requests",
         502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "OK",
     };
     let mut head = format!(
@@ -3055,6 +3075,29 @@ mod tests {
         assert_eq!(running_task.status, TaskStatus::Canceled);
         let queued_task = handle.bridge.task(&queued_id).unwrap();
         assert_eq!(queued_task.status, TaskStatus::Canceled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn tasks_are_rejected_while_server_is_shutting_down() {
+        let (handle, dir) = start_test_server().await;
+        handle.bridge.begin_shutdown();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"queued during shutdown"}"#),
+        )
+        .await;
+        assert_eq!(status, 503, "{body}");
+        assert!(body.contains("shutting down"), "{body}");
+        let (status, body, _) =
+            http_request(handle.addr, "GET", "/tasks", Some("test-token"), None).await;
+        assert_eq!(status, 200, "{body}");
+        let listed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(listed["tasks"].as_array().unwrap().len(), 0);
+        handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

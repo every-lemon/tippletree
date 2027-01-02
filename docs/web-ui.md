@@ -135,7 +135,9 @@ follows the same rules as the UI.
 On `Ctrl-C` (or when the `WebHandle` shuts down), the server stops accepting
 connections and cancels all headless work: queued tasks are marked `canceled`,
 a running task receives `session/cancel`, and shutdown waits briefly for the
-turn to stop before forcing any remaining running task to `canceled`.
+turn to stop before forcing any remaining running task to `canceled`. While
+shutdown is in progress, `POST /tasks` is rejected with `503` ("server is
+shutting down") instead of accepting work that would be dropped.
 
 Pending tasks are journaled to `<state dir>/headless-tasks.json` while `queued`
 or `running`; the journal is rewritten only on task state transitions (enqueue,
