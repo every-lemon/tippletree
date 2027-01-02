@@ -59,9 +59,9 @@ with the middle band split horizontally when the side panel is open:
   the right (clamped to 24–50% of width).
 - 60 ≤ width < 100: side panel starts hidden; `leader b` opens it as a
   full-height overlay instead of a split.
-- Width < 60 or height < 12: refuse to start interactively and print a
-  plain message with the minimum size, matching the codex behaviour rather
-  than rendering a garbled screen.
+- Width < 20 cols or height < 6 rows: `ui::draw` short-circuits and paints
+  only a two-line "Tipple / terminal too small" notice instead of the panes.
+  Anything at or above that threshold renders the normal layout.
 - The transcript is a virtualized buffer: only the visible window plus a
   small overscan is formatted per frame. Message parts are cached by
   content hash so a streaming delta re-renders only the tail block
@@ -141,7 +141,7 @@ hit-test rectangles computed by the same layout pass that draws the frame
 | Click | Any pane | Focus that pane; click in transcript selects a block; click on a tab switches tab |
 | Click | Side panel divider or composer top border | Select the split for resizing; cursor becomes horizontal/vertical resize hint |
 | Drag | Divider or composer top border | Resize in real time, clamped to the pane's min/max; a `DividerDrag` state is held from `Down` through `Drag` to `Up` (as in codex `side_pane.rs`) |
-| Scroll wheel | Focused pane, or the pane under the cursor | Transcript and side panel scroll 3 lines per notch (`LINE_SCROLL_AMOUNT`); over the composer it walks input history |
+| Scroll wheel | Focused pane, or the pane under the cursor | Transcript and side panel scroll 3 lines per notch; over the composer the wheel still scrolls the transcript (input history stays on Up/Down) |
 | Click | Tool card header | Toggle expanded/collapsed |
 | Click | Overlay backdrop | Dismiss cancelable overlays only (model switcher, palette); never dismiss approval dialogs |
 | Shift+drag / `<leader> z` | Anywhere | Bypass mouse capture for native terminal selection and copy |
