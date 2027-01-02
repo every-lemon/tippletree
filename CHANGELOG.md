@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+`tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
+sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
+`[REDACTED]`, matching what the bundle's own README promises.
+
 - Partial text from a provider stream that fails mid-way is no longer left on
   screen next to the retried answer: the agent emits `StreamReset` before
   retrying or falling back, the TUI clears the partial assistant text and
@@ -142,6 +146,11 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Saved HTTP requests keep run-time overrides: when `http_request` runs a
+  saved request by name, headers, query parameters, timeout, redirect and body
+  fields supplied in the call now override the saved values instead of being
+  ignored, and a run-time header replaces a saved header with the same name in
+  any casing.
 - Non-UTF-8 HTTP response bodies are summarised: a binary body is returned as
   `[binary body: N bytes; not valid UTF-8]` instead of being decoded into
   replacement characters in the transcript, while a UTF-8 body truncated in the
@@ -173,6 +182,7 @@ approval gate.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- Update rollback after a killed or panicking updater: `tipple update` now restores the installed backup it left beside the binary when the `--apply-update` child exits non-zero (including a signal or a panic, where the child never reaches its own restore step) and says `previous binary restored`; the restore is a no-op when the child already put the old binary back or never replaced it.
 - `tipple doctor` probes the sessions and log directories: both are write-tested like the state directory and an unwritable one is reported `[fail]` with its path, failing the health check instead of only listing the log directory as information.
 - Log scrubbing covers sensitive environment values too: the file logger now uses the same wider secret list as crash reports (values of KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL/AUTH-named environment variables, at least 8 characters) so a bare secret in a log line is redacted before it reaches disk.
 - Crash report secret scrubbing covers sensitive environment values: values of environment variables whose name contains KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or AUTH (at least 8 characters) are redacted wherever they appear in a report or the panic note, not only when prefixed by `NAME=`.
@@ -207,6 +217,7 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
 - `tipple sessions import` with `--format auto` (the default) recognizes a native Tipple export and restores its cwd, model, title, usage, and cost; previously such a file was read as an OpenAI message list, which rooted the imported session at the current directory and dropped the rest.
 - `tipple sessions export` and `tipple sessions import` with an unknown `--format` now return a usage error (exit 2) instead of exit 1, matching the CLI exit-code convention for an invalid option value.
 - `tipple remote run --target <unknown>` now reports a usage error (exit 2) naming the expected targets instead of treating the invalid option value as a handled failure (exit 1).
@@ -691,6 +702,7 @@ approval gate.
 
 ### TUI
 
+- The settings shortcut no longer fires while the session picker or slash-command palette is open, as well as the model picker.
 - Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
 - Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
@@ -992,3 +1004,4 @@ approval gate.
 - `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - tipple multi exits non-zero when any repository run or pull request failed, instead of reporting success for the whole workspace, and still prints and writes the combined report.
+- The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.

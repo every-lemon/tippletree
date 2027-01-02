@@ -4475,7 +4475,13 @@ impl TuiState {
         if self.settings_open {
             return self.handle_settings_key(key);
         }
-        if self.keymap.matches(Action::Settings, &key) {
+        if self.model_picker.is_some() {
+            return self.handle_picker_key(key);
+        }
+        if self.keymap.matches(Action::Settings, &key)
+            && self.session_picker.is_none()
+            && !self.palette_active()
+        {
             self.settings_open = true;
             self.settings_selected = 0;
             return Vec::new();
@@ -4534,9 +4540,6 @@ impl TuiState {
         }
         if self.visual.is_some() {
             return self.handle_visual_key(key);
-        }
-        if self.model_picker.is_some() {
-            return self.handle_picker_key(key);
         }
         if self.help_open {
             self.help_open = false;
@@ -7033,10 +7036,10 @@ impl TuiState {
     fn insert_str(&mut self, text: &str) {
         let mut chars = self.chars();
         let pos = self.cursor.min(chars.len());
-        for (offset, ch) in text.chars().enumerate() {
-            chars.insert(pos + offset, ch);
-        }
-        self.rebuild(chars, pos + text.chars().count());
+        let inserted: Vec<char> = text.chars().collect();
+        let count = inserted.len();
+        chars.splice(pos..pos, inserted);
+        self.rebuild(chars, pos + count);
     }
 
     fn backspace(&mut self) {
@@ -7916,6 +7919,22 @@ mod tests {
     }
 
     #[test]
+    fn paste_inserts_a_large_payload_in_the_middle_of_the_draft() {
+        let mut state = TuiState::new();
+        state.set_input("head tail");
+        state.cursor = 5;
+        let payload: String = "x".repeat(120_000);
+        let started = std::time::Instant::now();
+        state.apply(Event::Paste(payload.clone()));
+        let elapsed = started.elapsed();
+        assert_eq!(state.input.chars().count(), 9 + 120_000);
+        assert!(state.input.starts_with("head xxxxxxxxxx"));
+        assert!(state.input.ends_with("tail"));
+        assert_eq!(state.cursor, 5 + 120_000);
+        assert!(elapsed.as_secs() < 2, "paste took {elapsed:?}");
+    }
+
+    #[test]
     fn paste_single_line_has_no_note_and_submit_clears_it() {
         let mut state = TuiState::new();
         state.apply(Event::Paste("hello".to_string()));
@@ -8325,6 +8344,36 @@ mod tests {
         state.apply(key(KeyCode::Esc));
         assert!(state.onboarding.is_none());
         assert!(!state.quit);
+    }
+
+    #[test]
+    fn settings_shortcut_does_not_fire_while_model_picker_is_open() {
+        let mut state = TuiState::new();
+        state.model_picker = Some(ModelPicker {
+            filter: String::new(),
+            selected: 0,
+        });
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.model_picker.is_some());
+    }
+
+    #[test]
+    fn settings_shortcut_stays_closed_under_session_picker_and_palette() {
+        let mut state = TuiState::new();
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.session_picker.is_some());
+        state.session_picker = None;
+        typed(&mut state, "/");
+        assert!(state.palette_active());
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.palette_active());
     }
 
     #[test]

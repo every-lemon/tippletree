@@ -167,6 +167,10 @@ shell_allowlist = [
 - Plain entries are token prefixes: `cargo test` allows `cargo test --workspace`
   but not `cargo testify`. Entries with glob characters (`*`, `?`, `[`) match
   the whole normalized command string.
+- An entry is a token prefix, not a path scope: `cat logs` allows `cat logs
+  extra` but not `cat logs/secrets/key`, and any argument with a `..` path
+  component always asks, so `cat logs/../../etc/passwd` never matches a
+  `cat logs` entry.
 - Leading environment assignments are ignored for matching, so
   `RUST_LOG=debug cargo test` matches `cargo test`.
 - Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
@@ -241,6 +245,10 @@ that leaves them at their defaults never overrides the org or project layer.
 The list-valued `shell_allowlist` follows the same rule: a stronger layer
 replaces the weaker list as a whole rather than appending to it, and a layer
 that omits the setting leaves the weaker value in place.
+
+When a project `.tippletree/policy.toml` sets `preset`, `tipple config set
+policy.preset <value>` updates that project document instead of the user
+config, since a default-valued user preset cannot override the project layer.
 Within the merged set the evaluation order is unchanged: `deny` over `ask` over
 `allow`.
 

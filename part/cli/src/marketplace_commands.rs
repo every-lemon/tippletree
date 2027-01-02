@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use tipple_config::{
-    load_index_file, parse_index, search_index, MarketplaceEntry, MarketplaceIndex,
+    load_index_file, parse_index, parse_index_lenient, search_index, LenientIndex,
+    MarketplaceEntry, MarketplaceIndex,
 };
 
 use crate::Output;
@@ -83,6 +84,25 @@ pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, S
     load_index_from(&source).await
 }
 
+pub async fn load_index_lenient(source: &str) -> Result<LenientIndex, String> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Err(
+            "no marketplace index configured; set [marketplace] index in config.toml or pass --index"
+                .to_string(),
+        );
+    }
+    if tipple_config::is_remote_source(source) {
+        let text = tipple_tools::fetch_text(source, 15).await?;
+        return parse_index_lenient(&text, source);
+    }
+    let path =
+        tipple_config::local_index_path(source).unwrap_or_else(|| Path::new(source).to_path_buf());
+    let text = std::fs::read_to_string(&path)
+        .map_err(|err| format!("cannot read marketplace index {}: {err}", path.display()))?;
+    parse_index_lenient(&text, &path.display().to_string())
+}
+
 pub fn configured_public_key(public_key: Option<&str>) -> Result<Option<String>, String> {
     let key = match public_key.map(str::trim).filter(|value| !value.is_empty()) {
         Some(key) => key.to_string(),
@@ -116,6 +136,24 @@ pub async fn configured_index_verified(
         tipple_config::verify_index_signature(&index, &key)?;
     }
     Ok(index)
+}
+
+pub async fn configured_index_verified_lenient(
+    index: Option<&str>,
+    public_key: Option<&str>,
+) -> Result<LenientIndex, String> {
+    let source = configured_index_source(index)?;
+    let key = configured_public_key(public_key)?;
+    if key.is_none() && tipple_config::is_remote_source(&source) {
+        return Err(format!(
+            "marketplace index {source} is fetched over the network but no marketplace public key is configured; set [marketplace] public_key in config.toml to verify it"
+        ));
+    }
+    let lenient = load_index_lenient(&source).await?;
+    if let Some(key) = key {
+        tipple_config::verify_index_signature(&lenient.index, &key)?;
+    }
+    Ok(lenient)
 }
 
 pub async fn marketplace_verify(
