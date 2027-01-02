@@ -3,7 +3,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,6 +20,47 @@ const FAVICON: &str = include_str!("../../../assets/brand/tippletree-icon.svg");
 const MAX_HEADER_LINE: usize = 16 * 1024;
 const MAX_HEADERS: usize = 128;
 const MAX_BODY: usize = 32 * 1024 * 1024;
+const LOGIN_MAX_FAILURES: usize = 5;
+const LOGIN_FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const LOGIN_LOCKOUT: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct LoginThrottle {
+    failures: VecDeque<Instant>,
+    blocked_until: Option<Instant>,
+}
+
+impl LoginThrottle {
+    fn retry_after(&mut self, now: Instant) -> Option<Duration> {
+        let until = self.blocked_until?;
+        if now >= until {
+            self.blocked_until = None;
+            self.failures.clear();
+            return None;
+        }
+        Some(until.saturating_duration_since(now))
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        while let Some(front) = self.failures.front() {
+            if now.saturating_duration_since(*front) > LOGIN_FAILURE_WINDOW {
+                self.failures.pop_front();
+            } else {
+                break;
+            }
+        }
+        self.failures.push_back(now);
+        if self.failures.len() >= LOGIN_MAX_FAILURES {
+            self.blocked_until = Some(now + LOGIN_LOCKOUT);
+            self.failures.clear();
+        }
+    }
+
+    fn record_success(&mut self) {
+        self.failures.clear();
+        self.blocked_until = None;
+    }
+}
 
 pub struct WebHandle {
     pub addr: SocketAddr,
@@ -429,6 +470,7 @@ struct Bridge {
     task_tx: mpsc::UnboundedSender<String>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     relay: Arc<ApprovalRelay>,
+    login: Arc<Mutex<LoginThrottle>>,
     next_id: AtomicU64,
 }
 
@@ -572,6 +614,7 @@ impl Bridge {
             task_tx,
             pending,
             relay,
+            login: Arc::new(Mutex::new(LoginThrottle::default())),
             next_id: AtomicU64::new(1),
         })
     }
@@ -1174,6 +1217,18 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 200, bridge.status.clone()).await;
     }
     if path == "/api/login" && req.method == "POST" {
+        let now = Instant::now();
+        if let Some(retry) = bridge.login.lock().unwrap().retry_after(now) {
+            let seconds = retry.as_secs().max(1).to_string();
+            return write_response(
+                &mut writer,
+                429,
+                "application/json",
+                &[("Retry-After", &seconds)],
+                br#"{"error":"too many login attempts"}"#,
+            )
+            .await;
+        }
         let candidate = req
             .body_json()
             .and_then(|body| {
@@ -1184,6 +1239,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             .or_else(|| req.query.get("token").cloned())
             .unwrap_or_default();
         if token_equal(candidate.trim(), &bridge.token) {
+            bridge.login.lock().unwrap().record_success();
             return write_response(
                 &mut writer,
                 200,
@@ -1199,6 +1255,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             )
             .await;
         }
+        bridge.login.lock().unwrap().record_failure(now);
         return write_json(&mut writer, 401, json!({"error": "invalid token"})).await;
     }
     if path == "/api/rpc" && req.method == "POST" {
@@ -2102,6 +2159,65 @@ mod tests {
         assert!(response.is_empty());
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn repeated_failed_logins_are_throttled() {
+        let (handle, dir) = start_test_server().await;
+        for attempt in 0..LOGIN_MAX_FAILURES {
+            let wrong = http_request(
+                handle.addr,
+                "POST",
+                "/api/login",
+                None,
+                Some(r#"{"token":"wrong"}"#),
+            )
+            .await;
+            assert_eq!(wrong.0, 401, "attempt {attempt}");
+        }
+        let throttled = http_request(
+            handle.addr,
+            "POST",
+            "/api/login",
+            None,
+            Some(r#"{"token":"wrong"}"#),
+        )
+        .await;
+        assert_eq!(throttled.0, 429);
+        let retry_after: u64 = throttled
+            .2
+            .get("retry-after")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        assert!(retry_after >= 1);
+        let correct = http_request(
+            handle.addr,
+            "POST",
+            "/api/login",
+            None,
+            Some(r#"{"token":"test-token"}"#),
+        )
+        .await;
+        assert_eq!(correct.0, 429);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn login_throttle_unblocks_after_the_lockout_and_clears_on_success() {
+        let mut throttle = LoginThrottle::default();
+        let start = Instant::now();
+        for attempt in 0..LOGIN_MAX_FAILURES {
+            throttle.record_failure(start + Duration::from_millis(attempt as u64));
+        }
+        let retry = throttle.retry_after(start + Duration::from_secs(1));
+        assert!(retry.is_some());
+        let after = start + LOGIN_LOCKOUT + Duration::from_secs(1);
+        assert!(throttle.retry_after(after).is_none());
+        throttle.record_failure(after);
+        throttle.record_success();
+        assert!(throttle.retry_after(after).is_none());
+        assert!(throttle.failures.is_empty());
     }
 
     #[tokio::test]
