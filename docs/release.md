@@ -1,8 +1,9 @@
 # Releasing TippleTree
 
 How a release is cut, what the archives contain, and how to check the result
-after it is published. The manifest version stays `0.0.1` in `Cargo.toml`
-until the first tag ships; the tag is what makes a release.
+after it is published. The manifest version lives in `Cargo.toml` and matches
+the tag being cut; the tag is what makes a release. The first line of releases
+is the `0.0.1-beta.N` series described under [Beta cuts](#beta-cuts).
 
 ## Checklist
 
@@ -140,6 +141,29 @@ Finally check the updater sees the new release:
 tipple update --check
 ```
 
+## Beta cuts
+
+0.0.1 ships as a beta line first: the manifest carries `0.0.1-beta.1`, and each
+cut replaces only the suffix.
+
+1. Set `version` under `[workspace.package]` in `Cargo.toml` to the next
+   `0.0.1-beta.N` (`0.0.1-beta.2` for the second cut).
+2. Add a matching `## 0.0.1-beta.N` section to `CHANGELOG.md`, or let
+   `tipple release --version 0.0.1-beta.N --apply` write one.
+3. Tag `v0.0.1-beta.N` and push it, as in the checklist above.
+
+`scripts/check-release-version.sh` compares the tag with the manifest string
+verbatim, so a `v0.0.1-beta.2` tag on a `0.0.1-beta.1` manifest fails the
+publish job before anything is uploaded. The publish job passes `--prerelease`
+to `gh release create` whenever the tag carries a suffix, so a beta is listed
+as a GitHub prerelease and never becomes the latest release the stable updater
+channel reads.
+
+For the real `0.0.1`, drop the suffix: set `version = "0.0.1"`, tag `v0.0.1`,
+and the release publishes as a full release. Testers on a beta need
+`[general] update_channel = "beta"` (or `nightly`); the default `stable`
+channel skips prerelease tags.
+
 ## Notes
 
 - `scripts/install.sh` picks the archive from `uname`, verifies the `.sha256`
@@ -150,6 +174,7 @@ tipple update --check
 - `tipple update` downloads the binary asset for the current platform from
   the latest release, checks its SHA256, stages it, swaps it in atomically,
   and restores the backup if the new binary fails `--version`.
-- Pre-releases are plain tags: the release workflow treats every `v*` tag
-  the same. Which releases the updater considers is the `[general]
-  update_channel` setting (`stable`, `beta`, or `nightly`).
+- A `v*` tag with a suffix (`v0.0.1-beta.1`) is published as a GitHub
+  prerelease; a plain `v0.0.1` publishes as a full release. Which releases
+  the updater considers is the `[general] update_channel` setting (`stable`,
+  `beta`, or `nightly`).

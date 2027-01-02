@@ -258,11 +258,15 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          FLAGS=()
+          case "${TAG#v}" in
+            *-*) FLAGS=(--prerelease) ;;
+          esac
           if [ -s notes.md ]; then
             gh release view "$TAG" >/dev/null 2>&1 || \
-              gh release create "$TAG" --title "TippleTree ${TAG}" --notes-file notes.md
+              gh release create "$TAG" --title "TippleTree ${TAG}" --notes-file notes.md "${FLAGS[@]}"
           else
             gh release view "$TAG" >/dev/null 2>&1 || \
-              gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes
+              gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes "${FLAGS[@]}"
           fi
           gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 dist/SHA256SUMS --clobber
