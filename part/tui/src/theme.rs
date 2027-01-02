@@ -791,7 +791,7 @@ mod tests {
         assert!(first.exists());
         assert!(ensure_starter_template(&user).is_none());
         let parsed = parse_theme("template", STARTER_TEMPLATE).unwrap();
-        assert_eq!(parsed.background, theme_by_name(DEFAULT_THEME).background);
+        assert_eq!(parsed.background, THEMES[0].background);
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
         assert_eq!(catalog.len(), 6);
         assert!(catalog.warnings().is_empty());
