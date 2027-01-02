@@ -979,7 +979,7 @@ pub fn format_config_list(config: &Config) -> String {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::new();
     for (key, value) in entries {
-        if key_is_secret(&key) && !value.is_empty() {
+        if value_needs_redaction(&key, &value) {
             out.push_str(&format!("{key} = <redacted>\n"));
         } else {
             out.push_str(&format!("{key} = {value}\n"));
@@ -1004,7 +1004,7 @@ pub fn format_config_list_json(config: &Config) -> String {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let mut map = serde_json::Map::new();
     for (key, value) in entries {
-        let value = if key_is_secret(&key) && !value.is_empty() {
+        let value = if value_needs_redaction(&key, &value) {
             "<redacted>".to_string()
         } else {
             value
@@ -1107,6 +1107,16 @@ fn render_config_value(value: &toml::Value) -> String {
         }
         toml::Value::Table(_) => String::new(),
     }
+}
+
+fn value_needs_redaction(path: &str, value: &str) -> bool {
+    if value.is_empty() || !key_is_secret(path) {
+        return false;
+    }
+    if value == "true" || value == "false" {
+        return false;
+    }
+    !value.starts_with('[')
 }
 
 fn key_is_secret(path: &str) -> bool {
@@ -3300,6 +3310,31 @@ mod tests {
         assert_eq!(
             config_value_for_key(&config, "issues.github_token").unwrap(),
             "ghp_secret"
+        );
+    }
+
+    #[test]
+    fn list_keeps_secret_named_flags_and_lists_visible() {
+        let mut config = Config::default();
+        config.commit.allow_secrets = true;
+        config.commit.scan_secrets = false;
+        config.safeguard.egress.secret_patterns = vec!["AKIA[0-9A-Z]{16}".to_string()];
+
+        let listed = format_config_list(&config);
+        assert!(listed.contains("commit.allow_secrets = true"), "{listed}");
+        assert!(listed.contains("commit.scan_secrets = false"), "{listed}");
+        assert!(
+            listed.contains("safeguard.egress.secret_patterns = [AKIA[0-9A-Z]{16}]"),
+            "{listed}"
+        );
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&format_config_list_json(&config)).unwrap();
+        assert_eq!(parsed["commit.allow_secrets"], "true");
+        assert_eq!(parsed["commit.scan_secrets"], "false");
+        assert_eq!(
+            parsed["safeguard.egress.secret_patterns"],
+            "[AKIA[0-9A-Z]{16}]"
         );
     }
 
