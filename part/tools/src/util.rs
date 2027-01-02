@@ -61,8 +61,23 @@ pub fn truncate_output(text: &str, max_chars: usize) -> String {
     truncated
 }
 
+pub const MAX_PREVIEW_LINE_CHARS: usize = 200;
+
 pub fn first_lines(text: &str, max_lines: usize) -> String {
-    text.lines().take(max_lines).collect::<Vec<_>>().join("\n")
+    text.lines()
+        .take(max_lines)
+        .map(clip_preview_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn clip_preview_line(line: &str) -> String {
+    if line.chars().count() <= MAX_PREVIEW_LINE_CHARS {
+        return line.to_string();
+    }
+    let mut clipped: String = line.chars().take(MAX_PREVIEW_LINE_CHARS).collect();
+    clipped.push('…');
+    clipped
 }
 
 pub fn line_diff(old: &str, new: &str) -> String {
@@ -391,5 +406,24 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_lines_clips_a_single_long_line() {
+        let long = "é".repeat(MAX_PREVIEW_LINE_CHARS + 50);
+        let preview = first_lines(&long, 12);
+        assert_eq!(preview.chars().count(), MAX_PREVIEW_LINE_CHARS + 1);
+        assert!(preview.ends_with('…'));
+        assert!(preview
+            .chars()
+            .take(MAX_PREVIEW_LINE_CHARS)
+            .all(|ch| ch == 'é'));
+
+        let ascii = "x".repeat(100_000);
+        let preview = first_lines(&ascii, 12);
+        assert_eq!(preview.chars().count(), MAX_PREVIEW_LINE_CHARS + 1);
+
+        let short = "first line\nsecond line\nthird line";
+        assert_eq!(first_lines(short, 2), "first line\nsecond line");
     }
 }

@@ -175,14 +175,14 @@ shell_allowlist = [
   `RUST_LOG=debug cargo test` matches `cargo test`.
 - Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
   segments and every segment must match an entry.
-- Subshells, command substitution (`$(...)` and backticks), unbalanced quotes,
-  file redirections (`> file`, `>> file`, `< file`), and empty commands always
-  ask. File-descriptor duplications such as `2>&1` stay part of the segment
+- Subshells, command substitution (`$(...)` and backticks), variable expansion
+  (`$PWD`, `${HOME}`) outside single quotes, unbalanced quotes, file
+  redirections (`> file`, `>> file`, `< file`), and empty commands always ask. File-descriptor duplications such as `2>&1` stay part of the segment
   and do not change the decision.
 - `sudo` is not stripped: `sudo cargo test` does not match a `cargo test` entry;
   allowlist `sudo apt-get update` explicitly when needed.
 - Wrapper programs (`env`, `nice`, `nohup`, `timeout`, `stdbuf`, `time`, `command`,
-  `exec`) are stripped before matching, so the wrapped command is what has to
+  `exec`, `busybox`) are stripped before matching, so the wrapped command is what has to
   match: `env cargo test` is allowed by a `cargo test` entry, while `env rm -rf /`
   and `timeout 5 sh -c '...'` ask even when `env` or `timeout` is itself listed.
   `xargs` always asks because its arguments come from standard input.

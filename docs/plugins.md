@@ -253,7 +253,12 @@ install is verified before anything is written:
   top-level directory, and the manifest name and version must match the index
   entry;
 - `kind` must be `plugin`; skill and theme entries are listed by `search` but
-  cannot be installed with this command yet.
+  cannot be installed with this command yet;
+- a remote `source` (and a remote `--index` / `[marketplace] index`) must be
+  `https://`: plain `http://` URLs are refused, with the exception of loopback
+  hosts (`localhost`, `127.0.0.1`, `::1`) for local testing. An artifact may
+  live on a different host than the index — its bytes are pinned by the
+  entry's `sha256` from the index.
 
 A local directory source is accepted for development and is recorded as
 `local` instead of a hash; an entry that pins a `sha256` cannot point at a
