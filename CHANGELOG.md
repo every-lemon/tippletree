@@ -182,6 +182,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 
 ### Configuration, providers, and local models
 ### CLI
+- `tipple sessions compact --write` drops bookmarks whose message index falls past the compacted transcript, so a compacted session no longer reports bookmarks pointing at messages the snapshot removed.
 - `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
 - `tipple sessions import` with `--format auto` (the default) recognizes a native Tipple export and restores its cwd, model, title, usage, and cost; previously such a file was read as an OpenAI message list, which rooted the imported session at the current directory and dropped the rest.
 - `tipple sessions export` and `tipple sessions import` with an unknown `--format` now return a usage error (exit 2) instead of exit 1, matching the CLI exit-code convention for an invalid option value.
@@ -587,6 +588,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - Hardening and bounds: bounded web request headers, DAP framing, archive extraction, crash log tails, tool output spool, and explicit allowlist for `scripts/check-core-panics.py` crates.
 - Performance baseline runner with checked-in `perf/budgets.json`, `tipple perf sample` perf/timing wrappers, and faster prompt-injection scanning.
 - Changelog and release note workflow (`tipple changelog`, `tipple release --apply`) with semver-aware updater comparisons.
+- Tool output now strips ANSI escape sequences and control bytes and treats carriage returns as line breaks, so escapes can no longer corrupt the transcript gutter.
 - Reloading skills now closes the skill picker if no skills remain and clamps its selection when the list shrinks.
 - The settings shortcut no longer fires while the session picker or slash-command palette is open, as well as the model picker.
 - Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
