@@ -578,6 +578,10 @@ async fn run_program(
     timeout_ms: u64,
 ) -> Result<(i32, String), String> {
     let mut command = tokio::process::Command::new(program);
+    command.env_clear();
+    for (key, value) in tipple_sandbox::scrubbed_env() {
+        command.env(key, value);
+    }
     crate::runtimes::apply_toolchain_env(&mut command, cwd);
     command
         .args(args)
@@ -1078,5 +1082,28 @@ dependencies = [
             vec!["web/package.json", "web/package-lock.json"]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn installers_do_not_see_scrubbed_environment_variables() {
+        let dir = temp_dir("env");
+        std::env::set_var("TIPPLE_TEST_PACKAGE_TOKEN", "super-secret-value");
+        let (code, output) = run_program(
+            "sh",
+            &[
+                "-c".to_string(),
+                "echo token=[$TIPPLE_TEST_PACKAGE_TOKEN] path=[${PATH:+set}]".to_string(),
+            ],
+            &dir,
+            10_000,
+        )
+        .await
+        .unwrap();
+        std::env::remove_var("TIPPLE_TEST_PACKAGE_TOKEN");
+        assert_eq!(code, 0, "{output}");
+        assert!(!output.contains("super-secret-value"), "{output}");
+        assert!(output.contains("token=[]"), "{output}");
+        assert!(output.contains("path=[set]"), "{output}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
