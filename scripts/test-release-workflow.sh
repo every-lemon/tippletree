@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Fixture test for the release and CI workflows, run in CI.
+#
+# Covers two release invariants that are easy to break while editing YAML:
+#   1. a tag with a suffix (v0.0.1-beta.1) publishes as a GitHub prerelease, so
+#      it never becomes the latest release the stable updater channel reads;
+#   2. the cross-compile legs stay off pull requests.
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(dirname "$script_dir")"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+  echo "FAIL: $1" >&2
+  exit 1
+}
+
+python3 - "$root" "$tmp" <<'PY'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+tmp = pathlib.Path(sys.argv[2])
+
+
+def job_if(workflow, job):
+    lines = workflow.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.rstrip() == f"  {job}:":
+            start = index
+            break
+    if start is None:
+        raise SystemExit(f"FAIL: no `{job}` job in the workflow")
+    for line in lines[start + 1 :]:
+        if line.strip() and not line.startswith("    "):
+            break
+        stripped = line.strip()
+        if stripped.startswith("if:"):
+            return stripped[len("if:") :].strip()
+    return None
+
+
+ci = (root / ".github/workflows/ci.yml").read_text()
+for job in ("cross", "cross-nightly"):
+    condition = job_if(ci, job)
+    if condition is None:
+        raise SystemExit(f"FAIL: the `{job}` job has no condition")
+    excludes_prs = "!= 'pull_request'" in condition or (
+        "== 'schedule'" in condition and "== 'workflow_dispatch'" in condition
+    )
+    if not excludes_prs:
+        raise SystemExit(f"FAIL: the `{job}` job runs on pull requests: {condition}")
+
+release = (root / ".github/workflows/release.yml").read_text()
+marker = "      - name: Publish GitHub release"
+index = release.find(marker)
+if index < 0:
+    raise SystemExit("FAIL: the release workflow has no publish step")
+block = release[index:]
+run_at = block.index("run: |")
+body = []
+for line in block[run_at:].splitlines()[1:]:
+    if line.strip() and not line.startswith("          "):
+        break
+    body.append(line[10:] if line.startswith("          ") else "")
+(tmp / "publish.sh").write_text("\n".join(body) + "\n")
+PY
+
+mkdir -p "$tmp/bin" "$tmp/dist"
+cat > "$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "gh $*" >> "$GH_LOG"
+if [ "$1" = "release" ] && [ "$2" = "view" ]; then
+  exit 1
+fi
+exit 0
+STUB
+chmod +x "$tmp/bin/gh"
+: > "$tmp/dist/tipple-linux-x86_64.tar.gz"
+
+run_publish() {
+  tag="$1"
+  notes="$2"
+  log="$tmp/gh-${tag}.log"
+  : > "$log"
+  if [ "$notes" = "with" ]; then
+    printf '## %s\n' "$tag" > "$tmp/notes.md"
+  else
+    rm -f "$tmp/notes.md"
+  fi
+  ( cd "$tmp" && PATH="$tmp/bin:$PATH" GH_LOG="$log" GITHUB_REF_NAME="$tag" bash publish.sh >/dev/null )
+  cat "$log"
+}
+
+beta_log="$(run_publish v0.0.1-beta.1 with)"
+case "$beta_log" in
+  *"gh release create v0.0.1-beta.1"*--prerelease*) ;;
+  *) fail "a suffixed tag did not publish as a prerelease: $beta_log" ;;
+esac
+
+beta_generated_log="$(run_publish v0.0.1-beta.2 without)"
+case "$beta_generated_log" in
+  *"gh release create v0.0.1-beta.2"*--generate-notes*--prerelease*) ;;
+  *) fail "the generated-notes path dropped --prerelease: $beta_generated_log" ;;
+esac
+
+stable_log="$(run_publish v0.0.1 with)"
+case "$stable_log" in
+  *--prerelease*) fail "a plain tag was published as a prerelease: $stable_log" ;;
+  *) ;;
+esac
+
+echo "release workflow: suffixed tags publish as prereleases, plain tags do not; cross legs skip pull requests"
