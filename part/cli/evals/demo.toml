@@ -13,7 +13,7 @@ path = "tipple-demo.md"
 [[cases.checks]]
 type = "file_contains"
 path = "tipple-demo.md"
-text = "Tipple demo"
+text = "TippleTree demo"
 
 [[cases.checks]]
 type = "output_contains"

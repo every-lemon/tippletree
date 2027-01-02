@@ -393,7 +393,7 @@ fn demo_mode_runs_offline_without_api_keys() {
     assert!(out.contains("→ read"), "stdout: {out}");
     assert!(out.contains("## Demo complete"), "stdout: {out}");
     let demo_file = std::fs::read_to_string(workspace.work_dir().join("tipple-demo.md")).unwrap();
-    assert!(demo_file.contains("Tipple demo"));
+    assert!(demo_file.contains("TippleTree demo"));
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_tipple"));
     let env_output = command

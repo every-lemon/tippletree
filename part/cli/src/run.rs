@@ -623,7 +623,7 @@ async fn stream_history_cancel(
         if let AgentEvent::Error { message } = &event {
             let friendly = tipple_tui::errors::classify_error(message, Some(&provider_name));
             let _ = friendly.class.exit_code();
-            if message.contains("Tipple Safeguard") {
+            if message.contains("TippleTree Safeguard") {
                 exit_code = 1;
             } else {
                 exit_code = friendly.class.exit_code();
