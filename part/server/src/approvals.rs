@@ -246,13 +246,13 @@ impl ApprovalRelay {
                 let decision = normalize_decision(value.as_str().unwrap_or(""))
                     .unwrap_or_else(|_| "deny".to_string());
                 let request_id = Value::String(request_id.clone());
-                if let Some(approval_id) = self
+                let approval_id = self
                     .by_request
                     .lock()
                     .unwrap()
                     .get(&id_key(&request_id))
-                    .cloned()
-                {
+                    .cloned();
+                if let Some(approval_id) = approval_id {
                     self.finish(&approval_id, &decision, "resolved", "web", false);
                 }
             }
@@ -266,13 +266,13 @@ impl ApprovalRelay {
                 if decisions.contains_key(member.as_str().unwrap_or("")) {
                     continue;
                 }
-                if let Some(approval_id) = self
+                let approval_id = self
                     .by_request
                     .lock()
                     .unwrap()
                     .get(&id_key(&member))
-                    .cloned()
-                {
+                    .cloned();
+                if let Some(approval_id) = approval_id {
                     self.finish(&approval_id, "deny", "resolved", "web", false);
                 }
             }
