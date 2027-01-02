@@ -149,3 +149,55 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git_workflow::PrReviewTool),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_tool_declares_a_usable_schema() {
+        let tools = all_builtin_tools();
+        let mut names: Vec<String> = Vec::new();
+        for tool in &tools {
+            let name = tool.name().to_string();
+            assert!(!name.trim().is_empty(), "a builtin tool has an empty name");
+            assert!(
+                !names.contains(&name),
+                "duplicate builtin tool name `{name}`"
+            );
+            names.push(name.clone());
+            assert!(
+                !tool.description().trim().is_empty(),
+                "`{name}` has no description"
+            );
+            let schema = tool.input_schema();
+            let object = schema
+                .as_object()
+                .unwrap_or_else(|| panic!("`{name}` schema is not an object"));
+            assert_eq!(
+                object.get("type").and_then(|value| value.as_str()),
+                Some("object"),
+                "`{name}` schema must have type object"
+            );
+            let properties = object
+                .get("properties")
+                .and_then(|value| value.as_object())
+                .unwrap_or_else(|| panic!("`{name}` schema has no properties object"));
+            if let Some(required) = object.get("required") {
+                for key in required
+                    .as_array()
+                    .unwrap_or_else(|| panic!("`{name}` required is not an array"))
+                {
+                    let key = key
+                        .as_str()
+                        .unwrap_or_else(|| panic!("`{name}` required entry is not a string"));
+                    assert!(
+                        properties.contains_key(key),
+                        "`{name}` requires `{key}` but has no such property"
+                    );
+                }
+            }
+        }
+        assert!(names.iter().any(|name| name == "read"));
+    }
+}
