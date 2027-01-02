@@ -23,6 +23,7 @@ pub struct ApprovalRelay {
     events: broadcast::Sender<Value>,
     pending: Mutex<HashMap<String, PendingApproval>>,
     by_request: Mutex<HashMap<String, String>>,
+    batch_members: Mutex<HashMap<String, Vec<String>>>,
     next_id: AtomicU64,
 }
 
@@ -81,6 +82,7 @@ impl ApprovalRelay {
             events,
             pending: Mutex::new(HashMap::new()),
             by_request: Mutex::new(HashMap::new()),
+            batch_members: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
         }
     }
@@ -104,6 +106,51 @@ impl ApprovalRelay {
             .get("sessionId")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let _ = self.register(request_id, tool, input, session_id);
+    }
+
+    pub fn forward_batch(self: &Arc<Self>, request: &Value) {
+        let Some(batch_id) = request.get("id") else {
+            return;
+        };
+        let params = request.get("params").cloned().unwrap_or(Value::Null);
+        let session_id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let Some(items) = params.get("requests").and_then(Value::as_array) else {
+            return;
+        };
+        let mut members = Vec::new();
+        for item in items {
+            let Some(request_id) = item.get("requestId").or_else(|| item.get("id")).cloned() else {
+                continue;
+            };
+            let tool = item
+                .get("tool")
+                .and_then(Value::as_str)
+                .unwrap_or("tool")
+                .to_string();
+            let input = item.get("input").cloned().unwrap_or_else(|| json!({}));
+            if let Some(approval_id) = self.register(request_id, tool, input, session_id.clone()) {
+                members.push(approval_id);
+            }
+        }
+        if !members.is_empty() {
+            self.batch_members
+                .lock()
+                .unwrap()
+                .insert(id_key(batch_id), members);
+        }
+    }
+
+    fn register(
+        self: &Arc<Self>,
+        request_id: Value,
+        tool: String,
+        input: Value,
+        session_id: Option<String>,
+    ) -> Option<String> {
         let id = format!("apr-{}", self.next_id.fetch_add(1, Ordering::SeqCst));
         let now = now_millis();
         let timeout = self.config.timeout_secs;
@@ -189,6 +236,7 @@ impl ApprovalRelay {
                 relay.expire(&id);
             });
         }
+        Some(id)
     }
 
     pub fn expire(&self, approval_id: &str) -> bool {
@@ -203,12 +251,36 @@ impl ApprovalRelay {
         let Some(id) = response.get("id") else {
             return;
         };
-        let approval_id = self.by_request.lock().unwrap().get(&id_key(id)).cloned();
-        let Some(approval_id) = approval_id else {
-            return;
-        };
-        let decision = response_decision(response);
-        self.finish(&approval_id, &decision, "resolved", "web", false);
+        let key = id_key(id);
+        let members = self
+            .batch_members
+            .lock()
+            .unwrap()
+            .remove(&key)
+            .unwrap_or_default();
+        let decisions = response
+            .get("result")
+            .and_then(|result| result.get("decisions"))
+            .and_then(Value::as_object);
+        if let Some(decisions) = decisions {
+            for (request_id, value) in decisions {
+                let member_key = id_key(&Value::String(request_id.clone()));
+                let approval_id = self.by_request.lock().unwrap().get(&member_key).cloned();
+                if let Some(approval_id) = approval_id {
+                    let decision = decision_from_result(Some(value));
+                    self.finish(&approval_id, &decision, "resolved", "web", false);
+                }
+            }
+        } else {
+            let approval_id = self.by_request.lock().unwrap().get(&key).cloned();
+            let decision = response_decision(response);
+            if let Some(approval_id) = approval_id {
+                self.finish(&approval_id, &decision, "resolved", "web", false);
+            }
+        }
+        for approval_id in members {
+            self.finish(&approval_id, "deny", "resolved", "web", false);
+        }
     }
 
     pub fn decide(&self, approval_id: &str, decision: &str, source: &str) -> Result<Value, String> {
@@ -315,10 +387,13 @@ pub fn normalize_decision(decision: &str) -> Result<String, String> {
 }
 
 fn response_decision(response: &Value) -> String {
-    let result = response.get("result");
     if response.get("error").is_some() {
         return "deny".to_string();
     }
+    decision_from_result(response.get("result"))
+}
+
+fn decision_from_result(result: Option<&Value>) -> String {
     let value = match result {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Object(map)) => map
@@ -957,6 +1032,89 @@ mod tests {
                 .unwrap()["requestId"],
             "perm-overflow"
         );
+    }
+
+    #[tokio::test]
+    async fn forward_batch_registers_each_item_for_approval() {
+        let (relay, mut in_rx, mut events) = relay();
+        relay.forward_batch(&json!({
+            "jsonrpc": "2.0",
+            "id": "batch-1",
+            "method": "permission/batchRequest",
+            "params": {
+                "requestId": "batch-1",
+                "sessionId": "sess-1",
+                "requests": [
+                    {"requestId": "perm-1", "tool": "write", "input": {"path": "a.txt"}},
+                    {"requestId": "perm-2", "tool": "shell", "input": {"command": "cargo test"}}
+                ]
+            }
+        }));
+        let mut pending_events = Vec::new();
+        while pending_events.len() < 2 {
+            let event = events.recv().await.unwrap();
+            if event["method"] == "approval/pending" {
+                pending_events.push(event);
+            }
+        }
+        let listed = relay.list_pending();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0]["requestId"], "perm-1");
+        assert_eq!(listed[0]["tool"], "write");
+        assert_eq!(listed[0]["sessionId"], "sess-1");
+        assert_eq!(listed[1]["requestId"], "perm-2");
+        assert_eq!(listed[1]["tool"], "shell");
+        assert_eq!(listed[1]["input"]["command"], "cargo test");
+        let first_id = listed[0]["approvalId"].as_str().unwrap().to_string();
+        relay.decide(&first_id, "allow_once", "phone").unwrap();
+        let sent: Value = serde_json::from_str(&in_rx.recv().await.unwrap()).unwrap();
+        assert_eq!(sent["id"], "perm-1");
+        assert_eq!(sent["result"], "allow_once");
+        assert_eq!(relay.list_pending().len(), 1);
+        assert_eq!(relay.list_pending()[0]["requestId"], "perm-2");
+    }
+
+    #[tokio::test]
+    async fn batch_response_resolves_members_and_denies_undecided_items() {
+        let (relay, _in_rx, mut events) = relay();
+        relay.forward_batch(&json!({
+            "jsonrpc": "2.0",
+            "id": "batch-7",
+            "method": "permission/batchRequest",
+            "params": {
+                "requestId": "batch-7",
+                "requests": [
+                    {"requestId": "perm-4", "tool": "write", "input": {"path": "a.txt"}},
+                    {"requestId": "perm-5", "tool": "shell", "input": {"command": "ls"}}
+                ]
+            }
+        }));
+        assert_eq!(relay.list_pending().len(), 2);
+        relay.resolve_from_response(&json!({
+            "jsonrpc": "2.0",
+            "id": "batch-7",
+            "result": {"decisions": {"perm-4": "always"}}
+        }));
+        assert!(relay.list_pending().is_empty());
+        assert_eq!(relay.get("apr-1").unwrap()["decision"], "always");
+        assert_eq!(relay.get("apr-1").unwrap()["status"], "resolved");
+        assert_eq!(relay.get("apr-2").unwrap()["decision"], "deny");
+        assert_eq!(relay.get("apr-2").unwrap()["status"], "resolved");
+        let mut resolved = Vec::new();
+        while resolved.len() < 2 {
+            let event = events.recv().await.unwrap();
+            if event["method"] == "approval/resolved" {
+                resolved.push(event);
+            }
+        }
+        assert!(resolved
+            .iter()
+            .any(|event| event["params"]["requestId"] == "perm-4"
+                && event["params"]["decision"] == "always"));
+        assert!(resolved
+            .iter()
+            .any(|event| event["params"]["requestId"] == "perm-5"
+                && event["params"]["decision"] == "deny"));
     }
 
     #[tokio::test]
