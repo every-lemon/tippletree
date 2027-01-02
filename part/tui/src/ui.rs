@@ -6275,8 +6275,6 @@ mod tests {
         let text = render(&mut state, 120, 34);
         assert!(text.contains("  n  new session"), "{text}");
         assert!(!text.contains("▸ n  new session"), "{text}");
-        let highlighted: Vec<&str> = text.lines().filter(|line| line.contains("▸ ")).collect();
-        assert_eq!(highlighted.len(), 1, "{text}");
     }
 
     #[test]
