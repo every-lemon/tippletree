@@ -84,6 +84,44 @@ pub fn find_project_policy(cwd: &Path) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+pub fn read_layer(path: &Path, source: PolicySource) -> Result<PolicyLayer, String> {
+    let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let overlay =
+        parse_policy_overlay(&text).map_err(|err| format!("{}: {err}", path.display()))?;
+    Ok(PolicyLayer {
+        source,
+        origin: path.display().to_string(),
+        overlay,
+    })
+}
+
+pub fn load_layers(config_dir: &Path, cwd: &Path) -> Result<Vec<PolicyLayer>, String> {
+    let mut layers = Vec::new();
+    let org = org_policy_path(config_dir);
+    if org.is_file() {
+        layers.push(read_layer(&org, PolicySource::Org)?);
+    }
+    if let Some(project) = find_project_policy(cwd) {
+        layers.push(read_layer(&project, PolicySource::Project)?);
+    }
+    Ok(layers)
+}
+
+pub fn effective_config_policy(user: &PolicyConfig, cwd: &Path) -> EffectivePolicy {
+    let config_dir = crate::paths().config_dir;
+    let mut layers = Vec::new();
+    let org = org_policy_path(&config_dir);
+    if let Ok(layer) = read_layer(&org, PolicySource::Org) {
+        layers.push(layer);
+    }
+    if let Some(project) = find_project_policy(cwd) {
+        if let Ok(layer) = read_layer(&project, PolicySource::Project) {
+            layers.push(layer);
+        }
+    }
+    effective_policy(&layers, user)
+}
+
 pub fn rule_key(rule: &PolicyRuleConfig) -> String {
     match rule.name.as_deref() {
         Some(name) if !name.trim().is_empty() => format!("name:{}", name.trim()),
@@ -187,6 +225,51 @@ mod tests {
         }
     }
 
+    fn policy_temp_root(label: &str) -> std::path::PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("tipple-policy-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn load_layers_reads_the_org_and_project_documents() {
+        let root = policy_temp_root("load");
+        let config_dir = root.join("config");
+        let project = root.join("repo");
+        std::fs::create_dir_all(org_policy_path(&config_dir).parent().unwrap()).unwrap();
+        std::fs::create_dir_all(project.join(crate::PROJECT_DIR)).unwrap();
+        std::fs::write(
+            org_policy_path(&config_dir),
+            "[policy]\npreset = \"strict\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project_policy_path(&project),
+            "[[policy.rules]]\naction = \"exec\"\npattern = \"curl *\"\ndecision = \"deny\"\n",
+        )
+        .unwrap();
+        let layers = load_layers(&config_dir, &project.join("src")).unwrap();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].source, PolicySource::Org);
+        assert_eq!(layers[1].source, PolicySource::Project);
+        assert_eq!(layers[0].overlay.preset.as_deref(), Some("strict"));
+        assert_eq!(layers[1].overlay.rules.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_layers_reports_a_malformed_org_document() {
+        let root = policy_temp_root("bad");
+        let config_dir = root.join("config");
+        std::fs::create_dir_all(org_policy_path(&config_dir).parent().unwrap()).unwrap();
+        std::fs::write(org_policy_path(&config_dir), "[policy]\npreset = ").unwrap();
+        let err = load_layers(&config_dir, &root).unwrap_err();
+        assert!(err.contains("org.toml"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn parses_a_policy_document_and_rejects_garbage() {
         let document = parse_policy_document(
@@ -247,7 +330,51 @@ mod tests {
     }
 
     #[test]
-    fn layer_scalars_follow_the_same_precedence() {
+    fn user_scalars_win_over_layer_scalars_when_the_user_set_them() {
+        let layers = vec![PolicyLayer {
+            source: PolicySource::Org,
+            origin: "org.toml".to_string(),
+            overlay: PolicyOverlay {
+                preset: Some("strict".to_string()),
+                shell_allowlist_mode: Some(true),
+                shell_allowlist: Some(vec!["cargo test".to_string()]),
+                rules: Vec::new(),
+            },
+        }];
+        let user = PolicyConfig {
+            preset: crate::PolicyPreset::Yolo,
+            shell_allowlist: vec!["ls".to_string()],
+            ..PolicyConfig::default()
+        };
+        let effective = effective_policy(&layers, &user);
+        assert_eq!(effective.policy.preset, crate::PolicyPreset::Yolo);
+        assert_eq!(effective.policy.shell_allowlist, vec!["ls".to_string()]);
+        assert!(effective.policy.shell_allowlist_mode);
+    }
+
+    #[test]
+    fn default_user_scalars_do_not_clobber_layer_values() {
+        let layers = vec![PolicyLayer {
+            source: PolicySource::Org,
+            origin: "org.toml".to_string(),
+            overlay: PolicyOverlay {
+                preset: Some("strict".to_string()),
+                shell_allowlist_mode: Some(true),
+                shell_allowlist: Some(vec!["cargo test".to_string()]),
+                rules: Vec::new(),
+            },
+        }];
+        let effective = effective_policy(&layers, &PolicyConfig::default());
+        assert_eq!(effective.policy.preset, crate::PolicyPreset::Strict);
+        assert!(effective.policy.shell_allowlist_mode);
+        assert_eq!(
+            effective.policy.shell_allowlist,
+            vec!["cargo test".to_string()]
+        );
+    }
+
+    #[test]
+    fn project_layer_scalar_beats_the_org_layer() {
         let layers = vec![
             PolicyLayer {
                 source: PolicySource::Org,
@@ -270,11 +397,7 @@ mod tests {
                 },
             },
         ];
-        let user = PolicyConfig {
-            shell_allowlist: vec!["ls".to_string()],
-            ..PolicyConfig::default()
-        };
-        let effective = effective_policy(&layers, &user);
+        let effective = effective_policy(&layers, &PolicyConfig::default());
         assert_eq!(effective.policy.preset, crate::PolicyPreset::Balanced);
         assert!(effective.policy.shell_allowlist_mode);
         assert_eq!(effective.policy.shell_allowlist, vec!["ls".to_string()]);

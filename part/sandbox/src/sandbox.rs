@@ -94,7 +94,9 @@ impl Sandbox {
     }
 
     pub fn from_config(config: &Config, workspace_root: impl Into<PathBuf>) -> Self {
-        let mut sandbox = Self::new(workspace_root);
+        let root: PathBuf = workspace_root.into();
+        let policy = tipple_config::effective_config_policy(&config.policy, &root);
+        let mut sandbox = Self::new(root);
         *sandbox.permissions.write().unwrap() = config.tools.permissions.clone();
         *sandbox.default_permission.write().unwrap() = config.tools.default;
         let mut rules = Vec::new();
@@ -108,10 +110,10 @@ impl Sandbox {
             }
         }
         sandbox.rules = rules;
-        sandbox.policy_rules = PolicyRuleSet::lenient(&config.policy.rules);
+        sandbox.policy_rules = PolicyRuleSet::lenient(&policy.policy.rules);
         sandbox.shell_allowlist = ShellAllowlist::new(
-            config.policy.shell_allowlist_mode,
-            &config.policy.shell_allowlist,
+            policy.policy.shell_allowlist_mode,
+            &policy.policy.shell_allowlist,
         );
         sandbox.safe_mode = config.safe_mode.enabled;
         sandbox
