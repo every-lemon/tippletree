@@ -478,6 +478,9 @@ impl Sandbox {
     }
 
     fn safe_mode_shell_denial(&self, command: &str) -> Option<String> {
+        if command.contains('`') {
+            return Some("command substitution is blocked in safe mode".to_string());
+        }
         let tokens = shell_tokens(command);
         if tokens.is_empty() {
             return None;
@@ -1474,6 +1477,7 @@ mod tests {
             "cp file $HOME/outside.txt",
             "echo hi 2> /tmp/outside.txt",
             "echo hi 2>/tmp/outside.txt",
+            "echo hi > `echo /tmp/outside.txt`",
             "echo hi 1>>/tmp/outside.txt",
             "echo hi &>/tmp/outside.txt",
             "echo hi <>/tmp/outside.txt",
