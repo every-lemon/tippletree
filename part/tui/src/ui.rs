@@ -1446,30 +1446,8 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
             } else {
                 Style::default().bg(theme.warning).fg(theme.selected_fg)
             };
-            let text: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_str())
-                .collect();
-            let lower = text.to_ascii_lowercase();
-            let mut spans: Vec<Span> = Vec::new();
-            let mut cursor = 0;
-            while !query.is_empty() {
-                let Some(offset) = lower[cursor..].find(&query) else {
-                    break;
-                };
-                let start = cursor + offset;
-                let end = start + query.len();
-                if start > cursor {
-                    spans.push(Span::styled(text[cursor..start].to_string(), base));
-                }
-                spans.push(Span::styled(text[start..end].to_string(), highlight));
-                cursor = end;
-            }
-            if cursor < text.len() || spans.is_empty() {
-                spans.push(Span::styled(text[cursor..].to_string(), base));
-            }
-            *line = Line::from(spans).style(base);
+            let highlighted = highlight_match_line(line, &query, base, highlight);
+            *line = highlighted;
         }
     }
     lines.extend(body);
@@ -1527,6 +1505,33 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
 
     let _ = scroll;
     draw_scroll_hint(frame, state, inner);
+}
+
+fn highlight_match_line(line: &Line, query: &str, base: Style, highlight: Style) -> Line {
+    let text: String = line
+        .spans
+        .iter()
+        .map(|span| span.content.as_str())
+        .collect();
+    let lower = text.to_ascii_lowercase();
+    let mut spans: Vec<Span> = Vec::new();
+    let mut cursor = 0;
+    while !query.is_empty() {
+        let Some(offset) = lower[cursor..].find(query) else {
+            break;
+        };
+        let start = cursor + offset;
+        let end = start + query.len();
+        if start > cursor {
+            spans.push(Span::styled(text[cursor..start].to_string(), base));
+        }
+        spans.push(Span::styled(text[start..end].to_string(), highlight));
+        cursor = end;
+    }
+    if cursor < text.len() || spans.is_empty() {
+        spans.push(Span::styled(text[cursor..].to_string(), base));
+    }
+    Line::from(spans).style(base)
 }
 
 fn transcript_viewport(
@@ -5779,33 +5784,28 @@ mod tests {
 
     #[test]
     fn find_bar_highlights_only_the_matched_text() {
-        let mut state = TuiState::new();
-        state.had_user_message = true;
-        state.messages.push(Message::new(
-            Role::Assistant,
-            "plain needle tail".to_string(),
-        ));
-        state.find = Some(crate::state::FindState {
-            query: "needle".to_string(),
-            index: 0,
-            active: false,
-        });
-        let mut buffer = Buffer::new(80, 24);
-        let mut frame = Frame::new(&mut buffer);
-        draw(&mut frame, &mut state);
-        let text = buffer_text(&buffer);
-        let lines: Vec<&str> = text.lines().collect();
-        let row = lines
+        let base = Style::default();
+        let highlight = Style::default().bg(Color::Rgb(1, 2, 3));
+        let line = Line::from("plain needle tail");
+        let highlighted = highlight_match_line(&line, "needle", base, highlight);
+        let texts: Vec<&str> = highlighted
+            .spans
             .iter()
-            .position(|line| line.contains("plain needle tail"))
-            .expect("transcript line");
-        let col = lines[row].find("needle").expect("needle column");
-        let plain_col = lines[row].find("plain").expect("plain column");
-        let matched = buffer.cell(col, row).expect("matched cell");
-        let plain = buffer.cell(plain_col, row).expect("plain cell");
-        assert_ne!(matched.bg, plain.bg);
-        let tail = buffer.cell(col + "needle".len(), row).expect("tail cell");
-        assert_eq!(tail.bg, plain.bg);
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(texts, vec!["plain ", "needle", " tail"]);
+        assert_eq!(highlighted.spans[0].style, base);
+        assert_eq!(highlighted.spans[1].style, highlight);
+        assert_eq!(highlighted.spans[2].style, base);
+        let case = highlight_match_line(&Line::from("Needle needle"), "needle", base, highlight);
+        let texts: Vec<&str> = case
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(texts, vec!["Needle", " ", "needle"]);
+        assert_eq!(case.spans[0].style, highlight);
+        assert_eq!(case.spans[2].style, highlight);
     }
 
     #[test]
