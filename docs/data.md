@@ -1,6 +1,7 @@
 # Data tools
 
-Two built-in tools cover working with tabular data: `sql` runs SQL queries
+Three built-in tools cover working with tabular data: `db_query` runs read-only
+SQL against configured SQLite and PostgreSQL databases, `sql` runs SQL queries
 against local SQLite files and PostgreSQL or MySQL servers, and `csv` reads,
 summarizes, filters, and previews CSV files.
 
@@ -51,6 +52,38 @@ as tool errors with the engine message.
 SQLite files are opened by `python3`, which the sandbox runs with its scrubbed
 environment when a sandbox is active. A relative connection path resolves
 against the workspace root.
+
+## `db_query`
+
+`db_query` is the read-only counterpart to `sql`. Its `connection` is either a
+name from `[databases.<name>]` in `config.toml` (the same connections `tipple
+db` uses) or a direct SQLite path / `postgres://` URL, and its `sql` argument
+is the statement to run:
+
+```json
+{
+  "connection": "readonly",
+  "sql": "SELECT id, name FROM users ORDER BY id LIMIT 20",
+  "format": "json",
+  "max_rows": 100
+}
+```
+
+- Only read statements are accepted: `SELECT`, `VALUES`, `SHOW`, `DESCRIBE`,
+  `EXPLAIN`, read-only `PRAGMA` lookups, and `WITH` queries without modifying
+  keywords. Anything else, including multi-statement input that contains a
+  write, is refused with `db_query is read-only`.
+- Statements run through the same read-only guard as `tipple db query`: SQLite
+  is opened read-only with `query_only = ON`, PostgreSQL sessions use
+  `default_transaction_read_only = on`, and connections with
+  `read_only = false` are still never written to by this tool.
+- `format` is `table` (default), `json`, or `csv`; `max_rows` defaults to 200
+  (maximum 5000) and reports truncation; `timeout_ms` defaults to 30000
+  (maximum 300000).
+- SQLite paths must resolve inside the workspace sandbox, and `db_query` is
+  denied in safe mode like the other network and database tools; approval
+  follows the usual `[tools.permissions]` policy (`tools.permissions.db_query`).
+  Connection credentials are redacted in the connection label and errors.
 
 ## `csv`
 

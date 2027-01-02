@@ -8,6 +8,7 @@ pub mod capability;
 pub mod code_search;
 pub mod commit;
 pub mod csv;
+pub mod db_query;
 pub mod debug;
 pub mod diagnostics;
 pub mod docs_lookup;
@@ -128,6 +129,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(docs_lookup::DocsLookupTool),
         Arc::new(csv::CsvTool),
         Arc::new(sql::SqlTool),
+        Arc::new(db_query::DbQueryTool),
         Arc::new(notebook::NotebookTool),
         Arc::new(failure_triage::TriageFailureTool),
         Arc::new(issues::IssueListTool),

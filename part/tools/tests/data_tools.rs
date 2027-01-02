@@ -301,6 +301,120 @@ async fn sql_queries_sqlite_and_reports_errors_end_to_end() {
 }
 
 #[tokio::test]
+async fn db_query_reads_sqlite_and_refuses_writes() {
+    let dir = temp_dir("db-query");
+    let registry = registry_for(&dir);
+    for statement in [
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, score REAL)",
+        "INSERT INTO users (name, score) VALUES ('Ada', 91.5), ('Linus', 73.25)",
+    ] {
+        let created = run_tool(
+            &registry,
+            &dir,
+            "sql",
+            json!({"connection": "app.sqlite", "query": statement}),
+        )
+        .await;
+        assert!(!created.is_error, "{}", created.content);
+    }
+
+    let rows = run_tool(
+        &registry,
+        &dir,
+        "db_query",
+        json!({
+            "connection": "app.sqlite",
+            "sql": "SELECT name, score FROM users ORDER BY score DESC",
+            "format": "json"
+        }),
+    )
+    .await;
+    assert!(!rows.is_error, "{}", rows.content);
+    assert!(
+        rows.content.contains("2 row(s) returned"),
+        "{}",
+        rows.content
+    );
+    let start = rows.content.find('[').unwrap();
+    let parsed: Value = serde_json::from_str(&rows.content[start..]).unwrap();
+    assert_eq!(parsed[0]["name"], json!("Ada"));
+
+    let limited = run_tool(
+        &registry,
+        &dir,
+        "db_query",
+        json!({
+            "connection": "app.sqlite",
+            "sql": "SELECT name FROM users ORDER BY name",
+            "max_rows": 1
+        }),
+    )
+    .await;
+    assert!(!limited.is_error, "{}", limited.content);
+    assert!(limited.content.contains("result truncated at 1 rows"));
+    assert!(limited.content.contains("Ada"));
+
+    let read_only = run_tool(
+        &registry,
+        &dir,
+        "db_query",
+        json!({"connection": "app.sqlite", "sql": "DELETE FROM users"}),
+    )
+    .await;
+    assert!(read_only.is_error);
+    assert!(read_only.content.contains("db_query is read-only"));
+
+    let stacked = run_tool(
+        &registry,
+        &dir,
+        "db_query",
+        json!({"connection": "app.sqlite", "sql": "SELECT 1; DROP TABLE users"}),
+    )
+    .await;
+    assert!(stacked.is_error);
+    assert!(stacked.content.contains("db_query is read-only"));
+
+    let missing = run_tool(
+        &registry,
+        &dir,
+        "db_query",
+        json!({"connection": "app.sqlite"}),
+    )
+    .await;
+    assert!(missing.is_error);
+
+    let unknown_format = run_tool(
+        &registry,
+        &dir,
+        "db_query",
+        json!({"connection": "app.sqlite", "sql": "SELECT 1", "format": "yaml"}),
+    )
+    .await;
+    assert!(unknown_format.is_error);
+
+    let missing_table = run_tool(
+        &registry,
+        &dir,
+        "db_query",
+        json!({"connection": "app.sqlite", "sql": "SELECT * FROM absent"}),
+    )
+    .await;
+    assert!(missing_table.is_error);
+    assert!(missing_table.content.contains("no such table"));
+
+    let still_there = run_tool(
+        &registry,
+        &dir,
+        "db_query",
+        json!({"connection": "app.sqlite", "sql": "SELECT COUNT(*) AS total FROM users"}),
+    )
+    .await;
+    assert!(!still_there.is_error, "{}", still_there.content);
+    assert!(still_there.content.contains("2"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn csv_summarizes_filters_and_reports_errors_end_to_end() {
     let dir = temp_dir("csv");
     let registry = registry_for(&dir);
