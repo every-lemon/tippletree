@@ -1782,7 +1782,11 @@ impl Server {
             .map_err(|err| RpcError::new(-32000, err))?;
         self.send_notification(
             "pr/narrativeReady",
-            json!({"title": narrative.title, "files": narrative.files.len()}),
+            json!({
+                "sessionId": Self::session_id_param(&params),
+                "title": narrative.title,
+                "files": narrative.files.len()
+            }),
         );
         serde_json::to_value(&narrative)
             .map_err(|err| RpcError::new(-32000, format!("serialize narrative: {err}")))
@@ -1940,6 +1944,14 @@ impl Server {
             .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
     }
 
+    fn session_id_param(params: &Value) -> Option<String> {
+        params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    }
+
     fn issue_cwd(&self, params: &Value) -> PathBuf {
         params
             .get("sessionId")
@@ -2066,7 +2078,11 @@ impl Server {
             .map_err(|err| RpcError::new(-32000, err))?;
         self.send_notification(
             "commit/scanned",
-            json!({"findings": report.findings.len(), "files": report.files}),
+            json!({
+                "sessionId": Self::session_id_param(&params),
+                "findings": report.findings.len(),
+                "files": report.files
+            }),
         );
         serde_json::to_value(&report)
             .map_err(|err| RpcError::new(-32000, format!("serialize scan: {err}")))
@@ -2082,6 +2098,7 @@ impl Server {
         self.send_notification(
             "commit/finished",
             json!({
+                "sessionId": Self::session_id_param(&params),
                 "committed": outcome.committed,
                 "blocked": outcome.blocked,
                 "hash": outcome.hash,
@@ -2936,6 +2953,30 @@ mod tests {
         }
     }
 
+    async fn request_collecting(
+        client: &mut Client,
+        id: u64,
+        method: &str,
+        params: Value,
+    ) -> (Value, Vec<Value>) {
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params
+            }))
+            .await;
+        let mut notifications = Vec::new();
+        loop {
+            let message = client.read().await;
+            if message.get("id") == Some(&json!(id)) && message.get("method").is_none() {
+                return (message, notifications);
+            }
+            notifications.push(message);
+        }
+    }
+
     async fn start_server(
         dir: &Path,
         provider: Arc<dyn Provider>,
@@ -2952,6 +2993,99 @@ mod tests {
             },
             task,
         )
+    }
+
+    #[tokio::test]
+    async fn commit_and_narrative_notifications_include_session_id() {
+        let dir = temp_dir("notify-session");
+        for args in [
+            vec!["init", "-q"],
+            vec!["config", "user.email", "test@example.com"],
+            vec!["config", "user.name", "Test"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&dir)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        }
+        std::fs::write(dir.join("file.txt"), "hello\n").unwrap();
+        for args in [
+            vec!["add", "file.txt"],
+            vec!["commit", "-q", "-m", "initial"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&dir)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        }
+        std::fs::write(dir.join("file.txt"), "hello\nworld\n").unwrap();
+        let status = std::process::Command::new("git")
+            .args(["add", "file.txt"])
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        let _ = client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+
+        let (scanned, notifications) = request_collecting(
+            &mut client,
+            3,
+            "commit/scan",
+            json!({"sessionId": session_id}),
+        )
+        .await;
+        assert!(scanned.get("result").is_some(), "{scanned}");
+        let notice = notifications
+            .iter()
+            .find(|message| message["method"] == "commit/scanned")
+            .expect("commit/scanned notification");
+        assert_eq!(notice["params"]["sessionId"], session_id);
+
+        let (committed, notifications) = request_collecting(
+            &mut client,
+            4,
+            "commit/create",
+            json!({"sessionId": session_id, "message": "Added for notification test"}),
+        )
+        .await;
+        assert!(committed.get("result").is_some(), "{committed}");
+        let notice = notifications
+            .iter()
+            .find(|message| message["method"] == "commit/finished")
+            .expect("commit/finished notification");
+        assert_eq!(notice["params"]["sessionId"], session_id);
+
+        let (narrative, notifications) = request_collecting(
+            &mut client,
+            5,
+            "pr/narrative",
+            json!({"sessionId": session_id}),
+        )
+        .await;
+        assert!(narrative.get("result").is_some(), "{narrative}");
+        let notice = notifications
+            .iter()
+            .find(|message| message["method"] == "pr/narrativeReady")
+            .expect("pr/narrativeReady notification");
+        assert_eq!(notice["params"]["sessionId"], session_id);
+
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
