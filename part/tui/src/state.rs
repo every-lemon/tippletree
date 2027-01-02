@@ -59,7 +59,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Write the transcript as markdown or HTML (`/export html`)",
     ),
     ("/diff", "Open the diff panel for workspace changes"),
-    ("/review", "Review applied edits hunk by hunk"),
+    ("/diff-review", "Review applied edits hunk by hunk"),
     ("/git", "Git actions: status, stage, branch, commit, stash"),
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
@@ -2064,10 +2064,10 @@ impl TuiState {
                 &["diff", "changes", "panel"],
             ),
             PaletteItem::new(
-                "cmd:/review",
+                "cmd:/diff-review",
                 "Review applied edits",
                 "Step through the hunks of tool edits and revert them one by one",
-                "/review",
+                "/diff-review",
                 &["review", "diff", "hunks", "revert"],
             ),
             PaletteItem::new(
@@ -6599,7 +6599,7 @@ impl TuiState {
                 self.sidebar_open = true;
                 return vec![Effect::RefreshWorkspace];
             }
-            "/review" => {
+            "/diff-review" => {
                 let cwd = std::path::PathBuf::from(&self.cwd);
                 let hunks = crate::diff_review::collect_hunks(&cwd, &self.touched_files);
                 match crate::diff_review::DiffReview::new(hunks) {
