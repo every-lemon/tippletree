@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+`tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
+sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
+`[REDACTED]`, matching what the bundle's own README promises.
+
 - Partial text from a provider stream that fails mid-way is no longer left on
   screen next to the retried answer: the agent emits `StreamReset` before
   retrying or falling back, the TUI clears the partial assistant text and
