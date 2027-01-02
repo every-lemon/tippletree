@@ -293,31 +293,52 @@ fn name_candidates(path: &str, known: &BTreeSet<String>) -> Vec<String> {
     filtered
 }
 
+fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
+    text.len() >= prefix.len()
+        && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+fn ends_with_ignore_case(text: &str, suffix: &str) -> bool {
+    text.len() >= suffix.len()
+        && text.as_bytes()[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+}
+
+fn contains_ignore_case(text: &str, needle: &str) -> bool {
+    let bytes = text.as_bytes();
+    let needle = needle.as_bytes();
+    needle.len() <= bytes.len()
+        && bytes
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
 pub fn is_test_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let parts: Vec<&str> = lower.split('/').collect();
-    let name = parts.last().copied().unwrap_or("");
-    if parts.iter().any(|part| {
-        matches!(
-            *part,
-            "tests" | "test" | "__tests__" | "spec" | "specs" | "e2e"
-        )
-    }) {
-        return true;
+    let mut name = "";
+    for part in path.split('/') {
+        if part.eq_ignore_ascii_case("tests")
+            || part.eq_ignore_ascii_case("test")
+            || part.eq_ignore_ascii_case("__tests__")
+            || part.eq_ignore_ascii_case("spec")
+            || part.eq_ignore_ascii_case("specs")
+            || part.eq_ignore_ascii_case("e2e")
+        {
+            return true;
+        }
+        name = part;
     }
-    if name.starts_with("test_") || name.ends_with("_test.go") {
+    if starts_with_ignore_case(name, "test_") || ends_with_ignore_case(name, "_test.go") {
         return true;
     }
     let (stem, _) = stem_and_ext(name);
-    stem == "test"
-        || stem == "tests"
-        || stem.ends_with("_test")
-        || stem.ends_with("_tests")
-        || stem.ends_with("_spec")
-        || stem.ends_with(".test")
-        || stem.ends_with(".spec")
-        || stem.contains(".test.")
-        || stem.contains(".spec.")
+    stem.eq_ignore_ascii_case("test")
+        || stem.eq_ignore_ascii_case("tests")
+        || ends_with_ignore_case(stem, "_test")
+        || ends_with_ignore_case(stem, "_tests")
+        || ends_with_ignore_case(stem, "_spec")
+        || ends_with_ignore_case(stem, ".test")
+        || ends_with_ignore_case(stem, ".spec")
+        || contains_ignore_case(stem, ".test.")
+        || contains_ignore_case(stem, ".spec.")
 }
 
 fn file_contains_tests(workspace: &Path, relative: &str) -> bool {
@@ -366,6 +387,33 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn test_paths_classify_regardless_of_case() {
+        for path in [
+            "tests/a.rs",
+            "src/TEST/b.rs",
+            "src/__TESTS__/c.tsx",
+            "spec/d.rb",
+            "e2e/run.ts",
+            "pkg/Test_Helper.rs",
+            "pkg/helper_TEST.go",
+            "pkg/App.Test.js",
+            "pkg/app.spec.ts",
+            "pkg/app.TEST.unit.rs",
+            "pkg/unit_spec.py",
+        ] {
+            assert!(is_test_path(path), "{path}");
+        }
+        for path in [
+            "src/main.rs",
+            "pkg/helper.go",
+            "pkg/testing.rs",
+            "tests_util/lib.rs",
+        ] {
+            assert!(!is_test_path(path), "{path}");
+        }
     }
 
     #[test]

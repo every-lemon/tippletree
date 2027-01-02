@@ -1,4 +1,4 @@
- ✻ TippleTree │ ●1 Add an asciinema v2 export to `…    [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+ ✻ Tipple │ ●1 Add an asciinema v2 export to `…        [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 › Add an asciinema v2 export to tipple sessions export, and document the flag.
 thinking:
   │ The exporter already walks the transcript; the cast writer needs a header line and one event per
@@ -25,6 +25,6 @@ Next: run cargo test -p tipple-session.
 
 
 
-› Ask Tippletree to do anything
+› Ask Tipple to do anything
   ? for shortcuts                                                                 92% context left
  ○ idle anthropic/claude-sonnet general auto s:new tippletree main ±2      15.2k/200.0k ctx $0.0186

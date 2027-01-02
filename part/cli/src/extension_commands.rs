@@ -136,7 +136,10 @@ fn add_plugin(url: &str, git_ref: Option<&str>, force: bool) -> Output {
 }
 
 fn plugins_list() -> Output {
-    Output::ok(format_plugins(&tipple_config::list_plugins(&config_dir())))
+    match tipple_config::list_plugins(&config_dir()) {
+        Ok(plugins) => Output::ok(format_plugins(&plugins)),
+        Err(err) => Output::error(format!("tipple plugins: {err}")),
+    }
 }
 
 fn plugin_enable(name: &str, enable: bool) -> Output {

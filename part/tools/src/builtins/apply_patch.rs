@@ -306,7 +306,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<Planned
         }
         (Some(old_path), None) => {
             let resolved = ctx.check_path(old_path, PathMode::Write)?;
-            let original = fs::read_to_string(&resolved).map_err(|err| {
+            let original = tipple_sandbox::read_to_string_no_follow(&resolved).map_err(|err| {
                 if err.kind() == std::io::ErrorKind::NotFound {
                     ToolError::NotFound(format!("file not found: {old_path}"))
                 } else {
@@ -327,13 +327,14 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<Planned
                     "{new_path}: file already exists (rename target)"
                 )));
             }
-            let original = fs::read_to_string(&old_resolved).map_err(|err| {
-                if err.kind() == std::io::ErrorKind::NotFound {
-                    ToolError::NotFound(format!("file not found: {old_path}"))
-                } else {
-                    ToolError::Io(err.to_string())
-                }
-            })?;
+            let original =
+                tipple_sandbox::read_to_string_no_follow(&old_resolved).map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        ToolError::NotFound(format!("file not found: {old_path}"))
+                    } else {
+                        ToolError::Io(err.to_string())
+                    }
+                })?;
             let content =
                 apply_hunks(&original, &file.hunks, false).map_err(ToolError::InvalidArgs)?;
             Ok(PlannedFile::Update {

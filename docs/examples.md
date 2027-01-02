@@ -86,6 +86,12 @@ for where each folder is loaded from.
 - [examples/snippets/pre-tool-use-deny-env.sh](../examples/snippets/pre-tool-use-deny-env.sh)
   — a `pre_tool_use` hook that blocks writes to `.env` files; register it
   under `[[hooks.entries]]` as shown in [hooks.md](hooks.md).
+- [examples/snippets/permission-decision-guard.sh](../examples/snippets/permission-decision-guard.sh)
+  — a `permission_decision` hook that answers `allow` for read-only shell
+  commands (`git status`, `git diff`, `ls`, `cat`) and `deny` for destructive
+  ones (`rm -rf`, `git reset --hard`, `git push --force`) before the approval
+  gate; register it under `[[hooks.entries]]` with `matcher = "shell"` as
+  shown in [hooks.md](hooks.md).
 - [examples/snippets/shell-hook.bash](../examples/snippets/shell-hook.bash) —
   a shell profile line that records failed terminal commands so
   `tipple fix-last` can explain them.

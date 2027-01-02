@@ -2,9 +2,13 @@
 
 ## 0.0.1
 
+- Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
 - The `patch` tool now checks a delete section's hunks against the file content, so a delete diff whose removed lines do not match the file is refused as `hunk context not found` instead of deleting it.
+- The dashboard header now reports the full count of in-window sessions instead of the capped number of session rows shown in the table.
+- `tipple config list` and `config list --json` now only redact string secrets: settings whose key merely contains `secret` keep their real values, so boolean flags such as `commit.allow_secrets` and lists such as `safeguard.egress.secret_patterns` print as `true`/`false` or a list instead of `<redacted>`.
+- `tipple http run --allow-private` now also permits redirects to local and private hosts; the opt-in reached the first URL but not the redirect policy, so a local saved request that bounced to another local path failed with a blocked-host error.
 - Running a saved HTTP request with a run-time `body`, `json`, or `form` in the `http_request` tool now replaces the saved request's body kind instead of failing with `send only one of json, form, or body`.
 - Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
 `tui.toml` keeps a `notify_command` containing double quotes, backslashes, or
@@ -12,6 +16,9 @@ newlines intact: the value is now escaped on save and unescaped on load, so
 saving the settings no longer strips the quoting from a command such as
 `notify-send "Build done"` or splits it across extra lines.
 
+- A safeguard block surfaced as a stream error from `tipple run` again exits with
+  status 1: the CLI still looked for the pre-rename `TippleTree Safeguard`
+  prefix while the safeguard crate now emits `Tipple Safeguard`.
 - `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
@@ -990,5 +997,9 @@ legacy records.
 - Composer drafts are now preserved per session, so half-typed input returns when switching back to a session.
 - tipple multi --json emits one object with a top-level failed flag, the report path, and the per-repository outcomes under repos.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tippletree process.
+- `is_test_path` in the test-impact mapper compares path segments and file names byte-wise
+  instead of allocating a lowercased copy of the path and a segment vector, which is about
+  2.5x faster on the `test_path_classification` workload.
 - tipple multi runs each repository once: repeated --repo flags or two manifest names pointing at the same directory no longer run the prompt and open pull requests twice for that repository.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tipple process.
+- tipple multi --list now reports the current branch of a repository checked out as a git worktree: the branch reader follows the .git pointer file to its worktree HEAD instead of only reading a .git directory.

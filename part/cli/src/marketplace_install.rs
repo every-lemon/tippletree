@@ -773,7 +773,17 @@ pub async fn update_plugin(
     index: &tipple_config::MarketplaceIndex,
     name: &str,
 ) -> UpdateOutcome {
-    let registry = tipple_config::InstallRegistry::load(config_dir);
+    let registry = match tipple_config::InstallRegistry::load_checked(config_dir) {
+        Ok(registry) => registry,
+        Err(err) => {
+            return UpdateOutcome {
+                name: name.to_string(),
+                status: UpdateStatus::Failed(err),
+                installed: String::new(),
+                available: String::new(),
+            }
+        }
+    };
     let installed = registry
         .plugins
         .get(name)
@@ -910,7 +920,10 @@ pub async fn marketplace_update(name: Option<&str>, index: Option<&str>, json: b
             Err(err) => return Output::error(format!("tipple plugins: {err}")),
         };
     let config_dir = tipple_config::paths().config_dir;
-    let registry = tipple_config::InstallRegistry::load(&config_dir);
+    let registry = match tipple_config::InstallRegistry::load_checked(&config_dir) {
+        Ok(registry) => registry,
+        Err(err) => return Output::error(format!("tipple plugins: {err}")),
+    };
     let names: Vec<String> = match name {
         Some(name) => {
             let name = name.trim();
