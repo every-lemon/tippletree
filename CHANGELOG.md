@@ -34,6 +34,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - Built-in agents `general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, and `migrate`, plus user-defined agents and custom slash commands.
 - `testgen` mode and `tipple testgen` coverage-guided test writing; `task`/`parallel_tasks` subagents; agent `[[teams.<name>]]` rosters; and swarm task board and merge queue.
 - Shell tool with persistent bash sessions, tree-sitter `ast_search`/`ast_edit`, `grep`/`glob`, `patch` previews and atomic multi-file application, and `snapshot` rollback.
+- `ast_edit` checks its targets with the sandbox's write mode before renaming or replacing and writes through `write_file_no_follow`, so read-only and sensitive paths stay off limits and swapped symlinks are not followed.
 - Development tools: `lsp` (hover, definition, symbols, references, rename, code actions), `notebook` execution, persistent `python`/`node`/`ruby` kernels, DAP debugger tools, and `browser` automation over the DevTools protocol.
 - Analysis tools: `repo_map`, `hotspots`, `test_impact`, `impact`, `code_search`, `semantic_search`, and tree-sitter symbol indexing.
 - Package, test, and build tools: `test_run`, `package_projects`/`package_add`/`package_remove`, `lint`, `coverage`, `dependency_audit`, `fix_build`, `runtime_detect`, `toolchain_bootstrap`, and `sql`/`csv` data tools.
