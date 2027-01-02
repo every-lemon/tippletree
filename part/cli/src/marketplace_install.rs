@@ -111,6 +111,17 @@ fn clean_archive_path(path: &Path) -> Option<PathBuf> {
     Some(cleaned)
 }
 
+fn is_current_dir_path(path: &Path) -> bool {
+    let mut saw_cur_dir = false;
+    for component in path.components() {
+        match component {
+            Component::CurDir => saw_cur_dir = true,
+            _ => return false,
+        }
+    }
+    saw_cur_dir
+}
+
 const MAX_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
 
 pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), String> {
@@ -132,6 +143,9 @@ pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), St
             .map_err(|err| format!("cannot read marketplace archive path: {err}"))?
             .to_path_buf();
         let Some(path) = clean_archive_path(&raw_path) else {
+            if is_current_dir_path(&raw_path) {
+                continue;
+            }
             return Err(format!(
                 "marketplace archive contains an unsafe path `{}`",
                 raw_path.display()
@@ -693,6 +707,10 @@ mod tests {
         assert!(clean_archive_path(Path::new("/etc/passwd")).is_none());
         assert!(clean_archive_path(Path::new("./")).is_none());
         assert!(clean_archive_path(Path::new("")).is_none());
+        assert!(is_current_dir_path(Path::new("./")));
+        assert!(is_current_dir_path(Path::new(".")));
+        assert!(!is_current_dir_path(Path::new("./pkg")));
+        assert!(!is_current_dir_path(Path::new("../")));
 
         let root = temp_root("locate");
         let nested = root.join("nested");
