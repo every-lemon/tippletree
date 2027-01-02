@@ -132,8 +132,7 @@ fn org_layer(
             Err(err) => {
                 if let Some(layer) = good {
                     warnings.push(format!(
-                        "{}; keeping the last good org policy from {}",
-                        format!("org policy {err} is not usable"),
+                        "org policy {err} is not usable; keeping the last good org policy from {}",
                         last_good.display()
                     ));
                     return Some(layer);
