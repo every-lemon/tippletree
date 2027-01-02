@@ -132,7 +132,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "."
-          key: cross-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          key: nightly-cross-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check
         run: cargo check --workspace --target ${{ matrix.target }}

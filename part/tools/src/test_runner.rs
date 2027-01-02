@@ -321,7 +321,7 @@ fn pytest_failure_regex() -> Option<&'static Regex> {
 fn pytest_count_regex() -> Option<&'static Regex> {
     use std::sync::OnceLock;
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?)").ok())
+    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?|xfailed|xpassed)").ok())
         .as_ref()
 }
 
@@ -565,16 +565,16 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
                     .and_then(|value| value.as_str().parse::<usize>().ok())
                     .unwrap_or(0);
                 match captures.get(2).map(|value| value.as_str()).unwrap_or("") {
-                    "passed" => {
-                        passed = Some(count);
+                    "passed" | "xpassed" => {
+                        passed = Some(passed.unwrap_or(0) + count);
                         counts_here = true;
                     }
                     "failed" | "error" | "errors" => {
                         failed = count;
                         counts_here = true;
                     }
-                    "skipped" => {
-                        ignored = count;
+                    "skipped" | "xfailed" => {
+                        ignored = ignored + count;
                         counts_here = true;
                     }
                     _ => {}
@@ -643,7 +643,10 @@ fn looks_like_summary_line(line: &str) -> bool {
 }
 
 fn contains_summary(line: &str) -> bool {
-    (line.contains("passed") || line.contains("failed") || line.contains("error"))
+    (line.contains("passed")
+        || line.contains("failed")
+        || line.contains("skipped")
+        || line.contains("error"))
         && (line.starts_with('=') || line.contains(" in "))
 }
 
@@ -782,9 +785,11 @@ pub async fn run_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut process);
     let child = process
         .spawn()
         .map_err(|err| format!("{} is not available: {err}", command.program))?;
+    let pid = child.id();
     let timeout = if timeout_ms == 0 {
         DEFAULT_TIMEOUT_MS
     } else {
@@ -798,7 +803,12 @@ pub async fn run_command(
     {
         Ok(Ok(output)) => output,
         Ok(Err(err)) => return Err(format!("{} failed: {err}", command.program)),
-        Err(_) => return Err(format!("{} timed out after {timeout} ms", command.label)),
+        Err(_) => {
+            if let Some(pid) = pid {
+                tipple_sandbox::kill_process_group(pid);
+            }
+            return Err(format!("{} timed out after {timeout} ms", command.label));
+        }
     };
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1087,6 +1097,29 @@ mod tests {
     }
 
     #[test]
+    fn counts_skipped_and_xfail_pytest_summaries() {
+        let skipped = parse_pytest(
+            "sss                                          [100%]\n3 skipped in 0.05s\n",
+        );
+        assert_eq!(skipped.passed, Some(0));
+        assert_eq!(skipped.failed, 0);
+        assert_eq!(skipped.ignored, Some(3));
+        assert!(skipped.failures.is_empty());
+
+        let mixed = parse_pytest("1 failed, 2 xfailed, 3 passed, 1 xpassed, 4 skipped in 0.44s\n");
+        assert_eq!(mixed.failed, 1);
+        assert_eq!(mixed.passed, Some(4));
+        assert_eq!(mixed.ignored, Some(6));
+
+        let xfailed_only = parse_pytest(
+            "xx                                           [100%]\n2 xfailed in 0.12s\n",
+        );
+        assert_eq!(xfailed_only.failed, 0);
+        assert_eq!(xfailed_only.passed, Some(0));
+        assert_eq!(xfailed_only.ignored, Some(2));
+    }
+
+    #[test]
     fn parses_go_test_output() {
         let output = "--- FAIL: TestAdd (0.00s)\n    math_test.go:12: got 1 want 2\n--- PASS: TestSub (0.00s)\nFAIL\nexit status 1\nFAIL\texample.com/demo\t0.01s\n";
         let parsed = parse_go_tests(output);
@@ -1122,6 +1155,49 @@ mod tests {
             report["failures"][0]["name"],
             Value::String("beta".to_string())
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_background_children() {
+        let root = temp_dir("timeout");
+        let command = TestCommand {
+            program: "sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "sleep 30 & echo $! > child.pid; wait".to_string(),
+            ],
+            label: "sh".to_string(),
+        };
+        let error = run_command(&command, &root, 1_000).await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        let pid_path = root.join("child.pid");
+        let mut pid = String::new();
+        for _ in 0..50 {
+            if let Ok(text) = std::fs::read_to_string(&pid_path) {
+                if !text.trim().is_empty() {
+                    pid = text.trim().to_string();
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!pid.is_empty(), "background child never wrote its pid");
+        let mut alive = true;
+        for _ in 0..40 {
+            let status = std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            alive = matches!(status, Ok(status) if status.success());
+            if !alive {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive, "background child {pid} survived the timeout");
         let _ = std::fs::remove_dir_all(&root);
     }
 

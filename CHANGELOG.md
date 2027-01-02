@@ -7,6 +7,9 @@ First release of TippleTree, a terminal coding agent.
 Shell allowlist mode now asks for commands that use variable expansion
 (`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
 the entries matched, and it looks through `busybox` applet prefixes.
+`tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
+sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
+`[REDACTED]`, matching what the bundle's own README promises.
 
 - Partial text from a provider stream that fails mid-way is no longer left on
   screen next to the retried answer: the agent emits `StreamReset` before
@@ -16,10 +19,17 @@ the entries matched, and it looks through `busybox` applet prefixes.
   drops the abandoned text.
 - `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
 Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+`tipple notify` now reports a failing `TIPPLETREE_NOTIFY_COMMAND`: the hook's
+non-zero exit (or signal death) is printed to stderr and the command exits 1
+instead of succeeding silently, and the title and body are handed to the hook
+only through `TIPPLETREE_NOTIFY_TITLE`/`TIPPLETREE_NOTIFY_BODY` so a message
+containing shell metacharacters is delivered verbatim.
+
 Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
 hex, octal and short host forms such as `http://2130706433/` or
 `http://127.1/` are recognised as the loopback or private address they resolve
 to and rejected by the private-host guard and by host deny entries.
+- A malformed org or project policy layer is skipped with a `warning: ignoring org policy <path>: <error>` on stderr at runtime instead of failing the session, while the rest of the merged policy still applies; `tipple policy layers` and `tipple policy diff` still report the parse error.
 - File write tools open the checked path with `O_NOFOLLOW` on Unix
   (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
   path check makes the write fail instead of landing outside the workspace.
@@ -139,6 +149,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Non-UTF-8 HTTP response bodies are summarised: a binary body is returned as
+  `[binary body: N bytes; not valid UTF-8]` instead of being decoded into
+  replacement characters in the transcript, while a UTF-8 body truncated in the
+  middle of a character keeps its valid prefix.
 - Sensitive request header values are redacted: a credential sent as
   `Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or `API-Key`
   in `headers` is now replaced with `***` in the response headers, body, and
@@ -200,6 +214,7 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple sessions import` with `--format auto` (the default) recognizes a native Tipple export and restores its cwd, model, title, usage, and cost; previously such a file was read as an OpenAI message list, which rooted the imported session at the current directory and dropped the rest.
 - `tipple sessions export` and `tipple sessions import` with an unknown `--format` now return a usage error (exit 2) instead of exit 1, matching the CLI exit-code convention for an invalid option value.
 - `tipple remote run --target <unknown>` now reports a usage error (exit 2) naming the expected targets instead of treating the invalid option value as a handled failure (exit 1).
 - `tipple container run` with an empty command now exits `2` (bad usage) like `tipple remote run` and the CLI exit-code convention in docs/commands.md, instead of `1`.
@@ -683,6 +698,7 @@ approval gate.
 
 ### TUI
 
+- Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
 - Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
 - Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
@@ -977,5 +993,8 @@ approval gate.
 - Pending approval order: the approval relay now bumps a new approval's `createdAt` past the latest pending one, so `list_pending()` keeps insertion order even when several approvals arrive inside the same millisecond (previously a flaky HashMap order); covered by `pending_approvals_keep_insertion_order_within_one_millisecond`.
 - Archive extraction limits: updater and marketplace `.tar.gz` extraction refuses archives whose inflated size passes 256 MiB instead of unpacking them without a cap; documented in docs/hardening.md.
 - tipple multi now drives a workspace manifest: the run targets every manifest repository (or the ones named by --repo <name>), checks out each repository branch (creating it from workspace.base when missing), and opens the pull request against workspace.base; a repository whose branch cannot be checked out is reported and skipped.
+- Workspace manifest repo names, paths, roles and branches are trimmed on load, so a padded name like  api  now matches --repo api instead of failing to resolve and slipping past the duplicate-name check.
 - The AST file walker (`part/tools/src/ast.rs`) skips symlinks the way the glob, grep and repo walkers already do, so `ast_search` and `ast_edit` no longer read or rewrite files reached through a symlinked directory or file link inside the workspace.
+- tipple multi prints a combined per-repository report table (repository, branch, base, commit, run state, pull request, error) and writes it to the state dir as multi/multi-report.md; --json carries the same branch, base, and commit fields per repository.
 - `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
+- `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.

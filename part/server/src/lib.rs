@@ -54,6 +54,7 @@ pub struct ServeOptions {
     pub jobs: tipple_jobs::JobRegistry,
     pub live: LiveOptions,
     pub on_config_reload: Option<ConfigReloadHandler>,
+    pub task_store: Option<std::path::PathBuf>,
 }
 
 impl ServeOptions {
@@ -75,6 +76,7 @@ impl ServeOptions {
             jobs: tipple_jobs::JobRegistry::from_env(),
             live: LiveOptions::default(),
             on_config_reload: None,
+            task_store: None,
         }
     }
 }
@@ -2882,6 +2884,7 @@ mod tests {
             jobs: tipple_jobs::JobRegistry::new(dir.join("jobs")),
             live: Default::default(),
             on_config_reload: None,
+            task_store: None,
         }
     }
 

@@ -277,13 +277,16 @@ async fn run_hook(
     };
     let read_stdout = read_capped(stdout, MAX_HOOK_OUTPUT_BYTES);
     let read_stderr = read_capped(stderr, MAX_HOOK_OUTPUT_BYTES);
-    let wait = async { child.wait().await };
     let timeout_ms = entry.timeout.max(1);
-    let joined = tokio::time::timeout(Duration::from_millis(timeout_ms), async {
-        let (_, out, err, status) = tokio::join!(writer, read_stdout, read_stderr, wait);
-        (out, err, status)
-    })
-    .await;
+    let joined = {
+        let child = &mut child;
+        tokio::time::timeout(Duration::from_millis(timeout_ms), async {
+            let wait = child.wait();
+            let (_, out, err, status) = tokio::join!(writer, read_stdout, read_stderr, wait);
+            (out, err, status)
+        })
+        .await
+    };
     let (stdout_bytes, stderr_bytes, status) = match joined {
         Ok(((out, _), (err, _), Ok(status))) => (out, err, status),
         Ok((_, _, Err(err))) => {
@@ -296,6 +299,8 @@ async fn run_hook(
             if let Some(pid) = pid {
                 kill_process_group(pid);
             }
+            let _ = child.start_kill();
+            let _ = child.wait().await;
             return Err(HookFailure {
                 message: format!("timed out after {timeout_ms} ms"),
                 fail_closed: true,
@@ -857,6 +862,37 @@ mod tests {
         assert!(outcome.denied.is_none());
         assert_eq!(outcome.reports[0].status, HookStatus::Warning);
         assert_eq!(outcome.warnings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn timed_out_hook_child_is_reaped() {
+        let dir = TempDir::new("timeout-reap");
+        let sandbox = sandbox(&dir);
+        let pid_file = dir.path.join("shell.pid");
+        let command = format!("echo $$ > '{}'; sleep 5", pid_file.display());
+        let engine = HookEngine::new(vec![entry(HookEvent::PreToolUse, "", &command, 100)]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.unwrap_or_default().contains("timed out"));
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("pid file")
+            .trim()
+            .parse()
+            .expect("pid");
+        #[cfg(target_os = "linux")]
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "timed out hook child {pid} was not reaped"
+        );
+        #[cfg(not(target_os = "linux"))]
+        let _ = pid;
     }
 
     #[tokio::test]
