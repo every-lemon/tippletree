@@ -1487,7 +1487,7 @@ impl Server {
         let cancel = Cancellation::new();
         let (events, handle) = agent.run_in_background(messages, cancel.clone());
         let request_id = self.pending_request_id.clone().unwrap_or(Value::Null);
-        self.publish_live(&session_id);
+        let publish_id = session_id.clone();
         self.active = Some(ActiveTurn {
             session_id,
             request_id,
@@ -1495,6 +1495,7 @@ impl Server {
             events,
             handle,
         });
+        self.publish_live(&publish_id);
         RequestOutcome::Deferred
     }
 
@@ -3705,6 +3706,46 @@ mod tests {
             prompt_response.unwrap()["result"]["stopReason"],
             "cancelled"
         );
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn prompt_publishes_running_status_to_the_live_registry() {
+        let dir = temp_dir("live-running");
+        let provider: Arc<dyn Provider> = Arc::new(HangingProvider);
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        let _ = client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "input": "wait"}
+            }))
+            .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let entry = crate::live::get(&session_id).expect("live session published");
+        assert_eq!(entry.status, "running");
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "session/cancel",
+                "params": {"sessionId": session_id}
+            }))
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        crate::live::remove(&session_id);
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);
