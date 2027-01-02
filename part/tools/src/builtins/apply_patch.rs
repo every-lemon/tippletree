@@ -173,6 +173,26 @@ pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
     if files.is_empty() {
         return Err("patch contains no file sections".to_string());
     }
+    let mut seen: Vec<&str> = Vec::new();
+    for file in &files {
+        let mut paths: Vec<&str> = Vec::new();
+        for path in [file.old_path.as_deref(), file.new_path.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        for path in paths {
+            if seen.contains(&path) {
+                return Err(format!(
+                    "patch has more than one section for {path}; apply separate patches in order"
+                ));
+            }
+            seen.push(path);
+        }
+    }
     Ok(files)
 }
 
@@ -618,6 +638,25 @@ mod tests {
             }
             other => panic!("unexpected result: {other:?}"),
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rejects_a_patch_with_two_sections_for_the_same_file() {
+        let dir = temp_dir("duplicate-section");
+        fs::write(dir.join("f.txt"), "one\n").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,1 @@\n-one\n+two\n--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,1 @@\n-one\n+three\n";
+        let error = tool.execute(json!({"patch": patch}), &ctx).await;
+        match error {
+            Err(ToolError::InvalidArgs(message)) => {
+                assert!(message.contains("more than one section"), "{message}");
+                assert!(message.contains("f.txt"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), "one\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

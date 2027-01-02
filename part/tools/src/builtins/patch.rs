@@ -672,4 +672,24 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn rejects_a_patch_that_targets_one_file_twice() {
+        let dir = temp_dir("duplicate-section");
+        fs::write(dir.join("f.txt"), "one\n").unwrap();
+        let patch = "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,1 @@\n-one\n+two\n--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,1 @@\n-one\n+three\n";
+        let ctx = ToolContext::new(&dir);
+        let error = PatchTool
+            .execute(json!({"patch": patch, "apply": true}), &ctx)
+            .await;
+        match error {
+            Err(ToolError::InvalidArgs(message)) => {
+                assert!(message.contains("more than one section"), "{message}");
+                assert!(message.contains("f.txt"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(dir.join("f.txt")).unwrap(), "one\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
