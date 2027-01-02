@@ -8934,6 +8934,8 @@ fn usage_totals_json(totals: &tipple_tui::usage::UsageTotalsView) -> serde_json:
         "cost_usd": totals.cost_micros as f64 / 1_000_000.0,
         "input_tokens": totals.input_tokens,
         "output_tokens": totals.output_tokens,
+        "cache_creation_input_tokens": totals.cache_creation_input_tokens,
+        "cache_read_input_tokens": totals.cache_read_input_tokens,
         "requests": totals.requests,
     })
 }
@@ -8958,6 +8960,8 @@ pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde
                 "cost_usd": day.totals.cost_micros as f64 / 1_000_000.0,
                 "input_tokens": day.totals.input_tokens,
                 "output_tokens": day.totals.output_tokens,
+                "cache_creation_input_tokens": day.totals.cache_creation_input_tokens,
+                "cache_read_input_tokens": day.totals.cache_read_input_tokens,
                 "requests": day.totals.requests,
             })
         })
@@ -12290,6 +12294,8 @@ mod tests {
             cost_micros: 1_250_000,
             input_tokens: 100,
             output_tokens: 50,
+            cache_creation_input_tokens: 30,
+            cache_read_input_tokens: 60,
             requests: 3,
         };
         let view = UsageView {
@@ -12298,6 +12304,8 @@ mod tests {
                 cost_micros: 1_000_000,
                 input_tokens: 80,
                 output_tokens: 40,
+                cache_creation_input_tokens: 20,
+                cache_read_input_tokens: 40,
                 requests: 2,
             },
             last_days: vec![UsageDayView {
@@ -12306,6 +12314,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 20,
+                    cache_read_input_tokens: 40,
                     requests: 2,
                 },
             }],
@@ -12317,6 +12327,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 2,
                 },
                 turns: vec![tipple_tui::usage::UsageTurnView {
@@ -12343,6 +12355,14 @@ mod tests {
         assert_eq!(json["today"]["requests"], 2);
         assert_eq!(json["last_days"][0]["day"], "2027-01-01");
         assert_eq!(json["by_model"]["demo-model"]["input_tokens"], 100);
+        assert_eq!(json["total"]["cache_creation_input_tokens"], 30);
+        assert_eq!(json["total"]["cache_read_input_tokens"], 60);
+        assert_eq!(json["today"]["cache_creation_input_tokens"], 20);
+        assert_eq!(json["last_days"][0]["cache_read_input_tokens"], 40);
+        assert_eq!(
+            json["by_model"]["demo-model"]["cache_read_input_tokens"],
+            60
+        );
         assert_eq!(json["by_provider"]["demo"]["requests"], 3);
         assert_eq!(json["session"]["session"], "s-1");
         assert_eq!(json["session"]["cost_usd"], 1.0);
