@@ -785,9 +785,11 @@ pub async fn run_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut process);
     let child = process
         .spawn()
         .map_err(|err| format!("{} is not available: {err}", command.program))?;
+    let pid = child.id();
     let timeout = if timeout_ms == 0 {
         DEFAULT_TIMEOUT_MS
     } else {
@@ -801,7 +803,12 @@ pub async fn run_command(
     {
         Ok(Ok(output)) => output,
         Ok(Err(err)) => return Err(format!("{} failed: {err}", command.program)),
-        Err(_) => return Err(format!("{} timed out after {timeout} ms", command.label)),
+        Err(_) => {
+            if let Some(pid) = pid {
+                tipple_sandbox::kill_process_group(pid);
+            }
+            return Err(format!("{} timed out after {timeout} ms", command.label));
+        }
     };
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1148,6 +1155,49 @@ mod tests {
             report["failures"][0]["name"],
             Value::String("beta".to_string())
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_background_children() {
+        let root = temp_dir("timeout");
+        let command = TestCommand {
+            program: "sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "sleep 30 & echo $! > child.pid; wait".to_string(),
+            ],
+            label: "sh".to_string(),
+        };
+        let error = run_command(&command, &root, 1_000).await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        let pid_path = root.join("child.pid");
+        let mut pid = String::new();
+        for _ in 0..50 {
+            if let Ok(text) = std::fs::read_to_string(&pid_path) {
+                if !text.trim().is_empty() {
+                    pid = text.trim().to_string();
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!pid.is_empty(), "background child never wrote its pid");
+        let mut alive = true;
+        for _ in 0..40 {
+            let status = std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            alive = matches!(status, Ok(status) if status.success());
+            if !alive {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive, "background child {pid} survived the timeout");
         let _ = std::fs::remove_dir_all(&root);
     }
 

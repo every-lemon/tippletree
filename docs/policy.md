@@ -270,6 +270,12 @@ tipple policy diff
 
 Both take `--cwd <dir>` (to pick a different project root for
 `.tippletree/policy.toml`) and `--json`. Neither writes anything. A malformed
-org or project document is reported as an error instead of being silently
-skipped, and `tipple policy check <action> <target>` evaluates against the same
-merged rule set, as does the sandbox that gates every tool call.
+org or project document is reported as an error by these two commands instead
+of being silently skipped, and `tipple policy check <action> <target>`
+evaluates against the same merged rule set, as does the sandbox that gates
+every tool call.
+
+At runtime a layer that does not parse never blocks the session: the sandbox
+skips it and prints `warning: ignoring org policy <path>: <error>` (or
+`ignoring project policy`) on stderr, so the rest of the merged policy still
+applies while the broken file is visible.

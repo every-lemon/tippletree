@@ -1751,7 +1751,7 @@ the pull requests linked to one another.
 | --- | --- |
 | `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
-| `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
+| `--json` | emit per-repository outcomes (`repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error`) |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
 | `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
 
@@ -1773,6 +1773,14 @@ by name. Before the prompt runs, each repository checks out its manifest
 branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository
 whose branch cannot be checked out is reported and skipped.
+
+After the run tipple multi prints one combined report table: repository,
+manifest branch, base branch, the short commit each repository ended on,
+the run state, the pull request URL, and any error. The same table is written
+to the state dir at multi/multi-report.md (usually
+~/.local/state/tippletree/multi/multi-report.md), and the printed output ends
+with a report: line naming that file; --json keeps the per-repository array
+with the same fields.
 
 ### Workspace manifest
 
@@ -2065,6 +2073,7 @@ recorded in `installed.json`.
 | `tipple plugins disable <name>` | Keep the files but stop contributing skills, hooks, and WASM tools |
 | `tipple plugins remove <name>` | Delete the plugin folder and its record |
 | `tipple plugins search [query] [--index <src>] [--json]` | Search the marketplace index over names, descriptions, authors, and tags |
+| `tipple plugins verify [--index <src>] [--public-key <hex>] [--json]` | Verify the marketplace index Ed25519 signatures (index-level or per-entry) against the configured or given public key |
 | `tipple plugins install <name> [--index <src>] [--force] [--json]` | Install a marketplace entry after verifying its archive sha256 and manifest |
 | `tipple plugins update [name] [--index <src>] [--json]` | Reinstall installed plugins whose index entry has a newer version |
 | `tipple plugins validate <dir> [--json]` | Check a plugin directory before publishing: manifest, skills directory, hook scripts, WASM modules |

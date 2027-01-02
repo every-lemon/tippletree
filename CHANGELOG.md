@@ -8,6 +8,9 @@ First release of TippleTree, a terminal coding agent.
   surveyed: a failing `tipple --help`, an empty command listing, or every
   command being skipped now exits 2 instead of `checked 0 commands, 0
   mismatches`, and a fixture test covers those paths in CI.
+`tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
+sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
+`[REDACTED]`, matching what the bundle's own README promises.
 
 - Partial text from a provider stream that fails mid-way is no longer left on
   screen next to the retried answer: the agent emits `StreamReset` before
@@ -27,6 +30,7 @@ Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
 hex, octal and short host forms such as `http://2130706433/` or
 `http://127.1/` are recognised as the loopback or private address they resolve
 to and rejected by the private-host guard and by host deny entries.
+- A malformed org or project policy layer is skipped with a `warning: ignoring org policy <path>: <error>` on stderr at runtime instead of failing the session, while the rest of the merged policy still applies; `tipple policy layers` and `tipple policy diff` still report the parse error.
 - File write tools open the checked path with `O_NOFOLLOW` on Unix
   (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
   path check makes the write fail instead of landing outside the workspace.
@@ -992,5 +996,6 @@ approval gate.
 - tipple multi now drives a workspace manifest: the run targets every manifest repository (or the ones named by --repo <name>), checks out each repository branch (creating it from workspace.base when missing), and opens the pull request against workspace.base; a repository whose branch cannot be checked out is reported and skipped.
 - Workspace manifest repo names, paths, roles and branches are trimmed on load, so a padded name like  api  now matches --repo api instead of failing to resolve and slipping past the duplicate-name check.
 - The AST file walker (`part/tools/src/ast.rs`) skips symlinks the way the glob, grep and repo walkers already do, so `ast_search` and `ast_edit` no longer read or rewrite files reached through a symlinked directory or file link inside the workspace.
+- tipple multi prints a combined per-repository report table (repository, branch, base, commit, run state, pull request, error) and writes it to the state dir as multi/multi-report.md; --json carries the same branch, base, and commit fields per repository.
 - `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
