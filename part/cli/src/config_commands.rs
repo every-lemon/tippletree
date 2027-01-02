@@ -458,6 +458,25 @@ pub fn validate_config(
         }
     }
 
+    if config.subagents.max_turns == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.max_turns",
+            "max turns must be at least 1",
+        ));
+    }
+    if config.subagents.max_parallel == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.max_parallel",
+            "max parallel subagents must be at least 1",
+        ));
+    }
+    if config.subagents.timeout_secs == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.timeout_secs",
+            "subagent timeout must be at least 1 second",
+        ));
+    }
+
     if config.ci_watch.enabled && config.ci_watch.poll_interval_secs == 0 {
         issues.push(ConfigIssue::error(
             "ci_watch.poll_interval_secs",
@@ -2162,6 +2181,29 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_subagent_limits() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key.starts_with("subagents."))
+        );
+
+        config.subagents.max_turns = 0;
+        config.subagents.max_parallel = 0;
+        config.subagents.timeout_secs = 0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("error: subagents.max_turns"), "{joined}");
+        assert!(joined.contains("error: subagents.max_parallel"), "{joined}");
+        assert!(joined.contains("error: subagents.timeout_secs"), "{joined}");
     }
 
     #[test]
