@@ -45,6 +45,7 @@ pub mod team_commands;
 pub mod telemetry_commands;
 pub mod test_commands;
 pub mod testgen_commands;
+pub mod todo_commands;
 pub mod tools_commands;
 pub mod watch_commands;
 pub mod workspace_commands;
@@ -361,6 +362,17 @@ pub struct RecordLastArgs {
     pub cwd: Option<String>,
     #[arg(last = true, help = "Failed command and its arguments, after --")]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TodoArgs {
+    #[arg(
+        long,
+        help = "Session id to read the todo list from (defaults to the most recent session)"
+    )]
+    pub session: Option<String>,
+    #[arg(long, help = "Print the dependency graph as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -2529,6 +2541,8 @@ pub enum Command {
     Review(ReviewArgs),
     #[command(about = "Show the repository review checklist from .tipple/review.md")]
     Checklist(ChecklistArgs),
+    #[command(about = "Show a session's todo dependency graph with its ready and blocked tasks")]
+    Todo(TodoArgs),
     #[command(about = "Inspect databases, run read-only queries, and draft migrations")]
     Db(DbArgs),
     #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
@@ -10197,6 +10211,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Todo(args)) => todo_commands::todo_command(args),
         Some(Command::Checklist(args)) => checklist_commands::checklist_command(args),
         Some(Command::Db(args)) => db_commands::db_command(args),
         Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
