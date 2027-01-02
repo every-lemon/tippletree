@@ -278,6 +278,7 @@ enum PlannedFile {
         resolved: PathBuf,
         label: String,
         content: String,
+        overwritten: Option<Vec<u8>>,
     },
     Delete {
         resolved: PathBuf,
@@ -298,11 +299,18 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<Planned
     match (&file.old_path, &file.new_path) {
         (None, Some(new_path)) => {
             let resolved = ctx.check_path(new_path, PathMode::Write)?;
+            let overwritten = tipple_sandbox::read_file_no_follow(&resolved).ok();
+            if overwritten.is_some() && !force {
+                return Err(ToolError::Other(format!(
+                    "{new_path}: file already exists (add target)"
+                )));
+            }
             let content = apply_hunks("", &file.hunks, true).map_err(ToolError::InvalidArgs)?;
             Ok(PlannedFile::Add {
                 resolved,
                 label: new_path.clone(),
                 content,
+                overwritten,
             })
         }
         (Some(old_path), None) => {
@@ -398,6 +406,7 @@ fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, St
             resolved,
             label,
             content,
+            ..
         } => {
             create_parent_directory(resolved.parent())?;
             tipple_sandbox::write_file_no_follow(resolved, content.as_bytes())
@@ -447,10 +456,23 @@ fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, St
 fn rollback_planned(applied: &[&PlannedFile], ctx: &ToolContext) {
     for item in applied.iter().rev() {
         match item {
-            PlannedFile::Add { resolved, .. } => {
-                let _ = fs::remove_file(resolved);
-                ctx.forget_content(resolved);
-            }
+            PlannedFile::Add {
+                resolved,
+                overwritten,
+                ..
+            } => match overwritten {
+                Some(previous) => {
+                    let _ = tipple_sandbox::write_file_no_follow(resolved, previous.as_slice());
+                    match std::str::from_utf8(previous) {
+                        Ok(text) => ctx.record_content(resolved, text),
+                        Err(_) => ctx.forget_content(resolved),
+                    }
+                }
+                None => {
+                    let _ = fs::remove_file(resolved);
+                    ctx.forget_content(resolved);
+                }
+            },
             PlannedFile::Delete {
                 resolved, original, ..
             } => {
@@ -930,6 +952,57 @@ mod tests {
             .unwrap();
         assert!(!forced.is_error);
         assert_eq!(fs::read_to_string(&file).unwrap(), "changed\nworld\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn adding_over_an_existing_file_is_refused_without_force() {
+        let dir = temp_dir("add-existing");
+        fs::write(dir.join("existing.txt"), "keep me\n").unwrap();
+        let patch = "--- /dev/null\n+++ b/existing.txt\n@@ -0,0 +1,1 @@\n+new line\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool.execute(json!({"patch": patch}), &ctx).await;
+        match error {
+            Err(ToolError::Other(message)) => {
+                assert!(message.contains("existing.txt"), "{message}");
+                assert!(message.contains("already exists (add target)"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("existing.txt")).unwrap(),
+            "keep me\n"
+        );
+        let forced = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!forced.is_error, "{}", forced.content);
+        assert_eq!(
+            fs::read_to_string(dir.join("existing.txt")).unwrap(),
+            "new line\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_later_section_restores_an_overwritten_add_target() {
+        let dir = temp_dir("add-rollback");
+        fs::write(dir.join("existing.txt"), "keep me\n").unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- /dev/null\n+++ b/existing.txt\n@@ -0,0 +1,1 @@\n+new line\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Is a directory"), "{error}");
+        assert_eq!(
+            fs::read_to_string(dir.join("existing.txt")).unwrap(),
+            "keep me\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
