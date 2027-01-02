@@ -40,6 +40,25 @@ fn canonical_string(path: &PathBuf) -> String {
         .into_owned()
 }
 
+fn workspace_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut resolved: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        if !resolved.contains(&canonical) {
+            resolved.push(canonical);
+        }
+    }
+    resolved
+        .iter()
+        .filter(|candidate| {
+            !resolved
+                .iter()
+                .any(|other| other != *candidate && candidate.starts_with(other))
+        })
+        .cloned()
+        .collect()
+}
+
 fn same_workspace(session_cwd: &str, workspace: &str) -> bool {
     if session_cwd == workspace {
         return true;
@@ -144,7 +163,7 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
     let (summaries, usage_by_session, session_rows) =
         collect_sessions(options.session_limit, options.days);
     let mut reports = Vec::new();
-    for path in paths {
+    for path in &workspace_paths(paths) {
         let workspace = canonical_string(path);
         let mut report = health::collect(path, &health_options).await;
         let matching: Vec<&SessionSummary> = summaries
@@ -581,6 +600,31 @@ mod tests {
         let (_, _, all_rows) = collect_sessions_from(&store, &ledger, 10, 30, now_ms);
         assert_eq!(all_rows.len(), 2);
         assert_eq!(all_rows[1]["cost_usd"], rows[1]["cost_usd"]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn duplicate_and_nested_workspaces_are_collapsed() {
+        let root = fixture_root("workspaces");
+        let nested = root.join("sessions");
+        let single = workspace_paths(&[root.clone(), root.clone()]);
+        assert_eq!(
+            single.len(),
+            1,
+            "the same workspace given twice is reported once"
+        );
+        assert_eq!(single[0], std::fs::canonicalize(&root).unwrap());
+        let nested_first = workspace_paths(&[nested.clone(), root.clone()]);
+        assert_eq!(
+            nested_first,
+            vec![std::fs::canonicalize(&root).unwrap()],
+            "a nested workspace is already covered by its parent"
+        );
+        let both_siblings = workspace_paths(&[
+            root.join("sessions"),
+            root.join("sessions").join("..").join("sessions"),
+        ]);
+        assert_eq!(both_siblings.len(), 1);
         std::fs::remove_dir_all(&root).ok();
     }
 
