@@ -290,6 +290,19 @@ pub fn validate_config(
                 "concurrency limit must be at least 1, got 0",
             ));
         }
+        if let Some(base_url) = provider
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if let Err(err) = tipple_provider::validate_base_url(base_url) {
+                issues.push(ConfigIssue::error(
+                    format!("providers.{name}.base_url"),
+                    err,
+                ));
+            }
+        }
     }
 
     for name in config.providers.keys() {
@@ -432,6 +445,42 @@ pub fn validate_config(
             issues.push(ConfigIssue::error(
                 format!("tools.diagnostics.entries[{index}].command"),
                 "diagnostics entry is missing a command",
+            ));
+        }
+    }
+
+    for (name, server) in &config.mcp.servers {
+        if name.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                "mcp.servers",
+                "MCP server name must not be empty",
+            ));
+            continue;
+        }
+        let key = format!("mcp.servers.{name}");
+        if server.is_http() {
+            let url = server.url.trim();
+            if url.is_empty() {
+                issues.push(ConfigIssue::error(
+                    format!("{key}.url"),
+                    "http MCP server needs a url",
+                ));
+            } else if !url.starts_with("http://") && !url.starts_with("https://") {
+                issues.push(ConfigIssue::error(
+                    format!("{key}.url"),
+                    format!("MCP server url must start with http:// or https://, got `{url}`"),
+                ));
+            }
+        } else if server.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "MCP server needs a command or a url",
+            ));
+        }
+        if server.timeout_ms == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("{key}.timeout_ms"),
+                "timeout must be greater than 0",
             ));
         }
     }
@@ -1742,6 +1791,41 @@ mod tests {
     }
 
     #[test]
+    fn validation_rejects_invalid_provider_base_urls() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "openai".to_string(),
+            tipple_config::ProviderConfig {
+                base_url: Some("not a url".to_string()),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: providers.openai.base_url: invalid base_url"),
+            "{joined}"
+        );
+        config.providers.get_mut("openai").unwrap().base_url =
+            Some("http://localhost:11434/v1".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .all(|issue| issue.key != "providers.openai.base_url"));
+        config.providers.get_mut("openai").unwrap().base_url =
+            Some("ftp://example.com".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.key == "providers.openai.base_url"
+                && issue.message.contains("http or https")));
+    }
+
+    #[test]
     fn validation_checks_secret_manager_settings() {
         let mut config = Config::default();
         config.secrets.provider = "vault".to_string();
@@ -1762,6 +1846,69 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_mcp_server_endpoints() {
+        let mut config = Config::default();
+        config
+            .mcp
+            .servers
+            .insert("empty".to_string(), McpServerConfig::default());
+        config.mcp.servers.insert(
+            "http-no-url".to_string(),
+            McpServerConfig {
+                transport: "http".to_string(),
+                ..Default::default()
+            },
+        );
+        config.mcp.servers.insert(
+            "bad-url".to_string(),
+            McpServerConfig {
+                transport: "http".to_string(),
+                url: "ftp://example.test".to_string(),
+                ..Default::default()
+            },
+        );
+        config.mcp.servers.insert(
+            "zero-timeout".to_string(),
+            McpServerConfig {
+                command: "npx".to_string(),
+                timeout_ms: Some(0),
+                ..Default::default()
+            },
+        );
+        config.mcp.servers.insert(
+            "good".to_string(),
+            McpServerConfig {
+                command: "gh".to_string(),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined
+                .contains("error: mcp.servers.empty.command: MCP server needs a command or a url"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: mcp.servers.http-no-url.url: http MCP server needs a url"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: mcp.servers.bad-url.url: MCP server url must start with"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: mcp.servers.zero-timeout.timeout_ms:"),
+            "{joined}"
+        );
+        assert!(!joined.contains("mcp.servers.good"), "{joined}");
     }
 
     #[test]

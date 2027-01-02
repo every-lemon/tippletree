@@ -1659,6 +1659,8 @@ Read the tool-call audit log
 | `--tail <TAIL>` | Maximum entries to show | `20` |
 | `--json` | Emit raw entries as JSON |  |
 | `--tool <TOOL>` | Only show entries for one tool |  |
+| `--verify` | Check the hash chain and report broken records |  |
+| `--export <EXPORT>` | Write the chained log as JSONL to a file, or - for stdout |  |
 
 ## `tipple watch`
 
