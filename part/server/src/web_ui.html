@@ -299,6 +299,9 @@ button { cursor: pointer; }
 .modal h2 { margin: 0 0 6px; font-size: 16px; }
 .modal pre { background: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.modal .batch-item { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.modal .batch-item:first-of-type { border-top: none; margin-top: 0; padding-top: 0; }
+.modal .active-choice { border-color: var(--green-bright); background: #16543B; }
 .danger { border-color: #6B3034; background: var(--red-bg); color: #F1C9C9; }
 
 .statusbar {
@@ -451,6 +454,7 @@ button { cursor: pointer; }
     panel: "changes",
     diff: null,
     pendingPermission: null,
+    pendingBatch: null,
     approvalPhone: new Map(),
     pendingReviews: new Map(),
     initialized: false,
@@ -820,7 +824,7 @@ button { cursor: pointer; }
     pre.textContent = JSON.stringify(params.input || {}, null, 2);
     card.appendChild(pre);
     const phone = el("p", "session-meta", "");
-    phone.id = "approvalPhone";
+    phone.id = "approvalPhone-" + id;
     card.appendChild(phone);
     renderApprovalPhone(id);
     const actions = el("div", "modal-actions");
@@ -856,9 +860,8 @@ button { cursor: pointer; }
   }
 
   function renderApprovalPhone(requestId) {
-    const node = $("approvalPhone");
+    const node = document.getElementById("approvalPhone-" + requestId);
     if (!node) return;
-    if (!state.pendingPermission || String(state.pendingPermission.id) !== String(requestId)) return;
     const info = state.approvalPhone.get(String(requestId));
     clear(node);
     if (!info) return;
@@ -876,9 +879,94 @@ button { cursor: pointer; }
     }
   }
 
+  function showBatchPermission(request) {
+    const params = request.params || {};
+    const id = params.requestId || request.id;
+    const items = Array.isArray(params.requests) ? params.requests : [];
+    if (!items.length) return;
+    state.pendingBatch = { id, items, decisions: {} };
+    renderBatchPermission();
+  }
+
+  function batchRequestId(item, index) {
+    return String(item.requestId || item.id || index);
+  }
+
+  function renderBatchPermission() {
+    const batch = state.pendingBatch;
+    if (!batch) return;
+    const card = $("modalCard");
+    clear(card);
+    card.appendChild(el("h2", "", "Approve " + batch.items.length + " tool calls"));
+    card.appendChild(el("p", "", "TippleTree wants to run these tools together. Choose once, always for this server session, or deny for each."));
+    batch.items.forEach((item, index) => {
+      const requestId = batchRequestId(item, index);
+      const section = el("div", "batch-item");
+      section.appendChild(el("p", "session-meta", (item.tool || "tool") + " · " + requestId));
+      const pre = el("pre", "");
+      pre.textContent = JSON.stringify(item.input || {}, null, 2);
+      section.appendChild(pre);
+      const phone = el("p", "session-meta", "");
+      phone.id = "approvalPhone-" + requestId;
+      section.appendChild(phone);
+      const actions = el("div", "modal-actions");
+      [
+        ["deny", "Deny", "ghost danger"],
+        ["allow_once", "Approve once", "primary"],
+        ["always", "Always allow", "ghost"]
+      ].forEach(([value, label, className]) => {
+        const button = el("button", className + (batch.decisions[requestId] === value ? " active-choice" : ""), label);
+        button.type = "button";
+        if (className === "primary") button.style.width = "auto";
+        button.addEventListener("click", () => {
+          batch.decisions[requestId] = value;
+          renderBatchPermission();
+        });
+        actions.appendChild(button);
+      });
+      section.appendChild(actions);
+      card.appendChild(section);
+    });
+    const footer = el("div", "modal-actions");
+    const undecided = batch.items.filter((item, index) => !batch.decisions[batchRequestId(item, index)]).length;
+    const submit = el("button", "primary", undecided ? "Apply decisions (" + undecided + " denied)" : "Apply decisions");
+    submit.type = "button";
+    submit.style.width = "auto";
+    submit.addEventListener("click", respondBatchPermission);
+    footer.appendChild(submit);
+    card.appendChild(footer);
+    $("modalBackdrop").classList.remove("hidden");
+    batch.items.forEach((item, index) => renderApprovalPhone(batchRequestId(item, index)));
+  }
+
+  async function respondBatchPermission() {
+    const batch = state.pendingBatch;
+    if (!batch) return;
+    const decisions = {};
+    batch.items.forEach((item, index) => {
+      const requestId = batchRequestId(item, index);
+      decisions[requestId] = batch.decisions[requestId] || "deny";
+    });
+    try {
+      await api("/api/permission", {
+        method: "POST",
+        body: JSON.stringify({ id: batch.id, result: { decisions } })
+      });
+      closeModal();
+    } catch (error) {
+      addMessage("error", "Permission response failed: " + error.message);
+    }
+  }
+
   function closeModal() {
     if (state.pendingPermission) {
       state.approvalPhone.delete(String(state.pendingPermission.id));
+    }
+    if (state.pendingBatch) {
+      state.pendingBatch.items.forEach((item, index) => {
+        state.approvalPhone.delete(batchRequestId(item, index));
+      });
+      state.pendingBatch = null;
     }
     $("modalBackdrop").classList.add("hidden");
     state.pendingPermission = null;
@@ -1135,6 +1223,9 @@ button { cursor: pointer; }
       case "permission/request":
         showPermission(message);
         break;
+      case "permission/batchRequest":
+        showBatchPermission(message);
+        break;
       case "approval/pending": {
         state.approvalPhone.set(String(params.requestId), {
           approvalId: params.approvalId,
@@ -1160,6 +1251,19 @@ button { cursor: pointer; }
         if (state.pendingPermission && String(state.pendingPermission.id) === key) {
           closeModal();
           addMessage("system", "Approval answered from " + (params.source || "web") + ": " + (params.decision || "deny"));
+        }
+        if (state.pendingBatch) {
+          const batch = state.pendingBatch;
+          const index = batch.items.findIndex((item, position) => batchRequestId(item, position) === key);
+          if (index >= 0) {
+            batch.items.splice(index, 1);
+            if (!batch.items.length) {
+              closeModal();
+              addMessage("system", "Batch approval answered from " + (params.source || "web"));
+            } else {
+              renderBatchPermission();
+            }
+          }
         }
         break;
       }
@@ -1331,14 +1435,14 @@ button { cursor: pointer; }
   });
   $("helpToggle").addEventListener("click", showHelp);
   $("modalBackdrop").addEventListener("click", (event) => {
-    if (event.target === $("modalBackdrop") && state.pendingPermission) return;
+    if (event.target === $("modalBackdrop") && (state.pendingPermission || state.pendingBatch)) return;
     if (event.target === $("modalBackdrop")) closeModal();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       if ($("modalBackdrop").classList.contains("hidden")) {
         $("appView").classList.add("no-insight");
-      } else if (!state.pendingPermission) {
+      } else if (!state.pendingPermission && !state.pendingBatch) {
         closeModal();
       }
     }
