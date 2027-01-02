@@ -4,6 +4,8 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
+Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
 hex, octal and short host forms such as `http://2130706433/` or
 `http://127.1/` are recognised as the loopback or private address they resolve
