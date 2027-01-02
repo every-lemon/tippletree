@@ -1332,7 +1332,7 @@ mod tests {
             &json!({"url": "https://example.org/data"}),
             &root,
         );
-        assert!(unmatched.is_none(), "{unmatched:?}");
+        assert!(unmatched.unwrap().decision.is_none());
     }
 
     #[test]
