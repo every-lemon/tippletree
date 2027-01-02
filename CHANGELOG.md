@@ -4,7 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
-- `tipple multi` now drives a workspace manifest: the run targets every manifest repository (or the ones named by `--repo <name>`), checks out each repository's manifest branch (creating it from `workspace.base` when missing), and opens the pull request against `workspace.base`; a repository whose branch cannot be checked out is reported and skipped.
+- Dashboard HTML escapes everything it renders from a report: a dependency
+  lockfile path or a coverage tool name containing `<`, `>` or `&` is written
+  as escaped text instead of markup, so a repository path can no longer inject
+  HTML into `tipple dashboard serve` or `tipple health --html`.
 The tool-call audit log is now hash-chained: each entry carries the previous
 entry's hash and its own SHA-256 over the entry fields, so a rewritten or
 deleted line is detected. `tipple audit-log` reports the first broken line and
@@ -915,3 +918,4 @@ approval gate.
 - Replay fixture drain: `tipple replay` and the replay test helper no longer wait for the event channel to close, which never happened because the loop registers subagent tools that hold a sender clone for as long as the agent lives; queued events are drained instead, so the replay CLI and its tests finish instead of hanging.
 - Pending approval order: the approval relay now bumps a new approval's `createdAt` past the latest pending one, so `list_pending()` keeps insertion order even when several approvals arrive inside the same millisecond (previously a flaky HashMap order); covered by `pending_approvals_keep_insertion_order_within_one_millisecond`.
 - Archive extraction limits: updater and marketplace `.tar.gz` extraction refuses archives whose inflated size passes 256 MiB instead of unpacking them without a cap; documented in docs/hardening.md.
+- tipple multi now drives a workspace manifest: the run targets every manifest repository (or the ones named by --repo <name>), checks out each repository branch (creating it from workspace.base when missing), and opens the pull request against workspace.base; a repository whose branch cannot be checked out is reported and skipped.
