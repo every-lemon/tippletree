@@ -57,6 +57,8 @@ jobs:
         run: bash scripts/test-release-workflow.sh
       - name: Exit code survey fixture test
         run: bash scripts/test-exit-codes.sh
+      - name: Package version fixture test
+        run: bash scripts/test-package-version.sh
       - name: Compatibility matrix check
         run: python3 scripts/test-compatibility.py
       - name: Build docs site

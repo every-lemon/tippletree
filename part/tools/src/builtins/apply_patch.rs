@@ -241,12 +241,13 @@ pub(crate) fn apply_hunks(
         };
         let start = position.ok_or_else(|| "hunk context not found".to_string())?;
         let ends_at_eof = start + expected.len() == lines.len();
+        let keeps_last_line = !replacement.is_empty();
         delta += replacement.len() as i64 - expected.len() as i64;
         lines.splice(start..start + expected.len(), replacement);
-        if hunk.no_trailing_newline {
+        if ends_at_eof {
+            had_trailing = !hunk.no_trailing_newline && keeps_last_line;
+        } else if hunk.no_trailing_newline {
             had_trailing = false;
-        } else if ends_at_eof && matches!(hunk.lines.last(), Some(HunkLine::Add(_))) {
-            had_trailing = true;
         }
     }
     let mut result = lines.join(ending);
@@ -515,6 +516,36 @@ mod tests {
         let patch = parse_patch("--- a/f.txt\n+++ b/f.txt\n@@ -9,0 +10,1 @@\n+X\n").unwrap();
         let error = apply_hunks("a\nb\n", &patch[0].hunks, false).unwrap_err();
         assert!(error.contains("hunk context not found"), "{error}");
+    }
+
+    #[test]
+    fn removing_the_no_newline_marker_adds_the_trailing_newline() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n",
+        )
+        .unwrap();
+        let updated = apply_hunks("a\nb", &patch[0].hunks, false).unwrap();
+        assert_eq!(updated, "a\nb\n");
+    }
+
+    #[test]
+    fn adding_the_no_newline_marker_drops_the_trailing_newline() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n",
+        )
+        .unwrap();
+        let updated = apply_hunks("a\nb\n", &patch[0].hunks, false).unwrap();
+        assert_eq!(updated, "a\nb");
+    }
+
+    #[test]
+    fn dropping_the_unterminated_last_line_keeps_the_previous_line_terminated() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,1 @@\n a\n-b\n\\ No newline at end of file\n",
+        )
+        .unwrap();
+        let updated = apply_hunks("a\nb", &patch[0].hunks, false).unwrap();
+        assert_eq!(updated, "a\n");
     }
 
     #[test]
