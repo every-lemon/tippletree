@@ -456,51 +456,8 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod perf_cli_contract_tests {
     use super::*;
-
-    fn run(filter: Option<&str>, threshold: f64) -> Output {
-        perf_command(PerfArgs {
-            action: Some(PerfAction::Run {
-                iterations: 1,
-                filter: filter.map(str::to_string),
-                baseline: "main".to_string(),
-                save_baseline: None,
-                threshold,
-                json: false,
-            }),
-        })
-    }
-
-    #[test]
-    fn run_rejects_negative_and_non_finite_thresholds() {
-        for threshold in [-1.0, f64::NAN, f64::INFINITY] {
-            let output = run(None, threshold);
-            assert_eq!(output.code, 2);
-            assert!(output.stdout.is_empty());
-            assert!(
-                output
-                    .stderr
-                    .contains("--threshold must be a non-negative number"),
-                "{}",
-                output.stderr
-            );
-        }
-    }
-
-    #[test]
-    fn run_reports_an_unknown_filter_with_exit_one() {
-        let output = run(Some("no-such-workload-name"), 10.0);
-        assert_eq!(output.code, 1);
-        assert!(output.stdout.is_empty());
-        assert!(
-            output
-                .stderr
-                .contains("no workload matches `no-such-workload-name`"),
-            "{}",
-            output.stderr
-        );
-    }
 
     #[test]
     fn list_reports_the_baseline_directory_in_text_and_json() {
