@@ -933,7 +933,7 @@ requested version is not greater than the current one.
 | `tipple release --repo-url <url>` | base URL for PR and compare links |
 | `tipple release --notes-file <path>` | write the release notes to a file |
 | `tipple release --apply` | bump, update the changelog, commit, and tag |
-| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying |
+| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying (`--no-commit` needs `--no-tag`, since a tag cannot point at an uncommitted release) |
 | `tipple release --allow-dirty` | apply even with uncommitted changes |
 | `tipple release --json` | emit the plan or outcome as JSON |
 
