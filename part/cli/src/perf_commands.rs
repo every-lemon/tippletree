@@ -258,6 +258,7 @@ fn timing_wrapper(
 ) -> Output {
     let mut command_note = String::new();
     let mut command_record = serde_json::Value::Null;
+    let mut command_code = 0;
     if !command.is_empty() {
         let started = Instant::now();
         let outcome = if json {
@@ -271,6 +272,9 @@ fn timing_wrapper(
         let elapsed_ms = started.elapsed().as_millis() as u64;
         match outcome {
             Ok(status) => {
+                if !status.success() {
+                    command_code = status.code().unwrap_or(1);
+                }
                 command_note = format!(
                     "command `{}` finished in {elapsed_ms} ms ({status})\n",
                     command.join(" ")
@@ -299,10 +303,14 @@ fn timing_wrapper(
             "command": command_record,
             "hot": hot,
         });
-        return Output::ok(format!(
-            "{}\n",
-            serde_json::to_string_pretty(&payload).unwrap_or_default()
-        ));
+        return Output {
+            stdout: format!(
+                "{}\n",
+                serde_json::to_string_pretty(&payload).unwrap_or_default()
+            ),
+            stderr: String::new(),
+            code: command_code,
+        };
     }
     let mut text = String::new();
     if let Some(reason) = &fallback_reason {
@@ -313,7 +321,11 @@ fn timing_wrapper(
     text.push_str(&command_note);
     text.push_str("hottest functions (timing wrapper):\n");
     text.push_str(&format_hot_functions(&hot));
-    Output::ok(text)
+    Output {
+        stdout: text,
+        stderr: String::new(),
+        code: command_code,
+    }
 }
 
 fn list_command(json: bool) -> Output {
@@ -533,5 +545,28 @@ mod perf_cli_contract_tests {
             "{}",
             output.stderr
         );
+    }
+    #[test]
+    fn timing_wrapper_propagates_failed_command_exit_code() {
+        let json = timing_wrapper(
+            1,
+            1,
+            true,
+            &["sh".to_string(), "-c".to_string(), "exit 7".to_string()],
+            None,
+        );
+        assert_eq!(json.code, 7, "{}", json.stderr);
+        let payload: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+        assert_eq!(payload["command"]["success"], false);
+        assert_eq!(payload["command"]["exit_code"], 7);
+
+        let text = timing_wrapper(
+            1,
+            1,
+            false,
+            &["sh".to_string(), "-c".to_string(), "exit 7".to_string()],
+            None,
+        );
+        assert_eq!(text.code, 7, "{}", text.stderr);
     }
 }
