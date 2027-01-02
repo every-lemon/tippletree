@@ -34,8 +34,8 @@ creates one) and attaches to it.
 | `type` | `selector`, `text` | focuses the element and fills it according to its kind: an `<input>` or `<textarea>` through the native value setter, a `<select>` by option value or label, or a `contenteditable` element through its text; fires `input` and `change` events and errors on other elements |
 | `evaluate` | `script` | evaluates a JavaScript expression with `awaitPromise`, returning the value as text or pretty JSON |
 | `text` | optional `selector` | returns `innerText` of the element, or of `document.body` |
-| `wait_for` | `selector` | polls until the selector matches, then reports `found` |
-| `screenshot` | optional `path`, `full_page` | captures a PNG (default `screenshot.png`), saves it, and attaches it as an image result |
+| `wait_for` | `selector` | polls until the selector matches, retrying through navigation context swaps, then reports `found` |
+| `screenshot` | optional `path`, `full_page` | captures a PNG (default `screenshot.png`), saves it, and attaches it as an image result; `full_page` reads `Page.getLayoutMetrics` and clips to the CSS content size beyond the viewport |
 | `viewport` | `width`, `height` | sets the device metrics override (1 to 10000) |
 | `status` | none | current `location.href` and `document.title` |
 | `close` | none | shuts down the browser process and removes its temporary profile |
