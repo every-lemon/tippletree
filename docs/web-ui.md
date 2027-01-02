@@ -78,7 +78,7 @@ messages on the same stdio/duplex framing and exposes:
 | `GET /ui` | public shell | Serve the embedded client; login page when no token is stored |
 | `GET /` | public | Redirect to `/ui` |
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
-| `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
+| `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server; a body that is not a JSON object returns `400` |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
 | `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}`; a missing `id` returns `400` |
 | `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
@@ -86,7 +86,7 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}`; unknown decisions return `400`, already-answered approvals `409` |
 | `GET /api/approvals` | required | List pending forwarded approvals |
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
-| `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
+| `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `{"id", "decision": "resolved"}` or `{"id", "decision": "override", "reason"}`; a missing `id`, any other decision, or an empty override reason returns `400` |
 | `POST /api/prompt` | required | Convenience prompt submission through `session/prompt` |
 | `GET /api/status` | required | Server version, default model/provider, active jobs, and task counts |
 | `POST /tasks` | required | Queue a headless task with `{"prompt", "cwd"}`; returns `202` with a `queued` task record |
