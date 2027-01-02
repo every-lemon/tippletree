@@ -66,37 +66,57 @@ pub fn first_lines(text: &str, max_lines: usize) -> String {
 }
 
 pub fn line_diff(old: &str, new: &str) -> String {
+    if old == new {
+        return String::new();
+    }
     let old_lines: Vec<&str> = old.lines().collect();
     let new_lines: Vec<&str> = new.lines().collect();
-    let mut prefix = 0;
-    while prefix < old_lines.len()
-        && prefix < new_lines.len()
-        && old_lines[prefix] == new_lines[prefix]
-    {
-        prefix += 1;
-    }
-    let mut old_end = old_lines.len();
-    let mut new_end = new_lines.len();
-    while old_end > prefix && new_end > prefix && old_lines[old_end - 1] == new_lines[new_end - 1] {
-        old_end -= 1;
-        new_end -= 1;
-    }
+    let old_no_newline = !old.is_empty() && !old.ends_with('\n');
+    let new_no_newline = !new.is_empty() && !new.ends_with('\n');
+    let (prefix, old_end, new_end) = if old_lines == new_lines {
+        let end = old_lines.len();
+        (end.saturating_sub(1), end, end)
+    } else {
+        let mut prefix = 0;
+        while prefix < old_lines.len()
+            && prefix < new_lines.len()
+            && old_lines[prefix] == new_lines[prefix]
+        {
+            prefix += 1;
+        }
+        let mut old_end = old_lines.len();
+        let mut new_end = new_lines.len();
+        while old_end > prefix
+            && new_end > prefix
+            && old_lines[old_end - 1] == new_lines[new_end - 1]
+        {
+            old_end -= 1;
+            new_end -= 1;
+        }
+        (prefix, old_end, new_end)
+    };
     let mut diff = format!(
         "@@ -{},{} +{},{} @@\n",
         prefix + 1,
-        old_end - prefix,
+        old_end.saturating_sub(prefix),
         prefix + 1,
-        new_end - prefix
+        new_end.saturating_sub(prefix)
     );
-    for line in &old_lines[prefix..old_end] {
+    for (index, line) in old_lines[prefix..old_end].iter().enumerate() {
         diff.push('-');
         diff.push_str(line);
         diff.push('\n');
+        if old_no_newline && prefix + index + 1 == old_lines.len() {
+            diff.push_str("\\ No newline at end of file\n");
+        }
     }
-    for line in &new_lines[prefix..new_end] {
+    for (index, line) in new_lines[prefix..new_end].iter().enumerate() {
         diff.push('+');
         diff.push_str(line);
         diff.push('\n');
+        if new_no_newline && prefix + index + 1 == new_lines.len() {
+            diff.push_str("\\ No newline at end of file\n");
+        }
     }
     diff
 }
@@ -315,6 +335,31 @@ mod tests {
         let diff = line_diff("a\nc\n", "a\nb\nc\n");
         assert!(diff.contains("+b"));
         assert!(!diff.contains("-a"));
+    }
+
+    #[test]
+    fn diff_marks_missing_trailing_newline() {
+        assert_eq!(line_diff("a\n", "a\n"), "");
+        let removed = line_diff("a\n", "a");
+        assert!(
+            removed.contains("-a\n+a\n\\ No newline at end of file\n"),
+            "{removed}"
+        );
+        assert!(!removed.contains("-a\n\\ No newline"), "{removed}");
+        let added = line_diff("a", "a\n");
+        assert!(
+            added.contains("-a\n\\ No newline at end of file\n+a\n"),
+            "{added}"
+        );
+        let body = line_diff("a\nb", "a\nB");
+        assert!(
+            body.contains("-b\n\\ No newline at end of file\n"),
+            "{body}"
+        );
+        assert!(
+            body.contains("+B\n\\ No newline at end of file\n"),
+            "{body}"
+        );
     }
 
     #[test]

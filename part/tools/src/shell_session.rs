@@ -101,14 +101,21 @@ impl ShellSession {
         );
         let mut script = String::new();
         if let Some(cwd) = cwd_override {
-            script.push_str(&format!("cd -- {} || return 2\n", shell_quote(cwd)));
-        }
-        script.push_str(command);
-        if !command.ends_with('\n') {
-            script.push('\n');
+            script.push_str(&format!("if cd -- {}; then\n", shell_quote(cwd)));
+            script.push_str(command);
+            if !command.ends_with('\n') {
+                script.push('\n');
+            }
+            script.push_str("__tipple_status=$?\nelse\n__tipple_status=2\nfi\n");
+        } else {
+            script.push_str(command);
+            if !command.ends_with('\n') {
+                script.push('\n');
+            }
+            script.push_str("__tipple_status=$?\n");
         }
         script.push_str(&format!(
-            "__tipple_status=$?\nprintf '{token} %s %s\\n' \"$__tipple_status\" \"$PWD\"\n"
+            "printf '{token} %s %s\\n' \"$__tipple_status\" \"$PWD\"\n"
         ));
         self.write_script(&script).await?;
         let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
@@ -218,6 +225,31 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(multiline.output.trim(), "multi");
+        session.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn missing_cwd_override_fails_without_running_command() {
+        let dir = std::env::temp_dir().join(format!("tipple-shell-cwd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut session = ShellSession::start(&dir, None).await.unwrap();
+        let missing = dir.join("missing");
+        let result = session
+            .run("echo should-not-run", Some(&missing), 5_000)
+            .await
+            .unwrap();
+        assert_eq!(result.exit_code, 2);
+        assert!(
+            !result.output.contains("should-not-run"),
+            "{}",
+            result.output
+        );
+        assert_eq!(result.cwd, dir);
+        let after = session.run("pwd", None, 5_000).await.unwrap();
+        assert_eq!(after.exit_code, 0);
+        assert_eq!(after.output.trim(), dir.display().to_string());
         session.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
     }

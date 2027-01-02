@@ -155,7 +155,11 @@ fn failure_excerpt(output: &str) -> String {
 fn run_fix_command(cwd: &Path, fix: &str, timeout_secs: u64) -> Result<String, String> {
     let outcome = run_shell(cwd, fix, timeout_secs);
     if outcome.success {
-        return Ok(format!("fix command `{fix}` succeeded"));
+        let output = failure_excerpt(&outcome.output);
+        if output.trim().is_empty() {
+            return Ok(format!("fix command `{fix}` succeeded"));
+        }
+        return Ok(format!("fix command `{fix}` succeeded\n{output}"));
     }
     let detail = outcome
         .output
@@ -396,10 +400,13 @@ pub(crate) fn rerun_watch(
         }
         let first = changed_paths(&snapshot, &current);
         let mut stable = current;
+        let window = debounce.saturating_mul(10).max(Duration::from_millis(200));
+        let coalescing = Instant::now();
         loop {
             std::thread::sleep(debounce);
             let again = snapshot_tree(&options.root);
-            if again == stable {
+            if again == stable || coalescing.elapsed() >= window {
+                stable = again;
                 break;
             }
             stable = again;
@@ -673,6 +680,53 @@ mod tests {
             !changes[1].contains("build-output.txt"),
             "the command's own output retriggered a run: {lines:?}"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rerun_watch_runs_after_the_debounce_window_while_files_keep_changing() {
+        let root = temp_root("debounce-window");
+        fs::write(root.join("a.txt"), "0").unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer_stop = stop.clone();
+        let writer_root = root.clone();
+        let writer = std::thread::spawn(move || {
+            let mut index = 1usize;
+            while !writer_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                fs::write(writer_root.join("noisy.log"), format!("write {index}")).unwrap();
+                index += 1;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let watch_root = root.clone();
+        let watcher = std::thread::spawn(move || {
+            let mut run = |_command: &str| CommandOutcome {
+                success: true,
+                code: Some(0),
+                output: String::new(),
+                timed_out: false,
+            };
+            let options = RerunOptions {
+                command: "cargo test".to_string(),
+                root: watch_root,
+                debounce_ms: 25,
+                poll_ms: 10,
+                max_runs: 1,
+                clear: false,
+            };
+            let result = rerun_watch(&options, &mut run, &mut |_line| {});
+            let _ = sender.send(result);
+        });
+        let result = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the watch never ran while the tree kept changing");
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        watcher.join().unwrap();
+        writer.join().unwrap();
+        let (runs, green) = result.expect("rerun watch");
+        assert_eq!(runs, 1);
+        assert!(green);
         let _ = fs::remove_dir_all(&root);
     }
 

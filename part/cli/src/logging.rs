@@ -10,6 +10,7 @@ use tipple_config::Config;
 pub const DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024;
 pub const DEFAULT_BACKUPS: usize = 3;
 const CRASH_LOG_TAIL_BYTES: usize = 8 * 1024;
+pub const MAX_CRASH_REPORTS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
@@ -427,6 +428,7 @@ pub fn write_crash_report(
     let workspace = std::env::current_dir().ok();
     let redacted = redact_crash_text(&report, workspace.as_deref(), &secrets);
     fs::write(&path, redacted).ok()?;
+    prune_crash_reports(&dir, MAX_CRASH_REPORTS);
     Some(path)
 }
 
@@ -438,22 +440,43 @@ fn read_log_tail(path: &Path, max_bytes: usize) -> String {
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
-pub fn last_crash_file(state_dir: &Path) -> Option<PathBuf> {
-    let dir = logs_dir(state_dir);
-    let mut crashes: Vec<PathBuf> = fs::read_dir(&dir)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(|name| name.starts_with("crash-") && name.ends_with(".log"))
-                    .unwrap_or(false)
+fn prune_crash_reports(dir: &Path, keep: usize) {
+    let mut reports = crash_files_in(dir);
+    if reports.len() <= keep {
+        return;
+    }
+    for path in reports.split_off(keep) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+pub fn crash_files(state_dir: &Path) -> Vec<PathBuf> {
+    crash_files_in(&logs_dir(state_dir))
+}
+
+fn crash_files_in(dir: &Path) -> Vec<PathBuf> {
+    let mut crashes: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.is_file()
+                        && path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .map(|name| name.starts_with("crash-") && name.ends_with(".log"))
+                            .unwrap_or(false)
+                })
+                .collect()
         })
-        .collect();
+        .unwrap_or_default();
     crashes.sort();
-    crashes.pop()
+    crashes.reverse();
+    crashes
+}
+
+pub fn last_crash_file(state_dir: &Path) -> Option<PathBuf> {
+    crash_files(state_dir).into_iter().next()
 }
 
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -657,6 +680,31 @@ mod tests {
         assert!(!cleaned.contains(".config/tippletree"));
         assert!(cleaned.contains("[path]"));
         assert!(cleaned.contains("https://example.com/a/b"));
+    }
+
+    #[test]
+    fn old_crash_reports_are_pruned_to_a_bounded_list() {
+        let dir = temp_dir("prune");
+        let logs = dir.join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        for index in 0..25u64 {
+            fs::write(
+                logs.join(format!("crash-{:013}.log", 1_700_000_000_000 + index)),
+                "old report",
+            )
+            .unwrap();
+        }
+        let report_path =
+            write_crash_report(&dir, None, "boom", Some("src/main.rs:1:1"), None).unwrap();
+        let remaining = crash_files(&dir);
+        assert_eq!(remaining.len(), MAX_CRASH_REPORTS);
+        assert_eq!(remaining[0], report_path);
+        assert!(!remaining
+            .iter()
+            .any(|path| path == &logs.join("crash-1700000000000.log")));
+        assert!(remaining
+            .iter()
+            .any(|path| path == &logs.join("crash-1700000000006.log")));
     }
 
     #[test]

@@ -114,7 +114,7 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     let project = root.join("project");
     fs::write(
         project.join("main.rs"),
-        "fn main() {\n    todo!();\n    std::todo!();\n}\n",
+        "fn main() {\n    todo!();\n    std::todo!();\n    let _ = vec![todo!(); 2];\n}\n",
     )
     .unwrap();
     let output = run_tipple(
@@ -133,12 +133,17 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(
         fs::read_to_string(project.join("main.rs")).unwrap(),
-        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n}\n"
+        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n    let _ = vec![unimplemented!(); 2];\n}\n"
     );
 
     let root = temp_root("methods");
     let project = root.join("project");
     fs::write(project.join("app.py"), "result = obj.old_run(1)\n").unwrap();
+    fs::write(
+        project.join("app.rs"),
+        "fn call(obj: &Thing) {\n    obj.old_run(1);\n    obj.old_run::<u32>(1);\n}\n",
+    )
+    .unwrap();
     fs::write(project.join("app.ts"), "const x = obj.oldRun(1);\n").unwrap();
     fs::write(
         project.join("app.go"),
@@ -162,6 +167,10 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     assert_eq!(
         fs::read_to_string(project.join("app.py")).unwrap(),
         "result = obj.new_run(1)\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("app.rs")).unwrap(),
+        "fn call(obj: &Thing) {\n    obj.new_run(1);\n    obj.new_run::<u32>(1);\n}\n"
     );
 
     let json = run_tipple(
@@ -196,4 +205,42 @@ fn codemod_reports_missing_arguments_and_unknown_recipes() {
     );
     assert!(!unknown.status.success());
     assert!(stderr(&unknown).contains("unknown recipe"));
+}
+
+#[test]
+fn codemod_leaves_strings_comments_and_prose_untouched() {
+    let root = temp_root("strings");
+    let project = root.join("project");
+    fs::write(
+        project.join("lib.rs"),
+        "// old_api stays in comments\nconst NAME: &str = \"old_api\";\nfn old_api() {}\nfn call() {\n    let text = \"old_api()\";\n    old_api();\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        project.join("notes.py"),
+        "# old_api in a comment\nlabel = 'old_api'\ndef old_api():\n    return 'old_api'\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_api",
+            "--arg",
+            "to=new_api",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("lib.rs")).unwrap(),
+        "// old_api stays in comments\nconst NAME: &str = \"old_api\";\nfn new_api() {}\nfn call() {\n    let text = \"old_api()\";\n    new_api();\n}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("notes.py")).unwrap(),
+        "# old_api in a comment\nlabel = 'old_api'\ndef new_api():\n    return 'old_api'\n"
+    );
 }

@@ -1096,7 +1096,13 @@ impl Tool for GitSyncTool {
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            args.push(safe_name("branch", Some(branch))?.to_string());
+            let branch = safe_name("branch", Some(branch))?;
+            if branch.starts_with('+') || branch.contains(':') {
+                return Err(ToolError::InvalidArgs(format!(
+                    "invalid branch `{branch}`: refspec syntax is not allowed"
+                )));
+            }
+            args.push(branch.to_string());
         }
         if action == "push"
             && input
@@ -1491,6 +1497,25 @@ mod tests {
         git(&dir, &["add", "file.txt"]);
         git(&dir, &["commit", "-q", "-m", "Initial commit"]);
         dir
+    }
+
+    #[tokio::test]
+    async fn sync_rejects_refspec_branch_arguments() {
+        let dir = temp_repo("sync-refspec");
+        let ctx = ToolContext::new(&dir);
+        let error = GitSyncTool
+            .execute(
+                json!({"action": "push", "remote": "origin", "branch": ":main"}),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("refspec"), "{error}");
+        let error = GitSyncTool
+            .execute(json!({"action": "push", "branch": "+main"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("refspec"), "{error}");
     }
 
     #[tokio::test]
