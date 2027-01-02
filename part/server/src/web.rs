@@ -1338,11 +1338,14 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         let Some(body) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
-        let id = body
+        let Some(id) = body
             .get("id")
             .or_else(|| body.get("requestId"))
             .cloned()
-            .unwrap_or(Value::Null);
+            .filter(|value| !value.is_null())
+        else {
+            return write_json(&mut writer, 400, json!({"error": "missing id"})).await;
+        };
         let result = body
             .get("result")
             .or_else(|| body.get("decision"))
@@ -1402,8 +1405,13 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             .get("decision")
             .or_else(|| body.get("result"))
             .and_then(Value::as_str)
-            .unwrap_or("deny")
-            .to_string();
+            .unwrap_or("deny");
+        let decision = match crate::approvals::normalize_decision(decision) {
+            Ok(value) => value,
+            Err(message) => {
+                return write_json(&mut writer, 400, json!({"error": message})).await;
+            }
+        };
         let source = body
             .get("source")
             .and_then(Value::as_str)
@@ -2167,6 +2175,86 @@ mod tests {
         );
         let (status, body) = raw_request(handle.addr, &same_origin).await;
         assert_eq!(status, 200, "{body}");
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn permission_and_approval_routes_reject_malformed_requests() {
+        let (handle, dir) = start_test_server().await;
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/permission",
+            Some("test-token"),
+            Some(r#"{"result":"allow_once"}"#),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("missing id"), "{body}");
+
+        handle.bridge.relay.forward(&json!({
+            "jsonrpc": "2.0",
+            "id": "perm-1",
+            "method": "permission/request",
+            "params": {"requestId": "perm-1", "tool": "shell", "input": {"command": "ls"}}
+        }));
+        let (status, body, _) = http_request(
+            handle.addr,
+            "GET",
+            "/api/approvals",
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let listed: Value = serde_json::from_str(&body).unwrap();
+        let approval_id = listed["approvals"][0]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let invalid = json!({"id": approval_id, "decision": "maybe"}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/approval",
+            Some("test-token"),
+            Some(&invalid),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(
+            handle.bridge.relay.get(&approval_id).unwrap()["status"],
+            "pending"
+        );
+
+        let valid = json!({"id": approval_id, "decision": "allow_once"}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/approval",
+            Some("test-token"),
+            Some(&valid),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            handle.bridge.relay.get(&approval_id).unwrap()["status"],
+            "approved"
+        );
+
+        let again = json!({"id": approval_id, "decision": "deny"}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/approval",
+            Some("test-token"),
+            Some(&again),
+        )
+        .await;
+        assert_eq!(status, 409, "{body}");
+
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
