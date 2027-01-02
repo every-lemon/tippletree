@@ -366,11 +366,12 @@ impl GitHubClient {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let url = attempt.url().clone();
                 if attempt.previous().len() >= 5 {
                     return attempt.error("too many redirects".to_string());
                 }
-                if !redirect_allowed(attempt.url()) {
-                    return attempt.error(format!("refusing redirect to {}", attempt.url()));
+                if !redirect_allowed(&url) {
+                    return attempt.error(format!("refusing redirect to {url}"));
                 }
                 attempt.follow()
             }))
