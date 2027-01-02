@@ -293,7 +293,7 @@ enum PlannedFile {
     },
 }
 
-fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolError> {
+fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<PlannedFile, ToolError> {
     match (&file.old_path, &file.new_path) {
         (None, Some(new_path)) => {
             let resolved = ctx.check_path(new_path, PathMode::Write)?;
@@ -322,6 +322,11 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolErr
         (Some(old_path), Some(new_path)) => {
             let old_resolved = ctx.check_path(old_path, PathMode::Write)?;
             let new_resolved = ctx.check_path(new_path, PathMode::Write)?;
+            if old_resolved != new_resolved && !force && new_resolved.exists() {
+                return Err(ToolError::Other(format!(
+                    "{new_path}: file already exists (rename target)"
+                )));
+            }
             let original = fs::read_to_string(&old_resolved).map_err(|err| {
                 if err.kind() == std::io::ErrorKind::NotFound {
                     ToolError::NotFound(format!("file not found: {old_path}"))
@@ -489,7 +494,7 @@ impl Tool for ApplyPatchTool {
         }
         let mut planned = Vec::new();
         for file in &files {
-            planned.push(plan_file(file, ctx)?);
+            planned.push(plan_file(file, ctx, force)?);
         }
         let mut summary = Vec::new();
         let mut applied: Vec<&PlannedFile> = Vec::new();
@@ -836,6 +841,44 @@ mod tests {
             .unwrap();
         assert!(!forced.is_error);
         assert_eq!(fs::read_to_string(&file).unwrap(), "changed\nworld\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn refuses_renaming_onto_an_existing_file_and_allows_force() {
+        let dir = temp_dir("rename-target");
+        fs::write(dir.join("old.txt"), "old\n").unwrap();
+        fs::write(dir.join("new.txt"), "keep\n").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- a/old.txt\n+++ b/new.txt\n@@ -1 +1 @@\n-old\n+replaced\n";
+        let tool = ApplyPatchTool;
+        let error = tool
+            .execute(json!({"patch": patch}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("new.txt: file already exists (rename target)"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "keep\n");
+        assert_eq!(fs::read_to_string(dir.join("old.txt")).unwrap(), "old\n");
+        let forced = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!forced.is_error);
+        assert!(
+            forced.content.contains("renamed new.txt"),
+            "{}",
+            forced.content
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "replaced\n"
+        );
+        assert!(!dir.join("old.txt").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
