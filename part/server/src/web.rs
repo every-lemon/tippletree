@@ -16,7 +16,7 @@ use crate::approvals::{ApprovalRelay, APPROVAL_PAGE};
 use crate::{serve_with, ServeOptions};
 
 const WEB_UI: &str = include_str!("web_ui.html");
-const FAVICON: &str = include_str!("../../../assets/brand/tippletree-icon.svg");
+const FAVICON: &str = include_str!("../../../assets/brand/tipple-icon.svg");
 const MAX_HEADER_LINE: usize = 16 * 1024;
 const MAX_HEADERS: usize = 128;
 const MAX_BODY: usize = 32 * 1024 * 1024;

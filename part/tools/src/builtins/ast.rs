@@ -186,6 +186,16 @@ impl Tool for AstEditTool {
                     .and_then(Value::as_str)
                     .filter(|value| !value.trim().is_empty())
                     .ok_or_else(|| ToolError::InvalidArgs("to is required".to_string()))?;
+                if !ast::valid_identifier(from.trim()) {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "from `{from}` is not a valid identifier"
+                    )));
+                }
+                if !ast::valid_identifier(to.trim()) {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "to `{to}` is not a valid identifier"
+                    )));
+                }
                 let path = match input.get("path").and_then(Value::as_str) {
                     Some(path) => Some(resolve_path(ctx, path, tipple_sandbox::PathMode::Read)?),
                     None => None,
