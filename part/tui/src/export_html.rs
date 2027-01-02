@@ -682,7 +682,7 @@ mod tests {
         assert!(html.contains(
             "tool-name\">apply_patch</span><span class=\"tool-status err\">failed</span>"
         ));
-        assert!(html.contains("{\"path\":\"a.rs\"}"));
+        assert!(html.contains("{&quot;path&quot;:&quot;a.rs&quot;}"));
         assert!(html.contains("patched"));
     }
 }
