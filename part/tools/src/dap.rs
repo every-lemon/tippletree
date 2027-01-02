@@ -1220,4 +1220,145 @@ while True:
         assert_eq!(manager.list()["sessions"].as_array().unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn adapter_spec_label_joins_command_and_args() {
+        let bare = AdapterSpec {
+            language: "python".to_string(),
+            command: "debugpy".to_string(),
+            args: Vec::new(),
+        };
+        assert_eq!(bare.label(), "debugpy");
+        let with_args = AdapterSpec {
+            language: "python".to_string(),
+            command: "python3".to_string(),
+            args: vec!["-m".to_string(), "debugpy.adapter".to_string()],
+        };
+        assert_eq!(with_args.label(), "python3 -m debugpy.adapter");
+    }
+
+    #[test]
+    fn language_lookup_handles_case_and_unknown_extensions() {
+        assert_eq!(language_for_program(Path::new("MAIN.CPP")), Some("lldb"));
+        assert_eq!(language_for_program(Path::new("script.PY")), Some("python"));
+        assert_eq!(language_for_program(Path::new("render.jsx")), Some("node"));
+        assert_eq!(language_for_program(Path::new("Makefile")), None);
+        assert_eq!(language_for_program(Path::new("notes.md")), None);
+    }
+
+    #[test]
+    fn find_executable_checks_explicit_paths_and_rejects_missing_binaries() {
+        let dir = temp_dir("dap-exec");
+        let script = dir.join("my-adapter");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        assert_eq!(
+            find_executable(&script.display().to_string()),
+            Some(script.clone())
+        );
+        assert!(find_executable(&dir.join("absent").display().to_string()).is_none());
+        assert!(find_executable("tipple-definitely-not-a-real-binary-xyz").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detect_adapter_override_and_blank_override_fallthrough() {
+        let err = detect_adapter(Path::new("notes.txt"), None).unwrap_err();
+        assert!(err.contains("no debug adapter"), "{err}");
+        let blank = detect_adapter(Path::new("notes.txt"), Some("   ")).unwrap_err();
+        assert!(blank.contains("no debug adapter"), "{blank}");
+        let custom = detect_adapter(Path::new("app.py"), Some("custom-dap --port 5")).unwrap();
+        assert_eq!(custom.language, "generic");
+        assert_eq!(custom.command, "custom-dap");
+        assert_eq!(custom.args, vec!["--port", "5"]);
+        let scripted =
+            detect_adapter(Path::new("app.py"), Some("/opt/dap/my_dap.py --stdio")).unwrap();
+        assert_eq!(scripted.language, "python");
+        assert_eq!(scripted.command, "/opt/dap/my_dap.py");
+        assert_eq!(scripted.args, vec!["--stdio"]);
+    }
+
+    #[test]
+    fn variables_panel_formats_and_truncates() {
+        assert_eq!(format_variables_panel(&[]), "no variables");
+        let rows = vec![
+            json!({"name": "x", "value": "42"}),
+            json!({"value": "1"}),
+            json!({"name": "y"}),
+        ];
+        assert_eq!(format_variables_panel(&rows), "x = 42  |  ? = 1  |  y = ?");
+        let many: Vec<Value> = (0..15)
+            .map(|index| json!({"name": format!("v{index}"), "value": index.to_string()}))
+            .collect();
+        let panel = format_variables_panel(&many);
+        assert!(panel.contains("v11 = 11"));
+        assert!(!panel.contains("v12"));
+        assert_eq!(panel.matches("  |  ").count(), 11);
+    }
+
+    #[tokio::test]
+    async fn manager_reports_missing_and_unknown_sessions() {
+        let mut manager = DebugManager::new();
+        assert_eq!(manager.list()["active"], Value::Null);
+        assert_eq!(manager.list()["sessions"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            manager.list_breakpoints(None).unwrap_err(),
+            "no active debug session"
+        );
+        assert_eq!(
+            manager.remove_watch(None, "x").unwrap_err(),
+            "no active debug session"
+        );
+        assert_eq!(
+            manager.clear_breakpoints(None, None).unwrap_err(),
+            "no active debug session"
+        );
+        assert_eq!(
+            manager.list_breakpoints(Some("ghost")).unwrap_err(),
+            "unknown debug session: ghost"
+        );
+        assert_eq!(
+            manager.stop(None).await.unwrap_err(),
+            "no active debug session"
+        );
+        assert_eq!(
+            manager.stop(Some("ghost")).await.unwrap_err(),
+            "unknown debug session: ghost"
+        );
+        assert_eq!(
+            manager.locals(Some("ghost"), None, 0).await.unwrap_err(),
+            "unknown debug session: ghost"
+        );
+        assert_eq!(
+            manager
+                .evaluate(Some("ghost"), "x", None, 0)
+                .await
+                .unwrap_err(),
+            "unknown debug session: ghost"
+        );
+        assert_eq!(
+            manager.watches(Some("ghost"), 0).await.unwrap_err(),
+            "unknown debug session: ghost"
+        );
+        assert_eq!(
+            manager.stack(Some("ghost"), 0).await.unwrap_err(),
+            "unknown debug session: ghost"
+        );
+        assert_eq!(
+            manager.step(Some("ghost"), "wiggle", 0).await.unwrap_err(),
+            "unknown debug step action `wiggle`"
+        );
+        assert_eq!(
+            manager
+                .step(Some("ghost"), "continue", 0)
+                .await
+                .unwrap_err(),
+            "debug session disappeared"
+        );
+        assert_eq!(
+            manager.step(None, "continue", 0).await.unwrap_err(),
+            "no active debug session"
+        );
+        manager.drop_session("ghost");
+        assert_eq!(manager.list()["sessions"].as_array().unwrap().len(), 0);
+    }
 }
