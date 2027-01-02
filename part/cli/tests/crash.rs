@@ -243,6 +243,7 @@ fn panic_hook_does_not_abort_when_stderr_is_closed() {
         .env("HOME", &root)
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_STATE_HOME", root.join("state"))
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn crash worker");
