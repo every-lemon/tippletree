@@ -554,11 +554,11 @@ button { cursor: pointer; }
     scrollTranscript();
   }
 
-  function resetAssistantDelta() {
+  function resetAssistantDelta(text, thinking) {
     if (!state.currentAssistant) return;
-    state.currentAssistant.bubble.textContent = "";
+    state.currentAssistant.bubble.textContent = text || "";
     const details = state.currentAssistant.root.querySelector("details.reasoning pre");
-    if (details) details.textContent = "";
+    if (details) details.textContent = thinking || "";
   }
 
   function appendReasoning(text) {
@@ -1090,7 +1090,7 @@ button { cursor: pointer; }
         appendAssistantDelta(params.text || "");
         break;
       case "message/reset":
-        resetAssistantDelta();
+        resetAssistantDelta(params.text, params.thinking);
         break;
       case "reasoning/delta":
         appendReasoning(params.text || "");

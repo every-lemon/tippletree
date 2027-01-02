@@ -5,11 +5,12 @@
 First release of TippleTree, a terminal coding agent.
 
 - Partial text from a provider stream that fails mid-way is no longer left on
-  screen next to the retried answer: the agent emits `StreamReset` before
-  retrying or falling back, the TUI clears the partial assistant text and
-  reasoning, the web UI clears the streaming bubble, the `tipple serve`
-  protocol adds a `message/reset` notification, and the replay transcript
-  drops the abandoned text.
+  screen next to the retried answer: the agent emits `StreamReset` carrying
+  the text already committed by earlier auto-continued requests of the same
+  turn before retrying or falling back, the TUI and web UI replace the
+  streaming bubble with that text, the `tipple serve` protocol adds a
+  `message/reset` notification, and the replay transcript drops the abandoned
+  text.
 - `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
 Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
