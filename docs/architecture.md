@@ -176,7 +176,9 @@ last usage line, and the reloaded state matches before and after.
 
 The store supports create, load/resume, delete, list summaries, child sessions
 for subagents, image reference persistence with bounded inline data, and title
-updates. File
+updates. Writers (append, compact, rewind, truncate, and the header migration on
+load) serialize on an advisory lock held on `<session>.jsonl.lock`, so a rewrite
+cannot overwrite an append that lands while it runs. File
 checkpoints are stored per session under the checkpoints state directory and
 undo operations append a `checkpoint_revert` session event. Rewinding to an
 earlier turn truncates the transcript to that turn, reverts every checkpoint
