@@ -591,6 +591,14 @@ async fn run_headless_task(
             .map(|path| path.display().to_string())
             .unwrap_or_else(|_| ".".to_string())
     });
+    if !std::path::Path::new(&cwd).is_dir() {
+        let mut store = tasks.lock().unwrap();
+        if let Some(task) = store.tasks.get_mut(&task_id) {
+            task.status = TaskStatus::Failed;
+            task.error = Some(format!("task cwd is no longer available: {cwd}"));
+        }
+        return;
+    }
     let session_response = bridge_call(
         &in_tx,
         &pending,
@@ -2691,6 +2699,73 @@ mod tests {
         assert_eq!(running_task.status, TaskStatus::Canceled);
         let queued_task = handle.bridge.task(&queued_id).unwrap();
         assert_eq!(queued_task.status, TaskStatus::Canceled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn headless_task_fails_when_its_cwd_disappears_before_start() {
+        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
+            Ok(Arc::new(BlockingProvider) as Arc<dyn tipple_provider::Provider>)
+        });
+        let (handle, dir) = start_test_server_with(factory).await;
+        let workspace = std::env::current_dir().unwrap();
+        let temp_cwd = workspace.join(format!(
+            ".tipple-task-cwd-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_cwd).unwrap();
+        let cwd_name = temp_cwd.file_name().unwrap().to_string_lossy().to_string();
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"running"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let running: Value = serde_json::from_str(&body).unwrap();
+        let running_id = running["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &running_id, "running").await;
+
+        let queued_payload = json!({"prompt": "vanishing cwd", "cwd": cwd_name}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(&queued_payload),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let queued: Value = serde_json::from_str(&body).unwrap();
+        let queued_id = queued["id"].as_str().unwrap().to_string();
+        std::fs::remove_dir_all(&temp_cwd).unwrap();
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "DELETE",
+            &format!("/tasks/{running_id}"),
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let failed = wait_for_task_status(handle.addr, &queued_id, "failed").await;
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no longer available"),
+            "{failed}"
+        );
+        let _ = body;
+        handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
