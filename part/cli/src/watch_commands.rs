@@ -754,6 +754,7 @@ mod tests {
                 poll_ms: 10,
                 max_runs: 1,
                 clear: false,
+                notify: false,
             };
             let result = rerun_watch(&options, &mut run, &mut |_line| {});
             let _ = sender.send(result);
