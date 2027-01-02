@@ -109,9 +109,20 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
             let mut conflicts = Vec::new();
             if existing.is_none() {
                 conflicts.push(format!("{old_path}: file not found"));
-            } else if !force {
-                if let Err(message) = ctx.ensure_fresh(&resolved) {
-                    conflicts.push(format!("{old_path}: {message}"));
+            } else {
+                if !force {
+                    if let Err(message) = ctx.ensure_fresh(&resolved) {
+                        conflicts.push(format!("{old_path}: {message}"));
+                    }
+                }
+                if let Some(content) = &existing {
+                    if !file.hunks.is_empty() {
+                        match apply_hunks(content, &file.hunks, false) {
+                            Ok(remaining) if remaining.is_empty() => {}
+                            Ok(_) => conflicts.push(format!("{old_path}: hunk context not found")),
+                            Err(message) => conflicts.push(format!("{old_path}: {message}")),
+                        }
+                    }
                 }
             }
             if let Some(content) = existing.as_deref() {
@@ -171,12 +182,17 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
             match (updated, &original) {
                 (Ok(content), Some(original)) => {
                     let renamed = old_resolved != new_resolved;
+                    let overwritten = if renamed {
+                        read_existing(&new_resolved).unwrap_or(None)
+                    } else {
+                        None
+                    };
                     let mut steps = vec![Step {
                         label: new_path.clone(),
                         path: new_resolved.clone(),
                         op: StepOp::Write(content.clone()),
                         previous: if renamed {
-                            None
+                            overwritten
                         } else {
                             Some(original.clone())
                         },
@@ -621,6 +637,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_later_section_restores_an_overwritten_rename_target() {
+        let dir = temp_dir("rename-rollback");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("rolled back"));
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn delete_and_rename_are_planned_atomically() {
         let dir = temp_dir("rename");
         fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
@@ -696,6 +737,29 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("missing/dir/file.txt")).unwrap(),
             "new file\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_delete_with_mismatched_content_is_a_conflict() {
+        let dir = temp_dir("delete-mismatch");
+        fs::write(dir.join("gone.txt"), "actual\n").unwrap();
+        let patch = "--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("hunk context not found"),
+            "{}",
+            output.content
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("gone.txt")).unwrap(),
+            "actual\n"
         );
         let _ = fs::remove_dir_all(&dir);
     }
