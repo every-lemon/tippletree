@@ -659,6 +659,11 @@ pub fn parse_go_tests(output: &str) -> ParsedTests {
     if !saw_any {
         return ParsedTests::default();
     }
+    if failures.is_empty() {
+        if let Some(failure) = go_package_failure(output) {
+            failures.push(failure);
+        }
+    }
     for failure in failures.iter_mut() {
         if failure.message.is_empty() {
             failure.message = "test failed".to_string();
@@ -670,6 +675,35 @@ pub fn parse_go_tests(output: &str) -> ParsedTests {
         ignored: None,
         failures,
     }
+}
+
+fn go_package_failure(output: &str) -> Option<TestFailure> {
+    let mut panic_line: Option<String> = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("FAIL") && trimmed.contains('[') && trimmed.contains(']') {
+            let package = trimmed
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("go package")
+                .to_string();
+            return Some(TestFailure {
+                name: package,
+                file: None,
+                line: None,
+                message: clip(trimmed, 600),
+            });
+        }
+        if panic_line.is_none() && trimmed.starts_with("panic:") {
+            panic_line = Some(trimmed.to_string());
+        }
+    }
+    panic_line.map(|message| TestFailure {
+        name: "panic".to_string(),
+        file: None,
+        line: None,
+        message: clip(&message, 600),
+    })
 }
 
 fn parse_any(output: &str) -> ParsedTests {
@@ -872,6 +906,31 @@ mod tests {
             extract_location("ratio 1:2 then src/a.rs:5", true),
             (Some("src/a.rs".to_string()), Some(5))
         );
+    }
+
+    #[test]
+    fn parses_go_package_level_failures_without_failing_tests() {
+        let panicked = "=== RUN   TestBoom\npanic: runtime error: index out of range [3] with length 3 [recovered]\n\nFAIL\texample.com/demo\t0.01s\n";
+        let parsed = parse_go_tests(panicked);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "panic");
+        assert!(parsed.failures[0]
+            .message
+            .contains("runtime error: index out of range"));
+
+        let build = "FAIL\texample.com/demo [build failed]\nFAIL\n";
+        let parsed = parse_go_tests(build);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures[0].name, "example.com/demo");
+        assert!(parsed.failures[0].message.contains("[build failed]"));
+
+        let green =
+            "=== RUN   TestOk\n--- PASS: TestOk (0.00s)\nPASS\nok  \texample.com/demo\t0.01s\n";
+        let parsed = parse_go_tests(green);
+        assert_eq!(parsed.failed, 0);
+        assert!(parsed.failures.is_empty());
+        assert_eq!(parsed.passed, Some(1));
     }
 
     #[test]
