@@ -539,14 +539,10 @@ mod tests {
         fs::write(&file, "alpha\r\nbeta\r\ngamma\r\n").unwrap();
         let tool = ApplyPatchTool;
         let ctx = ToolContext::new(&dir);
-        let patch =
-            "--- a/win.txt\n+++ b/win.txt\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n";
+        let patch = "--- a/win.txt\n+++ b/win.txt\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n";
         let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
         assert!(!output.is_error, "{}", output.content);
-        assert_eq!(
-            fs::read_to_string(&file).unwrap(),
-            "alpha\r\nBETA\r\ngamma\r\n"
-        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "alpha\r\nBETA\r\ngamma\r\n");
         let _ = fs::remove_dir_all(&dir);
     }
 
