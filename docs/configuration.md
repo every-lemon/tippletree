@@ -609,8 +609,32 @@ are local server runtimes and need no API key; see
 | `project` | string | `GOOGLE_CLOUD_PROJECT` | Vertex AI project id |
 | `location` | string | `us-central1` | Vertex AI location (`global` uses the global endpoint) |
 | `credentials` | string | Google ADC path | path to a Google service-account or authorized_user JSON credentials file |
+| `region` | string | `AWS_REGION` / `us-east-1` | AWS region for `bedrock` (the runtime and control endpoints are built from it) |
+
+Cloud back-ends read their credentials from the environment first, then from
+the provider table:
+
+- **AWS Bedrock** (`bedrock`): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+  optional `AWS_SESSION_TOKEN`, and `AWS_REGION` (or `AWS_DEFAULT_REGION`).
+  Instead of the environment, set `[providers.bedrock] api_key =
+  "ACCESS_KEY:SECRET_KEY"` (a third `:SESSION_TOKEN` part is optional) and
+  `region`. `base_url` overrides the `bedrock-runtime` endpoint (for example a
+  VPC endpoint or local gateway).
+- **Google Vertex AI** (`vertex`): `GOOGLE_ACCESS_TOKEN`, or a credentials file
+  set as `credentials` / `GOOGLE_APPLICATION_CREDENTIALS` (service-account or
+  authorized-user JSON; gcloud ADC is picked up when present), plus `project`
+  (`GOOGLE_CLOUD_PROJECT`) and `location` (`GOOGLE_CLOUD_LOCATION`,
+  `us-central1` by default).
 
 ```toml
+[providers.bedrock]
+api_key = "AKIA...:SECRET..."
+region = "eu-central-1"
+
+[providers.vertex]
+project = "my-gcp-project"
+location = "europe-west4"
+
 [providers.anthropic]
 api_key = "sk-ant-..."
 max_concurrent = 2
