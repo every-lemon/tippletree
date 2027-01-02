@@ -133,10 +133,7 @@ impl ProviderRegistry {
             .collect();
         names.extend(config.providers.keys().map(|name| name.to_lowercase()));
         for name in names {
-            let entry = config
-                .providers
-                .get(&name)
-                .or_else(|| config.providers.get(&name.to_lowercase()));
+            let entry = config.provider_config(&name);
             let api_key = resolve_api_key_with_store(config, &name, lookup, secret_store.as_ref())
                 .or_else(|| {
                     if name == "azure" {
@@ -266,9 +263,7 @@ impl ProviderRegistry {
 
     fn base_url_for(&self, name: &str) -> Option<String> {
         self.config
-            .providers
-            .get(name)
-            .or_else(|| self.config.providers.get(&name.to_lowercase()))
+            .provider_config(name)
             .and_then(|provider| provider.base_url.clone())
     }
 
@@ -723,6 +718,30 @@ mod tests {
         )]);
         let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
         assert!(registry.get("bedrock").is_some());
+    }
+
+    #[test]
+    fn provider_config_keys_match_case_insensitively() {
+        let config = config_with(vec![(
+            "Anthropic",
+            ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
+                max_concurrent: Some(5),
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
+                prompt_cache: true,
+                api_key: Some("sk-upper".to_string()),
+                base_url: None,
+            },
+        )]);
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        assert!(registry.get("anthropic").is_some());
+        assert!(registry.get("Anthropic").is_some());
+        assert_eq!(config.max_concurrent_for("anthropic"), 5);
+        assert!(registry.availability("anthropic").is_none());
     }
 
     #[test]
