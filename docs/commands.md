@@ -90,12 +90,13 @@ The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what com
 `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
-`/help`, `/quit`), `@` file mentions (including image attachments such as
+`/status`, `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
 `/explain [text]`, or `e` in visual mode) sends the selected transcript blocks,
 the composer draft, or the last tool command to the agent as an "Explain this"
-prompt. Image chips show filename,
+prompt. `/status` prints a compact summary of the current session id, model,
+token totals, cwd, and queued approval count. Image chips show filename,
 dimensions, and size; `Alt+Backspace` removes the last chip before sending, and
 text-only models warn and drop attachments cleanly. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
