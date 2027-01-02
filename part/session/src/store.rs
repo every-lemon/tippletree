@@ -1920,6 +1920,17 @@ impl Session {
     }
 
     pub fn remove_bookmark(&self, message_index: usize) -> Result<(), SessionError> {
+        let state = self.state()?;
+        if !state
+            .bookmarks
+            .iter()
+            .any(|bookmark| bookmark.message_index == message_index)
+        {
+            return Err(SessionError::InvalidBookmark(format!(
+                "message {message_index} has no bookmark in session {}",
+                self.meta.id
+            )));
+        }
         self.append_event(&SessionEvent::custom(
             "bookmark_remove",
             serde_json::json!({"message_index": message_index}),
@@ -3087,6 +3098,22 @@ mod fork_tests {
                 assert!(complete_lines <= message_count + 8);
             }
         }
+    }
+
+    #[test]
+    fn remove_bookmark_rejects_a_message_without_a_bookmark() {
+        let dir = TestDir::new("bookmark-remove");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/a", "model-a").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        let error = session.remove_bookmark(0).unwrap_err();
+        assert!(
+            error.to_string().contains("message 0 has no bookmark"),
+            "{error}"
+        );
+        session.add_bookmark(0, "keep").unwrap();
+        session.remove_bookmark(0).unwrap();
+        assert!(session.state().unwrap().bookmarks.is_empty());
     }
 
     #[test]

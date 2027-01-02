@@ -3,6 +3,8 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::Output;
 
+const FAVICON_SVG: &str = include_str!("../../../assets/brand/tipple-icon.svg");
+
 pub struct SitePage {
     pub source: PathBuf,
     pub output: String,
@@ -608,7 +610,7 @@ pub fn render_site_page(page: &SitePage, pages: &[SitePage], version: &str) -> S
     let root = "../".repeat(depth_of(&page.output));
     let nav = nav_html(page, pages);
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title} | Tipple docs</title>\n<link rel=\"stylesheet\" href=\"{root}style.css\">\n</head>\n<body>\n<header class=\"site-header\"><a class=\"brand\" href=\"{root}index.html\">Tipple</a><span class=\"version\">v{version}</span><a class=\"search-link\" href=\"{root}search.html\">Search</a></header>\n<div class=\"layout\">\n<nav class=\"site-nav\">\n{nav}</nav>\n<main class=\"content\">\n{body}</main>\n</div>\n<footer class=\"site-footer\">Tipple docs v{version} · Built by <code>tipple docs site</code>.</footer>\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title} | Tipple docs</title>\n<link rel=\"stylesheet\" href=\"{root}style.css\">\n<link rel=\"icon\" type=\"image/svg+xml\" href=\"{root}icon.svg\">\n</head>\n<body>\n<header class=\"site-header\"><a class=\"brand\" href=\"{root}index.html\">Tipple</a><span class=\"version\">v{version}</span><a class=\"search-link\" href=\"{root}search.html\">Search</a></header>\n<div class=\"layout\">\n<nav class=\"site-nav\">\n{nav}</nav>\n<main class=\"content\">\n{body}</main>\n</div>\n<footer class=\"site-footer\">Tipple docs v{version} · Built by <code>tipple docs site</code>.</footer>\n</body>\n</html>\n",
         title = escape_html(&page.title),
     )
 }
@@ -666,6 +668,7 @@ pub fn search_page(version: &str) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Search | Tipple docs</title>
 <link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
 </head>
 <body>
 <header class="site-header"><a class="brand" href="index.html">Tipple</a><span class="version">v{version}</span><a class="search-link" href="search.html">Search</a></header>
@@ -821,6 +824,10 @@ pub fn build_site(docs_dir: &Path, out_dir: &Path) -> Result<SiteBuild, String> 
     std::fs::write(&css_path, site_css())
         .map_err(|err| format!("{}: {err}", css_path.display()))?;
     written.push(css_path);
+    let icon_path = site_dir.join("icon.svg");
+    std::fs::write(&icon_path, FAVICON_SVG)
+        .map_err(|err| format!("{}: {err}", icon_path.display()))?;
+    written.push(icon_path);
     if let Some(root) = docs_dir.parent() {
         let license = root.join("LICENSE");
         if license.is_file() {
