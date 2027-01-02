@@ -294,6 +294,12 @@ pub struct SessionInspection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedSession {
+    pub id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSummary {
     pub id: String,
     pub created_at: u64,
@@ -657,12 +663,21 @@ impl SessionStore {
     }
 
     pub fn list(&self) -> Result<Vec<SessionSummary>, SessionError> {
+        Ok(self.list_with_skipped()?.0)
+    }
+
+    pub fn list_with_skipped(
+        &self,
+    ) -> Result<(Vec<SessionSummary>, Vec<SkippedSession>), SessionError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Vec::new(), Vec::new()))
+            }
             Err(err) => return Err(SessionError::Io(err.to_string())),
         };
         let mut summaries = Vec::new();
+        let mut skipped = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
             let is_jsonl = path.extension().and_then(|ext| ext.to_str()) == Some("jsonl");
@@ -676,10 +691,18 @@ impl SessionStore {
             if validate_id(&id).is_err() {
                 continue;
             }
-            if let Ok(contents) = fs::read_to_string(self.session_path(&id)) {
-                if let Ok(summary) = parse_summary(&id, &contents) {
-                    summaries.push(summary);
-                }
+            match fs::read_to_string(self.session_path(&id)) {
+                Ok(contents) => match parse_summary(&id, &contents) {
+                    Ok(summary) => summaries.push(summary),
+                    Err(err) => skipped.push(SkippedSession {
+                        id,
+                        reason: err.to_string(),
+                    }),
+                },
+                Err(err) => skipped.push(SkippedSession {
+                    id,
+                    reason: err.to_string(),
+                }),
             }
         }
         summaries.sort_by(|left, right| {
@@ -689,7 +712,8 @@ impl SessionStore {
                 .then_with(|| right.updated_at.cmp(&left.updated_at))
                 .then_with(|| left.id.cmp(&right.id))
         });
-        Ok(summaries)
+        skipped.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok((summaries, skipped))
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<SessionSearchResult>, SessionError> {
@@ -2244,6 +2268,38 @@ mod tests {
         assert!(markdown.contains("> Thinking:\n> checking the tests first\n> second line\n"));
         assert!(markdown.contains("running the suite"));
         assert_eq!(markdown.matches("## Assistant").count(), 1, "{markdown}");
+    }
+
+    #[test]
+    fn corrupt_session_files_are_skipped_and_named() {
+        let dir = TestDir::new("corrupt-session-files");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/project", "model-x").unwrap();
+        session
+            .append_message(&Message::user("inspect main"))
+            .unwrap();
+        fs::write(
+            store.session_path("brokenmeta"),
+            "{\"type\":\"message\",\"ts\":1,\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"half written\"}]}}\n",
+        )
+        .unwrap();
+        fs::write(store.session_path("halfgarbage"), "{not json at all\n").unwrap();
+
+        let summaries = store.list().unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].id, session.id());
+
+        let (_, skipped) = store.list_with_skipped().unwrap();
+        let ids: Vec<&str> = skipped.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, vec!["brokenmeta", "halfgarbage"]);
+        assert!(skipped.iter().all(|item| !item.reason.trim().is_empty()));
+
+        assert!(store.load("brokenmeta").is_err());
+        assert_eq!(
+            store.load(session.id()).unwrap().messages.len(),
+            1,
+            "the healthy session stays usable"
+        );
     }
 
     #[test]

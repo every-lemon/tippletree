@@ -6455,6 +6455,18 @@ fn session_search_filter(
     }
 }
 
+fn skipped_session_warnings(skipped: &[tipple_session::SkippedSession]) -> String {
+    skipped
+        .iter()
+        .map(|session| {
+            format!(
+                "warning: skipped unreadable session {}: {}\n",
+                session.id, session.reason
+            )
+        })
+        .collect()
+}
+
 fn sessions_error(message: impl std::fmt::Display) -> Output {
     let text = message.to_string();
     if text.starts_with("session not found: ") {
@@ -6479,13 +6491,17 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 if live {
                     Output::ok(format_live_sessions(&tipple_server::live::list()))
                 } else {
-                    match store.list() {
-                        Ok(summaries) => Output::ok(format_sessions(&filter_sessions(
-                            summaries,
-                            &tags,
-                            folder.as_deref(),
-                            pinned,
-                        ))),
+                    match store.list_with_skipped() {
+                        Ok((summaries, skipped)) => {
+                            let mut output = Output::ok(format_sessions(&filter_sessions(
+                                summaries,
+                                &tags,
+                                folder.as_deref(),
+                                pinned,
+                            )));
+                            output.stderr = skipped_session_warnings(&skipped);
+                            output
+                        }
                         Err(err) => sessions_error(err),
                     }
                 }
@@ -10690,6 +10706,19 @@ mod tests {
         assert!(text.contains("4 msgs"));
         assert!(text.contains("/tmp/project"));
         assert!(format_sessions(&[]).contains("no saved sessions"));
+    }
+
+    #[test]
+    fn skipped_sessions_warn_with_the_session_id() {
+        let skipped = vec![tipple_session::SkippedSession {
+            id: "brokenmeta".to_string(),
+            reason: "session brokenmeta is missing metadata".to_string(),
+        }];
+        let warning = skipped_session_warnings(&skipped);
+        assert!(warning.starts_with("warning: skipped unreadable session brokenmeta: "));
+        assert!(warning.contains("missing metadata"));
+        assert!(warning.ends_with('\n'));
+        assert!(skipped_session_warnings(&[]).is_empty());
     }
 
     #[test]
