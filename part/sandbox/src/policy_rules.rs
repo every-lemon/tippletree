@@ -658,7 +658,9 @@ fn resolve_symlinks(path: &Path) -> Option<PathBuf> {
     None
 }
 
-const SHELL_OPERATORS: [&str; 9] = ["&&", "||", ";", "|", "`", "$(", ">", "<", "\n"];
+const SHELL_OPERATORS: [&str; 12] = [
+    "&&", "||", ";", "|", "`", "$(", ">", "<", "\n", "&", "(", ")",
+];
 
 fn has_shell_operator(command: &str) -> bool {
     SHELL_OPERATORS
@@ -999,6 +1001,8 @@ mod tests {
             "cargo test && rm -rf /",
             "cargo test; cat ~/.ssh/id_rsa",
             "cargo test | sh",
+            "cargo test & rm -rf /",
+            "cargo test (rm -rf /)",
             "cargo test $(whoami)",
             "cargo test `id`",
             "cargo test > /tmp/out",
