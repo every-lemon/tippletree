@@ -124,6 +124,7 @@ writes `config.toml` for you.
 | `tipple upgrades` | Propose dependency upgrades (cargo, npm, pip, go) grouped into safe and risky with changelog and advisory summaries, and apply them while running project tests (`--json`, `--apply`, `--all`, `--package`, `--timeout`) |
 | `tipple audit` | Audit dependencies for known vulnerabilities (`cargo audit`, `npm audit`, `pip-audit`, or a configured command), sorted by severity with fixed versions and advisory links (`--fix`, `--command`, `--json`); also the `dependency_audit` agent tool, chat/TUI `/audit`, and `[tools.audit]` config |
 | `tipple worklog [start\|stop\|add\|list\|summary\|status]` | Track time per session and task with a start/stop timer or manual entries, list entries with filters, and summarise totals by task and session |
+| `tipple logs [-n <lines>] [--level error\|warn\|info\|debug] [--file <path>] [--follow]` | Tail the session log file with a minimum level filter and optional follow of new lines |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple knowledge [add \"<text>\" [--tag t] [--source s]] [search \"<query>\"] [remove <id-or-text>] [ingest [--path dir]]` | Durable project knowledge entries plus search and doc ingestion (`knowledge` agent tool, `--json` output) |
 | `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
