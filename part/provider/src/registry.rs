@@ -654,11 +654,15 @@ mod tests {
     #[test]
     fn resolve_uses_provider_specific_credential_hints() {
         let registry = ProviderRegistry::from_config_with_env(&Config::default(), &no_env);
-        let bedrock = registry.resolve("bedrock").unwrap_err().to_string();
+        let reason = |name: &str| match registry.resolve(name) {
+            Err(err) => err.to_string(),
+            Ok(_) => panic!("expected `{name}` to be unconfigured"),
+        };
+        let bedrock = reason("bedrock");
         assert!(bedrock.contains("AWS_ACCESS_KEY_ID"), "{bedrock}");
-        let vertex = registry.resolve("vertex").unwrap_err().to_string();
+        let vertex = reason("vertex");
         assert!(vertex.contains("[providers.vertex]"), "{vertex}");
-        let openai = registry.resolve("openai").unwrap_err().to_string();
+        let openai = reason("openai");
         assert!(openai.contains("OPENAI_API_KEY"), "{openai}");
         assert!(openai.contains("[providers.openai]"), "{openai}");
     }
