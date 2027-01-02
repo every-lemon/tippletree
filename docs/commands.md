@@ -1463,7 +1463,13 @@ and updates the index as new messages are written.
 | `--live` | only sessions currently hosted by a running server (`tipple sessions list --live` is equivalent) |
 | `--tag <tag>` | only sessions carrying this tag (repeatable) |
 | `--folder <name>` | only sessions in that folder |
+| `--unfiled` | only sessions with no folder (`sessions list` only) |
+| `--search <text>` | on `sessions list`, only sessions whose id, title, label, model, cwd, folder or tags contain the text; without the subcommand it runs the indexed search above |
 | `--pinned` | only pinned sessions |
+
+`--tag`, `--folder`, `--unfiled`, `--pinned` and `sessions list --search` combine:
+`tipple sessions list --tag bug --unfiled --search compile` keeps only unfiled
+sessions that carry the `bug` tag and match `compile`.
 
 Session metadata lives in the session's own JSONL file as events, so it
 survives moves and exports:
@@ -1475,6 +1481,7 @@ tipple sessions pin abc123              # pin to the top of the list
 tipple sessions unpin abc123
 tipple sessions folder abc123 release   # set a folder (omit the name to clear)
 tipple sessions list --tag bug --folder release --pinned
+tipple sessions folders                  # folder names with session counts
 tipple sessions bookmarks abc123
 tipple sessions bookmark abc123 4 "final answer"
 tipple sessions unbookmark abc123 4
