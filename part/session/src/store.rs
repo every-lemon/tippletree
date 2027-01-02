@@ -2573,8 +2573,10 @@ mod fork_tests {
             serde_json::to_string(&Message::user("old prompt")).unwrap()
         );
         fs::write(&path, fixture).unwrap();
+        let detected = parse_state(id, &fixture).unwrap();
+        assert_eq!(detected.schema_version, 1);
         let state = store.load(id).unwrap();
-        assert_eq!(state.schema_version, 1);
+        assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION);
         assert_eq!(state.model, "old-model");
         assert_eq!(state.messages.len(), 1);
     }
