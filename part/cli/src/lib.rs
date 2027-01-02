@@ -3371,6 +3371,15 @@ pub enum JobsAction {
         #[arg(help = "Job id")]
         id: String,
     },
+    #[command(about = "Wait for a background job to finish")]
+    Wait {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 60, help = "Seconds to wait before giving up")]
+        timeout: u64,
+        #[arg(long, help = "Emit the job as JSON")]
+        json: bool,
+    },
     #[command(about = "Wait for running jobs to finish and report each completion")]
     Watch {
         #[arg(long, default_value_t = 1000, help = "Poll interval in milliseconds")]
@@ -4092,6 +4101,63 @@ fn attach_job(registry: &tipple_jobs::JobRegistry, id: &str, lines: usize) -> Ou
     Output::ok(String::new())
 }
 
+fn job_status_text(record: &tipple_jobs::JobRecord) -> String {
+    match record.exit_code {
+        Some(code) => format!("{} (code {code})", record.status.label()),
+        None => record.status.label().to_string(),
+    }
+}
+
+fn job_record_json(record: &tipple_jobs::JobRecord) -> serde_json::Value {
+    serde_json::json!({
+        "id": record.id,
+        "command": record.command,
+        "cwd": record.cwd,
+        "pid": record.pid,
+        "status": record.status.label(),
+        "exitCode": record.exit_code,
+        "startedAtMs": record.started_at_ms,
+        "endedAtMs": record.ended_at_ms,
+        "elapsedMs": record.elapsed_ms(tipple_jobs::now_ms()),
+        "logPath": record.log_path,
+        "running": record.status.is_running(),
+    })
+}
+
+fn jobs_wait(registry: &tipple_jobs::JobRegistry, id: &str, timeout: u64, json: bool) -> Output {
+    match registry.wait(id, timeout.saturating_mul(1000)) {
+        Ok(record) => {
+            let finished = !record.status.is_running();
+            let success =
+                record.status == tipple_jobs::JobStatus::Exited && record.exit_code == Some(0);
+            let stdout = if json {
+                format!("{}\n", job_record_json(&record))
+            } else if finished {
+                format!("job {} {}\n", record.id, job_status_text(&record))
+            } else {
+                format!("job {} still running after {timeout}s\n", record.id)
+            };
+            let stderr = if finished || json {
+                String::new()
+            } else {
+                format!(
+                    "tipple jobs: job {} did not finish within {timeout}s\n",
+                    record.id
+                )
+            };
+            Output {
+                stdout,
+                stderr,
+                code: if success { 0 } else { 1 },
+            }
+        }
+        Err(tipple_jobs::JobError::NotFound(_)) => {
+            Output::error(format!("tipple jobs: no background job with id {id}"))
+        }
+        Err(err) => Output::error(format!("tipple jobs: {err}")),
+    }
+}
+
 fn jobs_command(args: JobsArgs) -> Output {
     let registry = tipple_jobs::JobRegistry::from_env();
     match args.action.unwrap_or(JobsAction::List) {
@@ -4122,6 +4188,7 @@ fn jobs_command(args: JobsArgs) -> Output {
             }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
+        JobsAction::Wait { id, timeout, json } => jobs_wait(&registry, &id, timeout, json),
         JobsAction::Watch {
             interval_ms,
             notify,
