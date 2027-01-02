@@ -1,7 +1,7 @@
-# TippleTree examples
+# Tipple examples
 
 Ready-made templates you can copy into a repository or your global config
-directory. Paths match where TippleTree reads each file, so a folder can be
+directory. Paths match where Tipple reads each file, so a folder can be
 copied as-is.
 
 | Example | Copy to | What it shows |

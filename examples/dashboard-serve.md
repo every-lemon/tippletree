@@ -14,7 +14,7 @@ tipple dashboard serve --port 8788 --token "$DASHBOARD_TOKEN"
 The server prints its URL and stays loopback-only:
 
 ```text
-TippleTree dashboard: http://127.0.0.1:8788/?token=...
+Tipple dashboard: http://127.0.0.1:8788/?token=...
 Local only (127.0.0.1). Press Ctrl+C to stop.
 ```
 
