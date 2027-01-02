@@ -725,8 +725,13 @@ fn shell_tokens(command: &str) -> Vec<String> {
             character.is_whitespace()
                 || matches!(character, ';' | '|' | '&' | '(' | ')' | '`' | '\n')
         })
+        .map(|token| {
+            token
+                .chars()
+                .filter(|character| !matches!(character, '\'' | '"' | '\\'))
+                .collect::<String>()
+        })
         .filter(|token| !token.is_empty())
-        .map(str::to_string)
         .collect()
 }
 
@@ -1300,6 +1305,29 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn safe_mode_blocks_quoted_network_programs() {
+        let dir = TempDir::new("safe-mode-quoted");
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &dir.path);
+        for command in [
+            "'curl' https://example.com",
+            "sh -c 'curl https://example.com'",
+            "\"wget\" https://example.com/file",
+            "c\\url https://example.com",
+            "sh -c \"npm install left-pad\"",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Deny,
+                "{command}"
+            );
+        }
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo test"})),
+            Decision::Allow
+        );
     }
 
     #[test]
