@@ -909,9 +909,10 @@ GitHub-ready release notes with a compare link when `--repo-url` is known.
 
 Without `--apply` the plan is printed and nothing is written. With `--apply`
 the manifest version is rewritten, the changelog section is inserted under the
-`# Changelog` title, `--notes-file` is written when given, the changed files are
-committed, and the tag is created. Applying refuses to run on a dirty working
-tree unless `--allow-dirty` is passed.
+`# Changelog` title (any stale `## Unreleased` block is dropped, since its
+entries are in the new section), `--notes-file` is written when given, the
+changed files are committed, and the tag is created. Applying refuses to run on
+a dirty working tree unless `--allow-dirty` is passed.
 
 Planning also refuses before anything is written when the commit range since
 the previous tag is empty, when the target tag already exists, or when the

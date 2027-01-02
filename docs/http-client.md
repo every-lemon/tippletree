@@ -28,8 +28,9 @@ followed, so a token never reaches a service the request did not name; the
 error message names the redirect origin (host and port) and never includes the
 secret. Same-origin redirects, including `https://example.test:443` to
 `https://example.test`, are followed normally. `max_body_bytes` caps the
-returned body (default 16 KiB, clamped between 256 bytes and 200 KB) and the
-response reports `truncated: true` when the cap bites.
+returned body (default 16 KiB, clamped between 256 bytes and 200 KB); reading
+stops at the cap instead of downloading the rest of the response, and the
+response reports `truncated: true` when it bites.
 
 Offline mode (`--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true`)
 refuses the tool before any socket is opened.
@@ -123,6 +124,10 @@ A secret reference is one of:
 
 An unknown reference is an error naming the refs that do exist, so the agent
 never silently sends an empty credential.
+
+`auth` replaces any `headers` entry with the same name regardless of casing, so
+a request that sets `authorization` in `headers` and also `auth` sends one
+`Authorization` header, not two.
 
 ## Redaction
 

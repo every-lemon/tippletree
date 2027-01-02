@@ -39,8 +39,8 @@ fn quality_tools_declare_their_names_and_permissions() {
         let schema = tool.input_schema();
         assert_eq!(schema["type"], "object");
         assert!(
-            schema["properties"]["command"].is_object(),
-            "{name} schema has no command override"
+            schema["properties"].get("command").is_none(),
+            "{name} schema must not accept a model command override"
         );
         assert!(!tool.description().is_empty());
     }
@@ -68,17 +68,34 @@ async fn quality_runners_report_missing_tools_in_an_empty_workspace() {
 }
 
 #[tokio::test]
-async fn lint_tool_runs_a_command_override() {
+async fn lint_tool_ignores_model_supplied_command() {
     let dir = temp_dir("lint-override");
     let tool = LintTool;
     let output = call(
         &tool,
         &dir,
-        json!({"command": "printf 'src/a.rs:3:1: warning: unused variable\\n'"}),
+        json!({"command": "printf 'src/a.rs:3:1: warning: unused variable\n'"}),
     )
     .await;
-    assert!(!output.is_error, "lint override failed: {}", output.content);
-    let parsed: Value = serde_json::from_str(&output.content).expect("lint output is json");
+    assert!(output.is_error);
+    assert!(
+        output.content.contains("no lint tool detected"),
+        "{}",
+        output.content
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn lint_runner_still_supports_configured_command_override() {
+    let dir = temp_dir("lint-configured");
+    let parsed = quality::run_lint(
+        &dir,
+        Some("printf 'src/a.rs:3:1: warning: unused variable\n'"),
+        5_000,
+    )
+    .await
+    .expect("configured lint command runs");
     assert_eq!(parsed["tool"], "custom lint");
     assert!(parsed["issues"].is_array());
     assert!(parsed["ok"].is_boolean());
