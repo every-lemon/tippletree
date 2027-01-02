@@ -1579,9 +1579,10 @@ Delete sessions not updated in the given number of days; prints the pruned ids.
 
 Rewrite one session file losslessly: messages superseded by the latest
 compaction snapshot are replaced by that snapshot's messages, earlier
-compaction events are dropped, and only the last usage line is kept. All other
-records (metadata, custom events, titles) stay as they are, and the session
-still loads with the same messages, usage, and cost.
+compaction events are dropped, and only the last usage line is kept. Bookmarks
+whose message index no longer exists in the compacted transcript are dropped,
+like a rewind does. All other records (metadata, custom events, titles) stay as
+they are, and the session still loads with the same messages, usage, and cost.
 
 | Flag | Meaning |
 | --- | --- |
@@ -2542,6 +2543,12 @@ system refuses (Windows locks the running `.exe`) is retried by moving the
 running binary to `tipple.old` beside the target first, clearing any leftover
 `tipple.old` from an earlier update before the swap and after a healthy
 verification, and restoring the previous binary if the install fails.
+
+On the next start after an update that never finished, `tipple` looks for a
+`<binary>.backup` beside itself: a binary that answers `--version` drops the
+leftover backup (`interrupted update cleaned up`), and one that fails the
+check has the previous binary restored over it and asks you to rerun the
+command.
 
 `--check` (and the legacy `--check-only` alias) reports the current and latest
 versions plus the release asset without downloading anything. Already-latest,

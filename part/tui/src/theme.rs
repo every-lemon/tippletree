@@ -62,9 +62,9 @@ pub const TOKEN_NAMES: [&str; 16] = [
     "selected_fg",
 ];
 
-pub const DEFAULT_THEME: &str = "tippletree";
+pub const DEFAULT_THEME: &str = "mono";
 
-pub const THEMES: [Theme; 6] = [
+pub const THEMES: [Theme; 7] = [
     Theme {
         name: "dark",
         accent: Color::Rgb(140, 200, 255),
@@ -178,6 +178,25 @@ pub const THEMES: [Theme; 6] = [
         reasoning: Color::Rgb(190, 160, 180),
         selected_bg: Color::Rgb(255, 160, 120),
         selected_fg: Color::Rgb(26, 12, 20),
+    },
+    Theme {
+        name: "mono",
+        accent: Color::Default,
+        shimmer_base: Color::Default,
+        shimmer_peak: Color::Default,
+        background: Color::Default,
+        foreground: Color::Default,
+        muted: Color::Default,
+        error: Color::Default,
+        warning: Color::Default,
+        success: Color::Default,
+        code_bg: Color::Default,
+        code_fg: Color::Default,
+        user: Color::Default,
+        tool: Color::Default,
+        reasoning: Color::Default,
+        selected_bg: Color::Default,
+        selected_fg: Color::Default,
     },
 ];
 
@@ -388,12 +407,21 @@ impl ThemeCatalog {
     }
 }
 
+fn base_theme(name: &str) -> Theme {
+    THEMES
+        .iter()
+        .find(|theme| theme.name.eq_ignore_ascii_case(name))
+        .or_else(|| THEMES.iter().find(|theme| theme.name == DEFAULT_THEME))
+        .copied()
+        .unwrap_or(THEMES[0])
+}
+
 fn parse_theme(name: &str, raw: &str) -> Result<Theme, String> {
     let value: toml::Value = toml::from_str(raw).map_err(|err| format!("invalid TOML: {err}"))?;
     let table = value
         .as_table()
         .ok_or_else(|| "theme file must be a table of colour tokens".to_string())?;
-    let mut theme = THEMES[0];
+    let mut theme = base_theme(name);
     theme.name = Box::leak(name.to_string().into_boxed_str());
     let mut seen: HashMap<&str, Color> = HashMap::new();
     for (key, value) in table {
@@ -668,22 +696,23 @@ mod tests {
     #[test]
     fn ships_brand_and_alternate_themes() {
         let names = theme_names();
-        assert_eq!(names.len(), 6);
+        assert_eq!(names.len(), 7);
+        assert!(names.contains(&"mono"));
         assert!(names.contains(&"tippletree"));
         assert!(names.contains(&"dark"));
         assert!(names.contains(&"light"));
         assert!(names.contains(&"high-contrast"));
         let unique: std::collections::HashSet<_> = names.iter().collect();
-        assert_eq!(unique.len(), 6);
+        assert_eq!(unique.len(), 7);
     }
 
     #[test]
     fn unknown_theme_falls_back_to_brand_default() {
-        assert_eq!(theme_by_name("nope").name, "tippletree");
-        assert_eq!(theme_by_name("default").name, "tippletree");
+        assert_eq!(theme_by_name("nope").name, "mono");
+        assert_eq!(theme_by_name("default").name, "mono");
         assert_eq!(theme_by_name("LIGHT").name, "light");
         assert_eq!(theme_index("sunset"), 5);
-        assert_eq!(theme_name_at(6), "dark");
+        assert_eq!(theme_name_at(7), "dark");
     }
 
     #[test]
@@ -691,13 +720,14 @@ mod tests {
         let (user, project) = temp_dirs();
         write_theme(&user, "aurora", "#112233");
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
         assert_eq!(catalog.names()[0], "dark");
-        assert_eq!(catalog.names()[6], "aurora");
+        assert_eq!(catalog.names()[7], "aurora");
         let aurora = catalog.by_name("aurora");
         assert_eq!(aurora.accent, Color::Rgb(0x11, 0x22, 0x33));
         assert_eq!(aurora.background, Color::Rgb(0x01, 0x02, 0x03));
-        assert_eq!(aurora.error, THEMES[0].error);
+        assert_eq!(aurora.error, theme_by_name(DEFAULT_THEME).error);
+        assert_ne!(theme_by_name(DEFAULT_THEME).error, THEMES[0].error);
         assert!(catalog.warnings().is_empty());
         let entry = catalog
             .entries()
@@ -716,7 +746,7 @@ mod tests {
         fs::write(user.join("not-string.toml"), "accent = 42\n").unwrap();
         write_theme(&user, "good", "#aabbcc");
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
         assert!(catalog.names().contains(&"good"));
         assert!(!catalog.names().contains(&"broken"));
         assert_eq!(catalog.warnings().len(), 4);
@@ -750,7 +780,21 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
+    }
+
+    #[test]
+    fn partial_custom_theme_inherits_brand_default_tokens() {
+        let (user, project) = temp_dirs();
+        write_theme(&user, "aurora", "#112233");
+        let catalog = ThemeCatalog::load_with_dirs(&user, &project);
+        let aurora = catalog.by_name("aurora");
+        let default = theme_by_name(DEFAULT_THEME);
+        assert_eq!(aurora.accent, Color::Rgb(0x11, 0x22, 0x33));
+        assert_eq!(aurora.error, default.error);
+        assert_eq!(aurora.user, default.user);
+        assert_eq!(aurora.foreground, default.foreground);
+        assert_eq!(catalog.by_name("dark").error, THEMES[0].error);
     }
 
     #[test]
@@ -769,7 +813,7 @@ mod tests {
         let parsed = parse_theme("template", STARTER_TEMPLATE).unwrap();
         assert_eq!(parsed.background, THEMES[0].background);
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 6);
+        assert_eq!(catalog.len(), 7);
         assert!(catalog.warnings().is_empty());
     }
 
@@ -826,7 +870,7 @@ mod tests {
         let path = save_theme_file(&user, "Aurora", &theme).unwrap();
         assert_eq!(path.file_name().unwrap(), "aurora.toml");
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
         let saved = catalog.by_name("aurora");
         assert_eq!(saved.accent, Color::Rgb(0x7f, 0xd1, 0xff));
         assert_eq!(saved.background, theme.background);

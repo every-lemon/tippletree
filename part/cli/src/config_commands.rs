@@ -458,6 +458,25 @@ pub fn validate_config(
         }
     }
 
+    if config.subagents.max_turns == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.max_turns",
+            "max turns must be at least 1",
+        ));
+    }
+    if config.subagents.max_parallel == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.max_parallel",
+            "max parallel subagents must be at least 1",
+        ));
+    }
+    if config.subagents.timeout_secs == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.timeout_secs",
+            "subagent timeout must be at least 1 second",
+        ));
+    }
+
     if config.ci_watch.enabled && config.ci_watch.poll_interval_secs == 0 {
         issues.push(ConfigIssue::error(
             "ci_watch.poll_interval_secs",
@@ -596,6 +615,25 @@ pub fn validate_config(
                 "LSP server needs at least one file extension",
             ));
         }
+    }
+
+    if config.subagents.max_turns == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.max_turns",
+            "subagent max_turns must be at least 1",
+        ));
+    }
+    if config.subagents.max_parallel == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.max_parallel",
+            "subagent max_parallel must be at least 1",
+        ));
+    }
+    if config.subagents.timeout_secs == 0 {
+        issues.push(ConfigIssue::error(
+            "subagents.timeout_secs",
+            "subagent timeout_secs must be at least 1",
+        ));
     }
 
     if let Some(provider) = config
@@ -858,6 +896,9 @@ pub fn redacted_config(config: &Config) -> Config {
     }
     if redacted.issues.linear_api_key.is_some() {
         redacted.issues.linear_api_key = Some("<redacted>".to_string());
+    }
+    if redacted.sync_server.token.is_some() {
+        redacted.sync_server.token = Some("<redacted>".to_string());
     }
     for database in redacted.databases.values_mut() {
         database.url = tipple_tools::db::redact_url(&database.url);
@@ -1505,6 +1546,42 @@ pub fn apply_config_set(
             config.issues.labels = labels.clone();
             Ok(format!("issues.labels = {}", labels.join(", ")))
         }
+        "issues.triage.assignees" => {
+            let assignees: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|assignee| !assignee.is_empty() && *assignee != "none")
+                .map(str::to_string)
+                .collect();
+            config.issues.triage.assignees = assignees.clone();
+            Ok(format!(
+                "issues.triage.assignees = {}",
+                assignees.join(", ")
+            ))
+        }
+        "issues.triage.duplicate_threshold" => {
+            let parsed: f64 = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected a number between 0 and 1, got `{value}`"))?;
+            if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+                return Err(format!(
+                    "{key}: expected a number between 0 and 1, got `{value}`"
+                ));
+            }
+            config.issues.triage.duplicate_threshold = parsed;
+            Ok(format!("issues.triage.duplicate_threshold = {parsed}"))
+        }
+        "issues.triage.comment" => {
+            let parsed = parse_bool(key, value)?;
+            config.issues.triage.comment = parsed;
+            Ok(format!("issues.triage.comment = {parsed}"))
+        }
+        "issues.triage.limit" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.issues.triage.limit = parsed;
+            Ok(format!("issues.triage.limit = {parsed}"))
+        }
         "commit.scan_secrets" => {
             let parsed: bool = value
                 .trim()
@@ -1670,15 +1747,47 @@ fn update_profile_scalar(
     themes: &[&str],
     providers: &[&str],
 ) -> Result<String, String> {
+    update_sparse_config(path, key, value, themes, providers, true, "profile")
+}
+
+pub fn update_user_config(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+) -> Result<String, String> {
+    update_sparse_config(path, key, value, themes, providers, false, "config")
+}
+
+fn update_sparse_config(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+    clear_profile: bool,
+    label: &str,
+) -> Result<String, String> {
     let before = tipple_config::load_from(path).map_err(|err| err.to_string())?;
-    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-    let mut overlay: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.to_string()),
+    };
+    let mut overlay: toml::Value = if contents.trim().is_empty() {
+        toml::Value::Table(toml::Table::new())
+    } else {
+        toml::from_str(&contents).map_err(|err| err.to_string())?
+    };
     if !overlay.is_table() {
-        return Err("profile must be a TOML table of config overrides".to_string());
+        return Err(format!("{label} must be a TOML table"));
     }
     let mut after = before.clone();
     let changed = apply_config_set(&mut after, key, value, themes, providers)?;
-    after.general.profile = None;
+    if clear_profile {
+        after.general.profile = None;
+    }
     let before_value = toml::Value::try_from(&before).map_err(|err| err.to_string())?;
     let after_value = toml::Value::try_from(&after).map_err(|err| err.to_string())?;
     let mut changes = Vec::new();
@@ -2195,6 +2304,29 @@ mod tests {
     }
 
     #[test]
+    fn validation_checks_subagent_limits() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key.starts_with("subagents."))
+        );
+
+        config.subagents.max_turns = 0;
+        config.subagents.max_parallel = 0;
+        config.subagents.timeout_secs = 0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("error: subagents.max_turns"), "{joined}");
+        assert!(joined.contains("error: subagents.max_parallel"), "{joined}");
+        assert!(joined.contains("error: subagents.timeout_secs"), "{joined}");
+    }
+
+    #[test]
     fn validation_checks_database_urls() {
         let mut config = Config::default();
         config
@@ -2530,6 +2662,45 @@ mod tests {
     }
 
     #[test]
+    fn validation_rejects_zero_subagent_limits() {
+        let mut config = Config::default();
+        config.subagents.max_turns = 0;
+        config.subagents.max_parallel = 0;
+        config.subagents.timeout_secs = 0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: subagents.max_turns: subagent max_turns must be at least 1"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: subagents.max_parallel: subagent max_parallel must be at least 1"
+            ),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: subagents.timeout_secs: subagent timeout_secs must be at least 1"
+            ),
+            "{joined}"
+        );
+        let defaults =
+            validate_config(&Config::default(), THEMES, known_providers(), &providers_ok);
+        assert!(
+            !defaults
+                .iter()
+                .any(|issue| issue.key.starts_with("subagents.")),
+            "{:?}",
+            defaults
+        );
+    }
+
+    #[test]
     fn validation_report_formats_and_failure_exit_state() {
         let mut config = Config::default();
         config.general.theme = "missing".to_string();
@@ -2561,6 +2732,7 @@ mod tests {
             },
         );
         config.tools.web_search.api_key = Some("search-secret".to_string());
+        config.sync_server.token = Some("hub-token-secret".to_string());
         config.mcp.servers.insert(
             "docs".to_string(),
             McpServerConfig {
@@ -2587,6 +2759,7 @@ mod tests {
         for secret in [
             "sk-super-secret",
             "search-secret",
+            "hub-token-secret",
             "bearer-secret",
             "header-secret",
             "env-secret",
@@ -2601,6 +2774,7 @@ mod tests {
                 .and_then(|p| p.api_key.as_deref()),
             Some("<redacted>")
         );
+        assert_eq!(parsed.sync_server.token.as_deref(), Some("<redacted>"));
     }
 
     #[test]
@@ -2762,6 +2936,75 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.general.default_model, None);
+    }
+
+    #[test]
+    fn set_parses_issue_triage_scalar_keys() {
+        let mut config = Config::default();
+        apply_config_set(
+            &mut config,
+            "issues.triage.assignees",
+            "alice, bob",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(
+            config.issues.triage.assignees,
+            vec!["alice".to_string(), "bob".to_string()]
+        );
+        apply_config_set(
+            &mut config,
+            "issues.triage.assignees",
+            "none",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(config.issues.triage.assignees.is_empty());
+        apply_config_set(
+            &mut config,
+            "issues.triage.duplicate_threshold",
+            "0.75",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!((config.issues.triage.duplicate_threshold - 0.75).abs() < f64::EPSILON);
+        assert!(apply_config_set(
+            &mut config,
+            "issues.triage.duplicate_threshold",
+            "1.5",
+            THEMES,
+            known_providers(),
+        )
+        .is_err());
+        apply_config_set(
+            &mut config,
+            "issues.triage.comment",
+            "off",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(!config.issues.triage.comment);
+        apply_config_set(
+            &mut config,
+            "issues.triage.limit",
+            "25",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(config.issues.triage.limit, 25);
+        assert!(apply_config_set(
+            &mut config,
+            "issues.triage.limit",
+            "-1",
+            THEMES,
+            known_providers(),
+        )
+        .is_err());
     }
 
     #[test]

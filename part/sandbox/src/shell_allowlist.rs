@@ -196,7 +196,7 @@ fn unwrap_wrapper(tokens: &[String]) -> Wrapper {
     }
     if !matches!(
         program,
-        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "time" | "command" | "exec"
+        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "time" | "command" | "exec" | "busybox"
     ) {
         return Wrapper::NotWrapper;
     }
@@ -290,6 +290,9 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                 if character == '`' || (character == '$' && chars.peek() == Some(&'(')) {
                     return Err("command substitution requires approval".to_string());
                 }
+                if character == '$' {
+                    return Err("variable expansion requires approval".to_string());
+                }
                 current.push(character);
                 continue;
             }
@@ -305,8 +308,11 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                 current.push(character);
             }
             '`' => return Err("backtick command substitution requires approval".to_string()),
-            '$' if chars.peek() == Some(&'(') => {
-                return Err("command substitution requires approval".to_string())
+            '$' => {
+                if chars.peek() == Some(&'(') {
+                    return Err("command substitution requires approval".to_string());
+                }
+                return Err("variable expansion requires approval".to_string());
             }
             '(' | ')' => return Err("subshell syntax requires approval".to_string()),
             '>' | '<' => {
@@ -719,6 +725,35 @@ mod tests {
             Some(PolicyDecision::Allow)
         );
         assert_eq!(decision(&scoped, "env rm -rf /"), Some(PolicyDecision::Ask));
+    }
+
+    #[test]
+    fn variable_expansion_and_busybox_ask() {
+        let list = allowlist(&["cargo test", "echo", "busybox", "cat logs"]);
+        for command in [
+            "cargo test $HOME",
+            "cargo test ${HOME}",
+            "cargo test --target $TARGET",
+            "echo $PATH",
+            "echo \"$PATH\"",
+            "cat logs/$FILE",
+            "busybox rm -rf /",
+            "busybox sh -c 'rm -rf /'",
+        ] {
+            assert_eq!(
+                decision(&list, command),
+                Some(PolicyDecision::Ask),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            decision(&list, "echo 'literal $PATH'"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test --all"),
+            Some(PolicyDecision::Allow)
+        );
     }
 
     #[test]

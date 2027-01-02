@@ -72,6 +72,26 @@ fn audit_log_prints_entries_and_filters_by_tool() {
 }
 
 #[test]
+fn config_set_preserves_sparse_user_config() {
+    let root = temp_root("sparse-set");
+    write_config(&root, "[general]\ntheme = \"forest\"\n");
+    let set = run_tipple(&root, &["config", "set", "budget.daily_usd", "10"]);
+    assert!(
+        set.status.success(),
+        "{}",
+        String::from_utf8_lossy(&set.stderr)
+    );
+    let written =
+        fs::read_to_string(root.join("config").join("tippletree").join("config.toml")).unwrap();
+    let document: toml::Value = toml::from_str(&written).unwrap();
+    assert_eq!(document["general"]["theme"].as_str(), Some("forest"));
+    assert_eq!(document["budget"]["daily_usd"].as_float(), Some(10.0));
+    assert!(document.get("config_version").is_none(), "{written}");
+    assert!(document.get("providers").is_none(), "{written}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn config_set_policy_preset_updates_project_policy_layer() {
     let root = temp_root("policy-project");
     let policy_dir = root.join("work").join(".tippletree");

@@ -52,10 +52,30 @@ impl Tool for WriteTool {
             }
         }
         if let Some(parent) = full_path.parent() {
-            fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
+            match fs::metadata(parent) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => {
+                    return Ok(ToolOutput::error(
+                        ToolKind::Write,
+                        path.to_string(),
+                        format!("cannot write {path}: parent path is a file"),
+                    ));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    fs::create_dir_all(parent).map_err(|err| {
+                        ToolError::Io(format!("cannot create {}: {err}", parent.display()))
+                    })?;
+                }
+                Err(err) => {
+                    return Err(ToolError::Io(format!(
+                        "cannot access {}: {err}",
+                        parent.display()
+                    )));
+                }
+            }
         }
         tipple_sandbox::write_file_no_follow(&full_path, content.as_bytes())
-            .map_err(|err| ToolError::Io(err.to_string()))?;
+            .map_err(|err| ToolError::Io(format!("cannot write {path}: {err}")))?;
         ctx.record_content(&full_path, content);
         let display = ToolDisplay::new(ToolKind::Write, path_to_display(&full_path))
             .with_preview(first_lines(content, 20));
@@ -105,6 +125,31 @@ mod tests {
             fs::read_to_string(dir.join("nested/a.txt")).unwrap(),
             "hello tipple\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reports_a_file_parent_without_partial_writes() {
+        let dir = std::env::temp_dir().join(format!("tipple-write-parent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("blocker"), "keep\n").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let output = WriteTool
+            .execute(
+                json!({"path": "blocker/child.txt", "content": "new\n"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("parent path is a file"),
+            "{}",
+            output.content
+        );
+        assert_eq!(fs::read_to_string(dir.join("blocker")).unwrap(), "keep\n");
+        assert!(!dir.join("blocker").join("child.txt").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }
