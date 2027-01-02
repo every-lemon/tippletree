@@ -493,7 +493,20 @@ impl Sandbox {
                 ));
             }
             if program == "git" {
-                if let Some(subcommand) = tokens.get(index + 1) {
+                let mut cursor = index + 1;
+                while let Some(argument) = tokens.get(cursor) {
+                    if matches!(
+                        argument.as_str(),
+                        "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+                    ) {
+                        cursor += 2;
+                    } else if argument.starts_with('-') {
+                        cursor += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if let Some(subcommand) = tokens.get(cursor) {
                     if matches!(
                         subcommand.as_str(),
                         "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule" | "remote"
@@ -1384,6 +1397,8 @@ mod tests {
             "wget https://example.com/file",
             "git push origin main",
             "git clone https://example.com/repo",
+            "git -C . push origin main",
+            "git -c core.hooksPath=. clone https://example.com/repo",
             "npm install left-pad",
             "npm ci",
             "pnpm add vite",
@@ -1410,6 +1425,7 @@ mod tests {
             "cargo test --workspace",
             "npm test",
             "git status",
+            "git -C . status",
             "ls -la",
             "python3 script.py",
         ] {
