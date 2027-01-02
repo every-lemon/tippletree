@@ -278,6 +278,14 @@ Compare two forks side by side
 
 Rebuild the session search index
 
+### `tipple sessions rm`
+
+Delete a saved session along with its index entry
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+
 ### `tipple sessions prune`
 
 Delete sessions older than a number of days

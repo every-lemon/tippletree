@@ -981,6 +981,16 @@ pub enum SessionsAction {
     },
     #[command(about = "Rebuild the session search index")]
     Reindex,
+    #[command(
+        name = "rm",
+        alias = "delete",
+        alias = "remove",
+        about = "Delete a saved session along with its index entry"
+    )]
+    Rm {
+        #[arg(help = "Session id")]
+        id: String,
+    },
     #[command(about = "Delete sessions older than a number of days")]
     Prune {
         #[arg(long, help = "Remove sessions not updated in this many days")]
@@ -6832,6 +6842,10 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 )),
                 Err(err) => sessions_error(err),
             },
+            SessionsAction::Rm { id } => match store.delete(&id) {
+                Ok(()) => Output::ok(format!("removed session {id}\n")),
+                Err(err) => sessions_error(err),
+            },
             SessionsAction::Prune { older_than } => match store.prune_days(older_than) {
                 Ok(removed) if removed.is_empty() => Output::ok("no sessions pruned\n".to_string()),
                 Ok(removed) => Output::ok(format!(
@@ -10790,6 +10804,30 @@ mod tests {
         assert!(verbose
             .stderr
             .contains("detail: provider authentication error"));
+    }
+
+    #[test]
+    fn sessions_rm_parses_and_reports_unknown_ids() {
+        match Cli::try_parse_from(["tipple", "sessions", "rm", "abc123"])
+            .unwrap()
+            .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Rm { id }) => assert_eq!(id, "abc123"),
+                _ => panic!("expected rm"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        let missing = run(["tipple", "sessions", "rm", "missing-session-id"]);
+        assert_eq!(missing.code, 1);
+        assert!(missing.stdout.is_empty());
+        assert!(
+            missing
+                .stderr
+                .contains("session not found: missing-session-id"),
+            "{}",
+            missing.stderr
+        );
     }
 
     #[test]
