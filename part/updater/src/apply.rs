@@ -387,15 +387,51 @@ pub fn apply_main(args: &[String]) -> i32 {
     };
     let code = match Command::new(&request.target)
         .args(format_verify_args(&verify))
-        .status()
+        .spawn()
     {
-        Ok(status) => status.code().unwrap_or(1),
+        Ok(mut child) => match wait_for_verify_child(&mut child, VERIFY_TIMEOUT) {
+            Some(code) => code,
+            None => {
+                eprintln!(
+                    "tipple update: the new binary did not verify within {}s",
+                    VERIFY_TIMEOUT.as_secs()
+                );
+                1
+            }
+        },
         Err(err) => {
             eprintln!("tipple update: failed to re-exec new binary: {err}");
             1
         }
     };
     finish_verify_run(&fs, &request.target, &request.backup, code)
+}
+
+const VERIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn wait_for_verify_child(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Option<i32> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.code().unwrap_or(1)),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 fn finish_verify_run(fs: &dyn FileSystem, target: &Path, backup: &Path, code: i32) -> i32 {
@@ -530,6 +566,25 @@ mod tests {
         replace_binary(&fs, &target, &staged, &backup).unwrap();
         assert_eq!(fs.get(&backup).unwrap(), b"old-binary");
         assert!(fs.executable.borrow().contains(&backup));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verify_child_is_killed_after_the_timeout() {
+        let mut quick = Command::new("sh").args(["-c", "exit 3"]).spawn().unwrap();
+        assert_eq!(
+            wait_for_verify_child(&mut quick, std::time::Duration::from_secs(5)),
+            Some(3)
+        );
+
+        let mut stuck = Command::new("sh").args(["-c", "sleep 30"]).spawn().unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            wait_for_verify_child(&mut stuck, std::time::Duration::from_millis(80)),
+            None
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(stuck.try_wait().unwrap().is_some());
     }
 
     #[test]
