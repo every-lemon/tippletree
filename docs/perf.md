@@ -82,3 +82,32 @@ one, the wrapped command's wall time, and the ranked functions.
 
 See [commands.md](commands.md) for the full flag list and
 [bench.md](bench.md) for `tipple bench`, which scores model routes instead.
+
+## Performance budgets in CI
+
+`perf/budgets.json` holds the checked-in budgets the `performance budgets` CI
+job compares a release build against:
+
+| Field | Meaning |
+| --- | --- |
+| `binary_bytes` | largest accepted size of the release `tipple` binary |
+| `startup_ms` | largest accepted median wall time of `tipple --version` |
+| `rss_kb` | largest accepted peak resident memory of that process |
+| `regression_pct` | allowed slowdown for each hot-path workload |
+| `workloads` | ns/iter baseline for each `tipple perf run` workload |
+
+The job builds `tipple` in release mode and runs
+
+```sh
+python3 scripts/perf-budget.py --binary target/release/tipple
+```
+
+which prints one row per metric (`actual`, `budget`, `status`) and always
+exits 0 unless `--gate` is passed. The job is informative today: it reports the
+numbers on every pull request and does not block a merge. `--json` prints the
+same rows as an object.
+
+To take a fresh baseline or raise a budget, run `tipple perf run --json` and
+the script with the same binary, then commit the new numbers in
+`perf/budgets.json`. A budget change is a deliberate edit in review, never an
+automatic bump.

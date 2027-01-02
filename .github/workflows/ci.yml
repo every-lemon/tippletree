@@ -47,6 +47,29 @@ jobs:
       - name: Checksum combiner fixture test
         run: bash scripts/test-combine-checksums.sh
 
+  perf:
+    name: performance budgets
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+          key: perf-${{ hashFiles('**/Cargo.lock') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build release binary
+        run: cargo build --release -p tipple-cli --bin tipple
+      - name: Check performance budgets
+        run: python3 scripts/perf-budget.py --binary target/release/tipple
+
   cross:
     name: check ${{ matrix.target }}
     if: github.event_name != 'schedule'
