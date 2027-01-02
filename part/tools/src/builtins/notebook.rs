@@ -523,6 +523,20 @@ impl Tool for NotebookTool {
                     }
                     Err(other) => return Err(other),
                 };
+                if let Some(list) = &selected {
+                    let total = notebook
+                        .get("cells")
+                        .and_then(Value::as_array)
+                        .map(Vec::len)
+                        .unwrap_or(0);
+                    for &index in list {
+                        if index >= total {
+                            return Err(ToolError::InvalidArgs(format!(
+                                "cell {index} out of range"
+                            )));
+                        }
+                    }
+                }
                 let text = format_notebook(&notebook, selected.as_deref(), path);
                 let content = truncate_output(&text, MAX_OUTPUT_CHARS);
                 Ok(ToolOutput {
@@ -695,6 +709,27 @@ mod tests {
         assert!(output.content.contains("# Demo"));
         assert!(output.content.contains("[1] code (execution_count=1)"));
         assert!(output.content.contains("stream/stdout: hello"));
+    }
+
+    #[tokio::test]
+    async fn rejects_out_of_range_cell_indices_when_reading() {
+        let root = temp_dir("range");
+        let path = root.join("demo.ipynb");
+        std::fs::write(&path, serde_json::to_string(&sample_notebook()).unwrap()).unwrap();
+        let tool = NotebookTool;
+        let ctx = ToolContext::new(&root);
+        let error = tool
+            .execute(json!({"path": "demo.ipynb", "cells": [0, 9]}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cell 9 out of range"));
+        let selected = tool
+            .execute(json!({"path": "demo.ipynb", "cells": [1]}), &ctx)
+            .await
+            .unwrap();
+        assert!(!selected.is_error);
+        assert!(selected.content.contains("[1] code"));
+        assert!(!selected.content.contains("[0] markdown"));
     }
 
     #[tokio::test]
