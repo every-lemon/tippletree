@@ -318,7 +318,7 @@ mod tests {
                     json: true,
                 }),
             },
-            Some(dir),
+            Some(dir.clone()),
         );
         assert_eq!(empty_json.code, 0, "{}", empty_json.stderr);
         assert_eq!(empty_json.stdout, "[]\n");
