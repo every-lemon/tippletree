@@ -1282,6 +1282,14 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         let Some(mut message) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
+        if !message.is_object() {
+            return write_json(
+                &mut writer,
+                400,
+                json!({"error": "rpc request must be a JSON object"}),
+            )
+            .await;
+        }
         let rpc_method = message
             .get("method")
             .and_then(Value::as_str)
@@ -1437,18 +1445,42 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         let Some(body) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
-        let id = body
+        let Some(id) = body
             .get("id")
             .or_else(|| body.get("requestId"))
             .cloned()
-            .unwrap_or(Value::Null);
+            .filter(|value| !value.is_null())
+        else {
+            return write_json(&mut writer, 400, json!({"error": "missing id"})).await;
+        };
         let decision = body
             .get("decision")
             .and_then(Value::as_str)
             .unwrap_or("resolved");
+        if !matches!(decision, "resolved" | "override") {
+            return write_json(
+                &mut writer,
+                400,
+                json!({"error": format!("unknown decision `{decision}` (use resolved or override)")}),
+            )
+            .await;
+        }
         let mut result = json!({"decision": decision});
         if decision == "override" {
-            result["reason"] = body.get("reason").cloned().unwrap_or_else(|| json!(""));
+            let reason = body
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if reason.is_empty() {
+                return write_json(
+                    &mut writer,
+                    400,
+                    json!({"error": "override requires a non-empty reason"}),
+                )
+                .await;
+            }
+            result["reason"] = json!(reason);
         }
         let message = json!({"jsonrpc": "2.0", "id": id, "result": result});
         if let Err(err) = bridge.send_line(&message) {
@@ -2287,6 +2319,64 @@ mod tests {
         .await;
         assert_eq!(status, 409, "{body}");
 
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rpc_and_second_opinion_reject_malformed_bodies() {
+        let (handle, dir) = start_test_server().await;
+        for body in ["[1,2]", "null", "\"text\""] {
+            let (status, response, _) = http_request(
+                handle.addr,
+                "POST",
+                "/api/rpc",
+                Some("test-token"),
+                Some(body),
+            )
+            .await;
+            assert_eq!(status, 400, "{body}: {response}");
+            assert!(response.contains("must be a JSON object"), "{response}");
+        }
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/second_opinion",
+            Some("test-token"),
+            Some(r#"{"decision":"resolved"}"#),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("missing id"), "{body}");
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/second_opinion",
+            Some("test-token"),
+            Some(r#"{"id":1,"decision":"maybe"}"#),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("unknown decision"), "{body}");
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/second_opinion",
+            Some("test-token"),
+            Some(r#"{"id":1,"decision":"override","reason":"   "}"#),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("non-empty reason"), "{body}");
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/second_opinion",
+            Some("test-token"),
+            Some(r#"{"id":1,"decision":"resolved"}"#),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
