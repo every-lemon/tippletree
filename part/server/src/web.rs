@@ -467,8 +467,10 @@ impl Bridge {
                         }
                     }
                 }
-                if value.get("method").and_then(Value::as_str) == Some("permission/request") {
-                    relay_for_reader.forward(&value);
+                match value.get("method").and_then(Value::as_str) {
+                    Some("permission/request") => relay_for_reader.forward(&value),
+                    Some("permission/batchRequest") => relay_for_reader.forward_batch(&value),
+                    _ => {}
                 }
                 let _ = events_for_reader.send(value);
             }

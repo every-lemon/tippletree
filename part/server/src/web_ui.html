@@ -841,6 +841,64 @@ button { cursor: pointer; }
     $("modalBackdrop").classList.remove("hidden");
   }
 
+  function showBatchPermission(request) {
+    const params = request.params || {};
+    const batchId = params.requestId || request.id;
+    const requests = Array.isArray(params.requests) ? params.requests : [];
+    if (requests.length === 0) return;
+    state.pendingPermission = { id: batchId, batch: true, decisions: {}, total: requests.length };
+    const card = $("modalCard");
+    clear(card);
+    card.appendChild(el("h2", "", "Approve " + requests.length + " tool requests"));
+    card.appendChild(el("p", "", "TippleTree wants to run these tools. Answer each request; the batch is sent back once every request has an answer."));
+    requests.forEach((item, index) => {
+      const block = el("div", "batch-item");
+      block.appendChild(el("h3", "", (index + 1) + ". " + (item.tool || "tool")));
+      const pre = el("pre", "");
+      pre.textContent = JSON.stringify(item.input || {}, null, 2);
+      block.appendChild(pre);
+      const actions = el("div", "modal-actions");
+      [["deny", "Deny", "ghost danger"], ["allow_once", "Approve once", "primary"], ["always", "Always allow", "ghost"]].forEach(([value, label, cls]) => {
+        const button = el("button", cls, label);
+        button.type = "button";
+        button.style.width = "auto";
+        button.addEventListener("click", () => chooseBatchDecision(item.requestId, value, block));
+        actions.appendChild(button);
+      });
+      block.appendChild(actions);
+      card.appendChild(block);
+    });
+    $("modalBackdrop").classList.remove("hidden");
+  }
+
+  function chooseBatchDecision(requestId, value, block) {
+    if (!state.pendingPermission || !state.pendingPermission.batch) return;
+    if (requestId in state.pendingPermission.decisions) return;
+    state.pendingPermission.decisions[requestId] = value;
+    block.dataset.decision = value;
+    block.querySelectorAll("button").forEach((button) => {
+      button.disabled = true;
+      button.style.opacity = button.textContent === { deny: "Deny", allow_once: "Approve once", always: "Always allow" }[value] ? "1" : "0.45";
+    });
+    if (Object.keys(state.pendingPermission.decisions).length >= state.pendingPermission.total) {
+      submitBatchPermission();
+    }
+  }
+
+  async function submitBatchPermission() {
+    const pending = state.pendingPermission;
+    if (!pending || !pending.batch) return;
+    try {
+      await api("/api/permission", {
+        method: "POST",
+        body: JSON.stringify({ id: pending.id, result: { decisions: pending.decisions } })
+      });
+      closeModal();
+    } catch (error) {
+      addMessage("error", "Permission response failed: " + error.message);
+    }
+  }
+
   async function respondPermission(id, result) {
     if (!state.pendingPermission || state.pendingPermission.id !== id) return;
     state.pendingPermission.result = result;
@@ -1134,6 +1192,9 @@ button { cursor: pointer; }
         break;
       case "permission/request":
         showPermission(message);
+        break;
+      case "permission/batchRequest":
+        showBatchPermission(message);
         break;
       case "approval/pending": {
         state.approvalPhone.set(String(params.requestId), {

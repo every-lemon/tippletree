@@ -1318,8 +1318,9 @@ sign = false
 
 ### `[approval_push]`
 
-Forward `permission/request` approvals from `tipple serve --web` to a phone and
-let the phone approve or deny through the web client.
+Forward `permission/request` approvals (and each member of a
+`permission/batchRequest`) from `tipple serve --web` to a phone and let the
+phone approve or deny through the web client.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

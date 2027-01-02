@@ -23,6 +23,7 @@ pub struct ApprovalRelay {
     events: broadcast::Sender<Value>,
     pending: Mutex<HashMap<String, PendingApproval>>,
     by_request: Mutex<HashMap<String, String>>,
+    batches: Mutex<HashMap<String, Vec<Value>>>,
     next_id: AtomicU64,
 }
 
@@ -81,6 +82,7 @@ impl ApprovalRelay {
             events,
             pending: Mutex::new(HashMap::new()),
             by_request: Mutex::new(HashMap::new()),
+            batches: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
         }
     }
@@ -191,6 +193,38 @@ impl ApprovalRelay {
         }
     }
 
+    pub fn forward_batch(self: &Arc<Self>, message: &Value) {
+        let Some(batch_id) = message.get("id").cloned() else {
+            return;
+        };
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        let session_id = params.get("sessionId").cloned();
+        let Some(requests) = params.get("requests").and_then(Value::as_array) else {
+            return;
+        };
+        let mut members = Vec::new();
+        for item in requests {
+            let Some(request_id) = item.get("requestId").cloned() else {
+                continue;
+            };
+            let mut member_params = json!({
+                "tool": item.get("tool").cloned().unwrap_or(Value::Null),
+                "input": item.get("input").cloned().unwrap_or_else(|| json!({})),
+            });
+            if let (Some(session), Some(map)) = (&session_id, member_params.as_object_mut()) {
+                map.insert("sessionId".to_string(), session.clone());
+            }
+            members.push(request_id.clone());
+            self.forward(&json!({"id": request_id, "params": member_params}));
+        }
+        if !members.is_empty() {
+            self.batches
+                .lock()
+                .unwrap()
+                .insert(id_key(&batch_id), members);
+        }
+    }
+
     pub fn expire(&self, approval_id: &str) -> bool {
         self.finish(approval_id, "deny", "expired", "timeout", true)
             .is_some()
@@ -203,6 +237,47 @@ impl ApprovalRelay {
         let Some(id) = response.get("id") else {
             return;
         };
+        if let Some(decisions) = response
+            .get("result")
+            .and_then(|result| result.get("decisions"))
+            .and_then(Value::as_object)
+        {
+            for (request_id, value) in decisions {
+                let decision = normalize_decision(value.as_str().unwrap_or(""))
+                    .unwrap_or_else(|_| "deny".to_string());
+                let request_id = Value::String(request_id.clone());
+                if let Some(approval_id) = self
+                    .by_request
+                    .lock()
+                    .unwrap()
+                    .get(&id_key(&request_id))
+                    .cloned()
+                {
+                    self.finish(&approval_id, &decision, "resolved", "web", false);
+                }
+            }
+            let members = self
+                .batches
+                .lock()
+                .unwrap()
+                .remove(&id_key(id))
+                .unwrap_or_default();
+            for member in members {
+                if decisions.contains_key(member.as_str().unwrap_or("")) {
+                    continue;
+                }
+                if let Some(approval_id) = self
+                    .by_request
+                    .lock()
+                    .unwrap()
+                    .get(&id_key(&member))
+                    .cloned()
+                {
+                    self.finish(&approval_id, "deny", "resolved", "web", false);
+                }
+            }
+            return;
+        }
         let approval_id = self.by_request.lock().unwrap().get(&id_key(id)).cloned();
         let Some(approval_id) = approval_id else {
             return;
@@ -508,6 +583,57 @@ mod tests {
             events,
         ));
         (relay, in_rx, events_rx)
+    }
+
+    #[tokio::test]
+    async fn batch_requests_forward_each_member_and_resolve_from_decisions() {
+        let (relay, mut in_rx, mut events) = relay();
+        relay.forward_batch(&json!({
+            "jsonrpc": "2.0",
+            "id": "batch-1",
+            "method": "permission/batchRequest",
+            "params": {
+                "requestId": "batch-1",
+                "requests": [
+                    {"requestId": "perm-1", "tool": "write", "input": {"path": "a.txt"}},
+                    {"requestId": "perm-2", "tool": "shell", "input": {"command": "ls"}}
+                ]
+            }
+        }));
+        let mut forwarded = Vec::new();
+        for _ in 0..4 {
+            let event = events.recv().await.unwrap();
+            if event["method"] == "approval/pending" {
+                forwarded.push(event["params"].clone());
+            }
+        }
+        assert_eq!(forwarded.len(), 2, "one approval per batch member");
+        assert_eq!(forwarded[0]["requestId"], "perm-1");
+        assert_eq!(forwarded[0]["tool"], "write");
+        assert_eq!(forwarded[1]["requestId"], "perm-2");
+        assert_eq!(forwarded[1]["tool"], "shell");
+        assert_eq!(relay.list_pending().len(), 2);
+        let first_approval = forwarded[0]["approvalId"].as_str().unwrap().to_string();
+        let second_approval = forwarded[1]["approvalId"].as_str().unwrap().to_string();
+
+        relay.resolve_from_response(&json!({
+            "jsonrpc": "2.0",
+            "id": "batch-1",
+            "result": {"decisions": {"perm-1": "allow_once"}}
+        }));
+        assert!(relay.list_pending().is_empty());
+        assert_eq!(
+            relay.get(&first_approval).unwrap()["decision"],
+            "allow_once"
+        );
+        assert_eq!(relay.get(&second_approval).unwrap()["decision"], "deny");
+        assert!(
+            in_rx.try_recv().is_err(),
+            "batch decisions must not send individual responses"
+        );
+        while let Ok(event) = events.try_recv() {
+            assert_eq!(event["method"], "approval/resolved");
+        }
     }
 
     #[tokio::test]

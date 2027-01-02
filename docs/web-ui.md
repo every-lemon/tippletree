@@ -45,7 +45,11 @@ transport for editors and IDEs.
   method.
 - **Approvals** — `permission/request` opens a modal with Approve once,
   Always allow, and Deny; the response is relayed to the same app-server
-  approval gate used by the TUI.
+  approval gate used by the TUI. A `permission/batchRequest` opens one modal
+  listing every grouped request, each with its own Deny / Approve once /
+  Always allow choice; when every request is answered the client posts
+  `{"id": "<batchId>", "result": {"decisions": {"<requestId>": "allow_once"}}}`
+  to `/api/permission`.
 - **Review mode** — when `[review].enabled = true` and `auto_approve = false`,
   `write` and `edit` changes arrive as `review/request` events with hunk
   approve/reject controls before the change lands.
@@ -75,7 +79,7 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
 | `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
-| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny` |
+| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "<batchId>", "result": {"decisions": {...}}}` |
 | `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
 | `GET /api/approval?id=<id>` | required | Read one forwarded approval (`approvalId`, `tool`, `input`, `status`, `decision`, `url`) |
 | `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}` |
