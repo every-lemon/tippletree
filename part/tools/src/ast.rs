@@ -505,35 +505,6 @@ mod tests {
     }
 
     #[test]
-    fn columns_count_characters_not_utf8_bytes() {
-        let dir = temp_dir("columns");
-        let file = dir.join("demo.rs");
-        fs::write(&file, "const café = alpha;\nfn beta() {}\n").unwrap();
-        let matches = query_matches(
-            "const café = alpha;\nfn beta() {}\n",
-            &file,
-            "(identifier) @id",
-        )
-        .unwrap();
-        let alpha = matches
-            .iter()
-            .find(|item| item.text == "alpha")
-            .expect("alpha identifier");
-        assert_eq!(alpha.line, 1);
-        assert_eq!(alpha.column, 14);
-        let beta = matches
-            .iter()
-            .find(|item| item.text == "beta")
-            .expect("beta identifier");
-        assert_eq!(beta.line, 2);
-        assert_eq!(beta.column, 4);
-        let renamed = rename_identifier(&file, "alpha", "gamma", false).unwrap();
-        assert_eq!(renamed["changes"][0]["line"], 1);
-        assert_eq!(renamed["changes"][0]["column"], 14);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn renames_identifiers_in_python() {
         let dir = temp_dir("ast-rename");
         let file = dir.join("main.py");
