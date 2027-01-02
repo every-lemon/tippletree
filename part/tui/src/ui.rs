@@ -3961,6 +3961,7 @@ fn modal_active(state: &TuiState) -> bool {
         || state.permissions_overlay.is_some()
         || state.memory_overlay.is_some()
         || state.theme_editor.is_some()
+        || state.theme_picker.is_some()
         || state.image_overlay.is_some()
         || state.workspace_picker.is_some()
         || state.command_palette.is_some()
@@ -4692,6 +4693,59 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
+    }
+
+    if let Some(picker) = &state.theme_picker {
+        let height = (picker.names.len().clamp(1, 12) as u16 + 5).min(area.height);
+        let width = area.width.saturating_sub(8).min(66);
+        let picker_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, picker_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Themes ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let visible = height.saturating_sub(5).max(1) as usize;
+        let offset = if picker.selected >= visible {
+            picker.selected + 1 - visible
+        } else {
+            0
+        };
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(Span::styled(
+            "  preview  user · assistant · tool · ok · warn · error",
+            Style::default().fg(theme.muted),
+        )));
+        for index in offset..picker.names.len().min(offset + visible) {
+            let name = picker.names[index];
+            let candidate = crate::theme::theme_by_name(name);
+            let is_selected = index == picker.selected;
+            let row_style = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            let swatch = |color: crate::canvas::Color| Style::default().fg(color).bg(color);
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {marker}{:<14} ", name), row_style),
+                Span::styled("   ", swatch(candidate.user)),
+                Span::styled("   ", swatch(candidate.accent)),
+                Span::styled("   ", swatch(candidate.tool)),
+                Span::styled("   ", swatch(candidate.success)),
+                Span::styled("   ", swatch(candidate.warning)),
+                Span::styled("   ", swatch(candidate.error)),
+            ]));
+        }
+        lines.push(Line::from(Span::styled(
+            "  ↑↓ preview · Enter apply · Esc cancel",
+            Style::default().fg(theme.muted),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), picker_area);
     }
 
     if let Some(overlay) = &state.image_overlay {

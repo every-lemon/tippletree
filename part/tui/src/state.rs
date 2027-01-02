@@ -81,7 +81,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/rewind", "Rewind to an earlier user message"),
     (
         "/theme",
-        "Pick a theme by name, edit one with `editor`, or cycle with no name",
+        "Pick a theme by name, browse with `picker`, edit with `editor`, or cycle",
     ),
     (
         "/images",
@@ -281,6 +281,14 @@ pub struct PermissionsOverlay {
 pub enum ThemeEditorInput {
     Name(String),
     Hex(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemePicker {
+    pub names: Vec<&'static str>,
+    pub selected: usize,
+    pub original: Theme,
+    pub original_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1517,6 +1525,7 @@ pub struct TuiState {
     pub permissions_overlay: Option<PermissionsOverlay>,
     pub permissions: Vec<PermissionEntry>,
     pub theme_editor: Option<ThemeEditor>,
+    pub theme_picker: Option<ThemePicker>,
     pub image_protocol: crate::canvas::ImageProtocol,
     pub image_overlay: Option<ImageOverlay>,
     pub image_placement: Option<ImagePlacement>,
@@ -1699,6 +1708,7 @@ impl TuiState {
             permissions_overlay: None,
             permissions: Vec::new(),
             theme_editor: None,
+            theme_picker: None,
             image_protocol: crate::canvas::ImageProtocol::detect(),
             image_overlay: None,
             image_placement: None,
@@ -2142,6 +2152,13 @@ impl TuiState {
                 "Cycle the colour theme",
                 "/theme",
                 &["theme", "colour", "color"],
+            ),
+            PaletteItem::new(
+                "cmd:/theme picker",
+                "Browse themes",
+                "Preview themes live and switch with Enter",
+                "/theme picker",
+                &["theme", "picker", "preview", "colour", "color", "palette"],
             ),
             PaletteItem::new(
                 "cmd:/theme editor",
@@ -3149,6 +3166,7 @@ impl TuiState {
             || self.memory_overlay.is_some()
             || self.permissions_overlay.is_some()
             || self.theme_editor.is_some()
+            || self.theme_picker.is_some()
             || self.image_overlay.is_some()
             || self.model_picker.is_some()
             || self.help_open
@@ -4574,6 +4592,9 @@ impl TuiState {
         if self.theme_editor.is_some() {
             return self.handle_theme_editor_key(key);
         }
+        if self.theme_picker.is_some() {
+            return self.handle_theme_picker_key(key);
+        }
         if self.image_overlay.is_some() {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
                 self.image_overlay = None;
@@ -5242,6 +5263,58 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
             }
         }
+    }
+
+    pub fn open_theme_picker(&mut self) {
+        let names = crate::theme::theme_names();
+        if names.is_empty() {
+            return;
+        }
+        let selected = crate::theme::theme_index(&self.theme_name).min(names.len() - 1);
+        self.theme_picker = Some(ThemePicker {
+            names,
+            selected,
+            original: self.theme,
+            original_name: self.theme_name.clone(),
+        });
+    }
+
+    fn handle_theme_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut picker) = self.theme_picker.clone() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.theme = picker.original;
+                self.theme_name = picker.original_name.clone();
+                self.theme_picker = None;
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                picker.selected = picker.selected.saturating_sub(1);
+                if let Some(name) = picker.names.get(picker.selected).copied() {
+                    self.set_theme(name);
+                }
+                self.theme_picker = Some(picker);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                picker.selected = (picker.selected + 1).min(picker.names.len() - 1);
+                if let Some(name) = picker.names.get(picker.selected).copied() {
+                    self.set_theme(name);
+                }
+                self.theme_picker = Some(picker);
+            }
+            KeyCode::Enter => {
+                if let Some(name) = picker.names.get(picker.selected).copied() {
+                    self.set_theme(name);
+                }
+                self.theme_picker = None;
+                return vec![Effect::SaveTheme {
+                    theme: self.theme_name.clone(),
+                }];
+            }
+            _ => {}
+        }
+        Vec::new()
     }
 
     pub fn open_theme_editor(&mut self) {
@@ -6779,6 +6852,10 @@ impl TuiState {
                     .to_ascii_lowercase();
                 if wanted == "editor" || wanted == "edit" {
                     self.open_theme_editor();
+                    return Vec::new();
+                }
+                if wanted == "picker" || wanted == "pick" || wanted == "list" {
+                    self.open_theme_picker();
                     return Vec::new();
                 }
                 if crate::theme::theme_names().contains(&wanted.as_str()) {
@@ -8788,6 +8865,36 @@ mod tests {
         assert!(state.reduced_motion);
         state.apply(key(KeyCode::Esc));
         assert!(!state.settings_open);
+    }
+
+    #[test]
+    fn theme_picker_previews_live_and_commits_or_cancels() {
+        let mut state = TuiState::new();
+        state.set_theme("forest");
+        typed(&mut state, "/theme picker");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        let picker = state.theme_picker.as_ref().expect("theme picker");
+        assert_eq!(picker.names[picker.selected], "forest");
+        assert_eq!(state.theme_name, "forest");
+        state.apply(key(KeyCode::Down));
+        let preview = state.theme_name.clone();
+        assert_ne!(preview, "forest");
+        assert_eq!(state.theme, crate::theme::theme_by_name(&preview));
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(state.theme_picker.is_none());
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::SaveTheme { theme }] if *theme == preview
+        ));
+        typed(&mut state, "/theme picker");
+        state.apply(key(KeyCode::Enter));
+        let committed = state.theme;
+        state.apply(key(KeyCode::Up));
+        assert_ne!(state.theme, committed);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.theme_picker.is_none());
+        assert_eq!(state.theme, committed);
     }
 
     #[test]
