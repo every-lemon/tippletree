@@ -253,7 +253,11 @@ mod with_stub_managers {
         )
         .await;
         assert!(ignored.is_error);
-        assert!(ignored.content.contains("no test runner detected"));
+        assert!(
+            !ignored.content.contains("widgets::second"),
+            "model command override was executed: {}",
+            ignored.content
+        );
 
         let empty = temp_dir("test-run-empty");
         let empty_registry = registry_for(&empty);
