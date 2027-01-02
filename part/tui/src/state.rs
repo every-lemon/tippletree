@@ -59,6 +59,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Write the transcript as markdown or HTML (`/export html`)",
     ),
     ("/diff", "Open the diff panel for workspace changes"),
+    ("/diff-review", "Review applied edits hunk by hunk"),
     ("/git", "Git actions: status, stage, branch, commit, stash"),
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
@@ -1425,6 +1426,7 @@ pub struct TuiState {
     pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
     pub second_opinion: Option<SecondOpinionPrompt>,
+    pub diff_review: Option<crate::diff_review::DiffReview>,
     pub long_session: Option<LongSessionView>,
     pub mcp_configured: usize,
     pub session_id: String,
@@ -1605,6 +1607,7 @@ impl TuiState {
             approval_queue: Vec::new(),
             review: None,
             second_opinion: None,
+            diff_review: None,
             long_session: None,
             mcp_configured: 0,
             session_id: String::new(),
@@ -2070,6 +2073,13 @@ impl TuiState {
                 "Workspace changes in the side panel",
                 "/diff",
                 &["diff", "changes", "panel"],
+            ),
+            PaletteItem::new(
+                "cmd:/diff-review",
+                "Review applied edits",
+                "Step through the hunks of tool edits and revert them one by one",
+                "/diff-review",
+                &["review", "diff", "hunks", "revert"],
             ),
             PaletteItem::new(
                 "cmd:/git",
@@ -4286,6 +4296,7 @@ impl TuiState {
         self.second_opinion = tab.second_opinion;
         self.touched_files = tab.touched_files;
         self.touched_selected = tab.touched_selected;
+        self.diff_review = None;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4324,6 +4335,7 @@ impl TuiState {
         self.bookmark_cursor = 0;
         self.review = None;
         self.second_opinion = None;
+        self.diff_review = None;
         self.touched_files.clear();
         self.touched_selected = 0;
         self.find = None;
@@ -4396,6 +4408,7 @@ impl TuiState {
             self.bookmark_cursor = 0;
             self.review = None;
             self.second_opinion = None;
+            self.diff_review = None;
             self.touched_files.clear();
             self.touched_selected = 0;
             self.status = Status::Idle;
@@ -4633,6 +4646,9 @@ impl TuiState {
         }
         if self.review.is_some() {
             return self.handle_review_key(key);
+        }
+        if self.diff_review.is_some() {
+            return self.handle_diff_review_key(key);
         }
         if self.approval.is_some() {
             return self.handle_approval_key(key);
@@ -5867,6 +5883,51 @@ impl TuiState {
         }
     }
 
+    fn handle_diff_review_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(review) = self.diff_review.as_mut() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                self.diff_review = None;
+                return Vec::new();
+            }
+            KeyCode::Up | KeyCode::Char('k') => review.move_prev(),
+            KeyCode::Down | KeyCode::Char('j') => review.move_next(),
+            KeyCode::Char('a') => review.set_verdict(crate::diff_review::HunkVerdict::Accept),
+            KeyCode::Char('A') => review.set_all(crate::diff_review::HunkVerdict::Accept),
+            KeyCode::Char('r') => review.set_verdict(crate::diff_review::HunkVerdict::Revert),
+            KeyCode::Char('R') => review.set_all(crate::diff_review::HunkVerdict::Revert),
+            KeyCode::Enter => {
+                let targets = review.revert_targets();
+                self.diff_review = None;
+                if targets.is_empty() {
+                    self.info = Some("kept every hunk".to_string());
+                    return Vec::new();
+                }
+                let cwd = std::path::PathBuf::from(&self.cwd);
+                let mut reverted = 0usize;
+                for (path, index) in targets {
+                    let action = crate::git_panel::GitAction::RevertHunk { path, hunk: index };
+                    match crate::git_panel::execute_git_action(&cwd, &action) {
+                        Ok(_) => reverted += 1,
+                        Err(err) => {
+                            self.info = Some(format!("revert failed: {err}"));
+                            return vec![Effect::RefreshWorkspace];
+                        }
+                    }
+                }
+                self.info = Some(format!(
+                    "reverted {reverted} hunk{}",
+                    if reverted == 1 { "" } else { "s" }
+                ));
+                return vec![Effect::RefreshWorkspace];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
     fn handle_review_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Some(prompt) = self.review.clone() else {
             return Vec::new();
@@ -6615,6 +6676,15 @@ impl TuiState {
                 self.tab = SideTab::Diff;
                 self.sidebar_open = true;
                 return vec![Effect::RefreshWorkspace];
+            }
+            "/diff-review" => {
+                let cwd = std::path::PathBuf::from(&self.cwd);
+                let hunks = crate::diff_review::collect_hunks(&cwd, &self.touched_files);
+                match crate::diff_review::DiffReview::new(hunks) {
+                    Some(review) => self.diff_review = Some(review),
+                    None => self.info = Some("no hunks to review".to_string()),
+                }
+                return Vec::new();
             }
             "/git" => {
                 self.tab = SideTab::Git;
@@ -11131,6 +11201,45 @@ mod tests {
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());
+    }
+
+    #[test]
+    fn diff_review_overlay_marks_hunks_and_closes_on_enter() {
+        let mut state = TuiState::new();
+        state.diff_review = crate::diff_review::DiffReview::new(vec![
+            crate::diff_review::ReviewHunk {
+                path: "src/lib.rs".to_string(),
+                index: 0,
+                header: "@@ -1,1 +1,1 @@".to_string(),
+                lines: vec!["-a".to_string(), "+b".to_string()],
+            },
+            crate::diff_review::ReviewHunk {
+                path: "src/lib.rs".to_string(),
+                index: 1,
+                header: "@@ -5,1 +5,1 @@".to_string(),
+                lines: vec!["-c".to_string(), "+d".to_string()],
+            },
+        ]);
+        state.apply(key(KeyCode::Char('r')));
+        state.apply(key(KeyCode::Char('j')));
+        state.apply(key(KeyCode::Char('a')));
+        let review = state.diff_review.as_ref().expect("review stays open");
+        assert_eq!(
+            review.verdicts,
+            vec![
+                crate::diff_review::HunkVerdict::Revert,
+                crate::diff_review::HunkVerdict::Accept
+            ]
+        );
+        state.apply(key(KeyCode::Char('A')));
+        let review = state.diff_review.as_ref().expect("review stays open");
+        assert!(review
+            .verdicts
+            .iter()
+            .all(|verdict| *verdict == crate::diff_review::HunkVerdict::Accept));
+        state.apply(key(KeyCode::Enter));
+        assert!(state.diff_review.is_none());
+        assert_eq!(state.info.as_deref(), Some("kept every hunk"));
     }
 
     #[test]

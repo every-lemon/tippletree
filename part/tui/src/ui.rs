@@ -3906,6 +3906,71 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
 }
 
+fn draw_diff_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let theme = state.theme;
+    let Some(review) = &state.diff_review else {
+        return;
+    };
+    let progress = state.overlay_progress();
+    let width = area.width.saturating_sub(6).min(92);
+    let max_rows = 24usize.min(area.height.saturating_sub(2) as usize);
+    let hint_lines: Vec<Line> = wrap_text(
+        "\u{2191}\u{2193} hunk \u{b7} a accept \u{b7} r revert \u{b7} A/R all \u{b7} Enter apply \u{b7} Esc close",
+        width.saturating_sub(4) as usize,
+    )
+    .into_iter()
+    .map(|chunk| {
+        Line::from(Span::styled(
+            format!("  {chunk}"),
+            Style::default().fg(theme.muted),
+        ))
+    })
+    .collect();
+    let budget = max_rows.saturating_sub(hint_lines.len());
+    let mut lines: Vec<Line> = Vec::new();
+    if let Some(hunk) = review.selected_hunk() {
+        if budget > 0 {
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  hunk {}/{} \u{b7} {} \u{b7} {} \u{b7} {}",
+                    review.selected + 1,
+                    review.hunks.len(),
+                    hunk.path,
+                    review.verdict_for(review.selected).label(),
+                    hunk.header,
+                ),
+                Style::default()
+                    .fg(theme.foreground)
+                    .add_modifier(Modifier::BOLD),
+            )));
+        }
+        for line in &hunk.lines {
+            if lines.len() >= budget {
+                break;
+            }
+            let style = if line.starts_with('+') {
+                Style::default().fg(theme.success)
+            } else if line.starts_with('-') {
+                Style::default().fg(theme.error)
+            } else {
+                Style::default().fg(theme.muted)
+            };
+            lines.push(Line::from(Span::styled(format!("    {line}"), style)));
+        }
+    }
+    lines.extend(hint_lines);
+    let height = (lines.len() as u16 + 2).clamp(6, 26).min(area.height);
+    let overlay = animated_rect(area, width, height, progress);
+    frame.render_widget(Clear, overlay);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+        .title(Span::styled(
+            " Diff review ",
+            overlay_title_style(progress, theme.accent),
+        ));
+    frame.render_widget(Paragraph::new(lines).block(block), overlay);
+}
+
 fn draw_second_opinion_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let Some(prompt) = &state.second_opinion else {
@@ -3976,6 +4041,7 @@ fn modal_active(state: &TuiState) -> bool {
         || state.approval.is_some()
         || state.review.is_some()
         || state.second_opinion.is_some()
+        || state.diff_review.is_some()
         || state.session_picker.is_some()
         || state.rewind_picker.is_some()
         || state.rewind_confirm.is_some()
@@ -4006,6 +4072,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     draw_approval_overlay(frame, state, area);
     draw_review_overlay(frame, state, area);
     draw_second_opinion_overlay(frame, state, area);
+    draw_diff_review_overlay(frame, state, area);
     draw_session_picker(frame, state, area);
     draw_rewind_overlay(frame, state, area);
     draw_search_overlay(frame, state, area);

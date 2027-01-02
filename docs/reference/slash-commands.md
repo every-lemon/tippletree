@@ -18,6 +18,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/tool` | Expand the last tool output |
 | `/export` | Write the transcript as markdown or HTML (`/export html`) |
 | `/diff` | Open the diff panel for workspace changes |
+| `/diff-review` | Review applied edits hunk by hunk |
 | `/git` | Git actions: status, stage, branch, commit, stash |
 | `/pr` | Commit, push, and open a pull request |
 | `/ci` | Watch pull request CI checks and attempt fixes |
