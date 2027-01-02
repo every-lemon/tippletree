@@ -293,6 +293,79 @@ fn preserved_lines(path: &Path) -> Vec<String> {
     lines
 }
 
+pub fn normalize_entry(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_start_matches('-')
+        .trim_start_matches('*')
+        .trim()
+        .to_string()
+}
+
+pub fn prompt_from_entries(
+    entries: &[MemoryEntry],
+    max_entries: usize,
+    max_bytes: usize,
+) -> Result<String, MemoryError> {
+    let global: Vec<&MemoryEntry> = entries
+        .iter()
+        .filter(|entry| entry.scope == MemoryScope::Global)
+        .collect();
+    let project: Vec<&MemoryEntry> = entries
+        .iter()
+        .filter(|entry| entry.scope == MemoryScope::Project)
+        .collect();
+    if global.is_empty() && project.is_empty() {
+        return Ok(String::new());
+    }
+    let mut selected: Vec<&MemoryEntry> = Vec::new();
+    for scope_entries in [&global, &project] {
+        let start = scope_entries.len().saturating_sub(max_entries);
+        for entry in &scope_entries[start..] {
+            selected.push(entry);
+        }
+    }
+    let mut lines = vec!["Memory (durable facts saved by the user or agent):".to_string()];
+    let mut used = lines[0].len();
+    if !global.is_empty() && !project.is_empty() {
+        lines.push("Sources: global and project memory.".to_string());
+        used += lines.last().map(|line| line.len()).unwrap_or(0);
+    }
+    let mut current_scope = None;
+    let mut count = 0;
+    for entry in selected {
+        if count >= max_entries {
+            break;
+        }
+        let line = format!("- {}", entry.text);
+        let header = if current_scope != Some(entry.scope) {
+            Some(match entry.scope {
+                MemoryScope::Global => "Global memory:",
+                MemoryScope::Project => "Project memory:",
+            })
+        } else {
+            None
+        };
+        let addition = header.map(|value| value.len() + 1).unwrap_or(0) + line.len() + 1;
+        if used + addition > max_bytes {
+            break;
+        }
+        if let Some(header) = header {
+            lines.push(header.to_string());
+            used += header.len() + 1;
+            current_scope = Some(entry.scope);
+        }
+        lines.push(line);
+        used += addition - header.map(|value| value.len() + 1).unwrap_or(0);
+        count += 1;
+    }
+    if count == 0 {
+        return Ok(String::new());
+    }
+    Ok(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
