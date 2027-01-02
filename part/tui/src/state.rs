@@ -9284,15 +9284,19 @@ mod tests {
     fn visual_mode_forks_the_highlighted_message_into_a_new_tab() {
         let mut state = TuiState::new();
         state.session_id = "parent".to_string();
-        state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
-        state.apply(Event::App(AppEvent::Delta("first prompt".to_string())));
-        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
-        state.apply(Event::App(AppEvent::Delta("first answer".to_string())));
-        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
-        state.apply(Event::App(AppEvent::Delta("second answer".to_string())));
+        state
+            .messages
+            .push(Message::new(Role::User, "first prompt"));
+        state
+            .messages
+            .push(Message::new(Role::Assistant, "first answer"));
+        state
+            .messages
+            .push(Message::new(Role::Assistant, "second answer"));
         state.apply(key(KeyCode::Tab));
         state.apply(key(KeyCode::Char('v')));
         state.apply(key(KeyCode::Char('k')));
+        assert_eq!(state.visual.as_ref().unwrap().cursor, 1);
         let effects = state.apply(key(KeyCode::Char('f')));
         assert_eq!(
             effects,
