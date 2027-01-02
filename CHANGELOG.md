@@ -185,6 +185,7 @@ approval gate.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- Interrupted-update recovery at startup: if `tipple` starts with a `<binary>.backup` still beside it from an update that never finished, it runs its own `--version` check — a healthy binary drops the leftover backup with a note (`interrupted update cleaned up`), and a binary that fails the check has the previous binary restored over it with a message to rerun the command. The check is skipped when there is no backup and inside the spawned version probe.
 - Update rollback after a killed or panicking updater: `tipple update` now restores the installed backup it left beside the binary when the `--apply-update` child exits non-zero (including a signal or a panic, where the child never reaches its own restore step) and says `previous binary restored`; the restore is a no-op when the child already put the old binary back or never replaced it.
 - `tipple doctor` probes the sessions and log directories: both are write-tested like the state directory and an unwritable one is reported `[fail]` with its path, failing the health check instead of only listing the log directory as information.
 - Log scrubbing covers sensitive environment values too: the file logger now uses the same wider secret list as crash reports (values of KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL/AUTH-named environment variables, at least 8 characters) so a bare secret in a log line is redacted before it reaches disk.
