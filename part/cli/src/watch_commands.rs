@@ -256,6 +256,12 @@ pub fn watch_command(args: WatchArgs) -> Output {
                     .unwrap_or_else(|| "signal".to_string())
             ));
         }
+        if !excerpt.trim().is_empty() {
+            transcript.push_str(&excerpt);
+            if !excerpt.ends_with('\n') {
+                transcript.push('\n');
+            }
+        }
         if let Some(previous) = &previous_excerpt {
             if !excerpt.trim().is_empty() && previous == &excerpt {
                 transcript

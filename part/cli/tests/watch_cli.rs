@@ -61,6 +61,28 @@ fn watch_reruns_until_a_fix_command_makes_it_pass() {
 }
 
 #[test]
+fn watch_prints_the_failure_output_of_each_attempt() {
+    let root = temp_root("failure-output");
+    let output = run_tipple(
+        &root,
+        &[
+            "watch",
+            "--no-agent",
+            "--max-attempts",
+            "1",
+            "--timeout-secs",
+            "30",
+            "echo boom-marker; exit 3",
+        ],
+    );
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    assert_eq!(output.status.code(), Some(1), "watch: {text}");
+    assert!(text.contains("watch: failed (exit 3)"), "watch: {text}");
+    assert!(text.contains("boom-marker"), "watch: {text}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn watch_prints_what_the_fix_command_printed() {
     let root = temp_root("fix-output");
     let output = run_tipple(
