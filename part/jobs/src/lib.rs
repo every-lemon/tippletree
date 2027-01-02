@@ -666,7 +666,10 @@ mod tests {
             let _ = child.kill();
             let _ = child.wait();
         }
-        assert!(reaped, "kill must stop a job whose pid is not a group leader");
+        assert!(
+            reaped,
+            "kill must stop a job whose pid is not a group leader"
+        );
     }
 
     #[test]
