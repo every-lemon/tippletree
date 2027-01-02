@@ -8,6 +8,7 @@ First release of Tipple, a terminal coding agent.
 - `tipple update` no longer picks an archive it cannot unpack: a `.tar.xz`, `.tar.bz2`, `.tar.zst`, or `.7z` asset (and its
   `.sha256`) is skipped when choosing the download, and `extract_binary` fails with a named error instead of staging the
   compressed file as the executable.
+- `tipple safeguard log --json` now emits no plain-text message when the audit log is empty, keeping stdout as JSON lines for scripts.
 - The dashboard header now reports the full count of in-window sessions instead of the capped number of session rows shown in the table.
 - `tipple config list` and `config list --json` now only redact string secrets: settings whose key merely contains `secret` keep their real values, so boolean flags such as `commit.allow_secrets` and lists such as `safeguard.egress.secret_patterns` print as `true`/`false` or a list instead of `<redacted>`.
 - `tipple http run --allow-private` now also permits redirects to local and private hosts; the opt-in reached the first URL but not the redirect policy, so a local saved request that bounced to another local path failed with a blocked-host error.
@@ -18,6 +19,7 @@ newlines intact: the value is now escaped on save and unescaped on load, so
 saving the settings no longer strips the quoting from a command such as
 `notify-send "Build done"` or splits it across extra lines.
 
+- `tipple session unbookmark` now fails when the message has no bookmark (`invalid bookmark: message 0 has no bookmark in session ...`) instead of appending a removal for a bookmark that never existed.
 - A safeguard block surfaced as a stream error from `tipple run` again exits with
   status 1: the CLI still looked for the pre-rename `TippleTree Safeguard`
   prefix while the safeguard crate now emits `Tipple Safeguard`.
@@ -1005,3 +1007,4 @@ legacy records.
 - tipple multi runs each repository once: repeated --repo flags or two manifest names pointing at the same directory no longer run the prompt and open pull requests twice for that repository.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tipple process.
 - tipple multi --list now reports the current branch of a repository checked out as a git worktree: the branch reader follows the .git pointer file to its worktree HEAD instead of only reading a .git directory.
+- ast_edit rename rejects replacements that are not identifiers (for example a name with a space or a leading digit) instead of writing broken source, and both from and to must be identifier-shaped.
