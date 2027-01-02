@@ -137,7 +137,7 @@ fn openai_messages(state: &SessionState) -> Vec<Value> {
                         is_error,
                     } = block
                     {
-                        let content = if *is_error && !content.starts_with("error:") {
+                        let content = if *is_error {
                             format!("error: {content}")
                         } else {
                             content.clone()
@@ -836,6 +836,67 @@ mod tests {
             .import_messages(r#"{"messages":[]}"#, "openai")
             .unwrap_err();
         assert!(error.to_string().contains("no messages"));
+    }
+
+    #[test]
+    fn openai_round_trip_keeps_error_flag_for_prefixed_tool_output() {
+        let dir = TempDir::new("error-prefix");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "claude-sonnet-4").unwrap();
+        session.append_message(&Message::user("run it")).unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![
+                    Content::tool_use("call_1", "shell", json!({"command": "grep missing"})),
+                    Content::tool_use("call_2", "shell", json!({"command": "grep boom"})),
+                ],
+            ))
+            .unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Tool,
+                vec![
+                    Content::ToolResult {
+                        tool_use_id: "call_1".to_string(),
+                        content: "error:permission denied".to_string(),
+                        is_error: true,
+                    },
+                    Content::ToolResult {
+                        tool_use_id: "call_2".to_string(),
+                        content: "error: boom".to_string(),
+                        is_error: true,
+                    },
+                ],
+            ))
+            .unwrap();
+        let exported = store.export_openai(session.id()).unwrap();
+        let imported = store.import_messages(&exported, "openai").unwrap();
+        let state = store.load(imported.id()).unwrap();
+        assert!(
+            matches!(
+                &state.messages[2].content[0],
+                Content::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } if tool_use_id == "call_1" && content == "error:permission denied" && *is_error
+            ),
+            "{:?}",
+            state.messages[2]
+        );
+        assert!(
+            matches!(
+                &state.messages[3].content[0],
+                Content::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } if tool_use_id == "call_2" && content == "error: boom" && *is_error
+            ),
+            "{:?}",
+            state.messages[3]
+        );
     }
 
     #[test]
