@@ -16,7 +16,30 @@ preset = "balanced"   # strict | balanced | yolo
 | `balanced` (default) | read-only tools run freely, mutating and network tools ask, Safeguard standard |
 | `yolo` | tools run without asking; the Safeguard still blocks offensive security work |
 
-Change it with the config command:
+Change it with `tipple policy set-preset`, which prints what the switch
+changes before writing it (tool permissions, safeguard mode, subagents and
+auto-PR) and updates the project `.tippletree/policy.toml` when that file sets
+a preset:
+
+```sh
+tipple policy set-preset strict
+# preset: balanced -> strict
+# tools.permissions.apply_patch: unset -> ask
+# tools.permissions.background_jobs: unset -> ask
+# tools.permissions.edit: unset -> ask
+# tools.permissions.git_commit: unset -> ask
+# tools.permissions.issue_create: unset -> ask
+# tools.permissions.pr_create: unset -> ask
+# tools.permissions.shell: unset -> ask
+# tools.permissions.write: unset -> ask
+# safeguard.mode: standard -> strict
+# subagents.enabled: true -> false
+# auto_pr.enabled: true -> false
+# wrote /home/me/.tippletree/config/config.toml
+```
+
+`--json` emits the same report as `preset`, `target`, `layer`, and `changes`.
+The config command sets the value without showing the diff:
 
 ```sh
 tipple config set policy.preset strict

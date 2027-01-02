@@ -167,3 +167,62 @@ shell_allowlist = ["cargo test"]
     assert_eq!(body["allowlist_mode"], true);
     assert_eq!(body["pattern"], "cargo test");
 }
+
+#[test]
+fn policy_set_preset_writes_user_config_and_reports_changes() {
+    let root = temp_root("set-preset");
+    write_config(&root, "config_version = 1\n");
+
+    let output = run_tipple(&root, &["policy", "set-preset", "strict"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("preset: balanced -> strict"), "{text}");
+    assert!(
+        text.contains("safeguard.mode: standard -> strict"),
+        "{text}"
+    );
+    assert!(text.contains("subagents.enabled: true -> false"), "{text}");
+    let written =
+        fs::read_to_string(root.join("config").join("tippletree").join("config.toml")).unwrap();
+    assert!(written.contains("preset = \"strict\""), "{written}");
+
+    let output = run_tipple(&root, &["policy", "set-preset", "yolo", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let body: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(body["preset"], "yolo");
+    assert_eq!(body["layer"], "user");
+    assert!(body["changes"].is_array(), "{body}");
+}
+
+#[test]
+fn policy_set_preset_updates_project_policy_when_present() {
+    let root = temp_root("set-preset-project");
+    write_config(&root, "config_version = 1\n");
+    let project_dir = root.join("work").join(".tippletree");
+    fs::create_dir_all(&project_dir).unwrap();
+    let policy_file = project_dir.join("policy.toml");
+    fs::write(&policy_file, "[policy]\npreset = \"balanced\"\n").unwrap();
+
+    let output = run_tipple(&root, &["policy", "set-preset", "strict", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let body: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(body["layer"], "project");
+    assert_eq!(body["target"], policy_file.display().to_string());
+    assert_eq!(body["preset"], "strict");
+    let written = fs::read_to_string(&policy_file).unwrap();
+    assert!(written.contains("preset = \"strict\""), "{written}");
+}
+
+#[test]
+fn policy_set_preset_rejects_unknown_preset() {
+    let root = temp_root("set-preset-unknown");
+    write_config(&root, "config_version = 1\n");
+
+    let output = run_tipple(&root, &["policy", "set-preset", "loose"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("unknown preset"),
+        "{}",
+        stderr(&output)
+    );
+}

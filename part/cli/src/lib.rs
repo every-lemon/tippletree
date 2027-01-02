@@ -1876,6 +1876,18 @@ pub enum PolicyCheckAction {
         #[arg(long, help = "Emit JSON instead of text")]
         json: bool,
     },
+    #[command(about = "Set the active policy preset and show what changes")]
+    SetPreset {
+        #[arg(help = "Preset to apply: strict, balanced, or yolo")]
+        preset: String,
+        #[arg(
+            long,
+            help = "Workspace directory used to find .tippletree/policy.toml (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
     #[command(about = "Dry-run what the org and project policy layers would change")]
     Diff {
         #[arg(
@@ -7747,6 +7759,10 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
             let workspace = policy_workspace(cwd);
             policy_diff_report(&config, &workspace, json)
         }
+        PolicyCheckAction::SetPreset { preset, cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            policy_set_preset(&config, &workspace, &preset, json)
+        }
         PolicyCheckAction::Check {
             action,
             target,
@@ -7814,6 +7830,131 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
             Output::ok(out)
         }
     }
+}
+
+fn policy_set_preset(config: &Config, workspace: &Path, requested: &str, json: bool) -> Output {
+    let Some(preset) = tipple_config::PolicyPreset::parse(requested) else {
+        return Output::error(format!(
+            "tipple policy: unknown preset `{requested}`: use strict, balanced, or yolo"
+        ));
+    };
+    let effective = match policy_effective(config, workspace) {
+        Ok(effective) => effective,
+        Err(err) => return Output::error(format!("tipple policy: {err}")),
+    };
+    let mut after = config.clone();
+    after.policy.preset = preset;
+    let policy = after.policy.clone();
+    policy.apply(&mut after);
+    let mut changes: Vec<serde_json::Value> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    if effective.policy.preset != after.policy.preset {
+        lines.push(format!(
+            "preset: {} -> {}",
+            effective.policy.preset.label(),
+            after.policy.preset.label()
+        ));
+        changes.push(serde_json::json!({
+            "field": "preset",
+            "was": effective.policy.preset.label(),
+            "now": after.policy.preset.label(),
+        }));
+    }
+    if config.tools.default != after.tools.default {
+        lines.push(format!(
+            "tools.default: {} -> {}",
+            config.tools.default.label(),
+            after.tools.default.label()
+        ));
+        changes.push(serde_json::json!({
+            "field": "tools.default",
+            "was": config.tools.default.label(),
+            "now": after.tools.default.label(),
+        }));
+    }
+    let mut tools: Vec<&String> = after.tools.permissions.keys().collect();
+    tools.sort();
+    for tool in tools {
+        let before_value = config.tools.permissions.get(tool);
+        let after_value = after.tools.permissions.get(tool);
+        if before_value != after_value {
+            let was = before_value.map(|value| value.label()).unwrap_or("unset");
+            let now = after_value.map(|value| value.label()).unwrap_or("unset");
+            lines.push(format!("tools.permissions.{tool}: {was} -> {now}"));
+            changes.push(serde_json::json!({
+                "field": format!("tools.permissions.{tool}"),
+                "was": was,
+                "now": now,
+            }));
+        }
+    }
+    if config.safeguard.mode != after.safeguard.mode {
+        lines.push(format!(
+            "safeguard.mode: {} -> {}",
+            config.safeguard.mode, after.safeguard.mode
+        ));
+        changes.push(serde_json::json!({
+            "field": "safeguard.mode",
+            "was": config.safeguard.mode,
+            "now": after.safeguard.mode,
+        }));
+    }
+    if config.subagents.enabled != after.subagents.enabled {
+        lines.push(format!(
+            "subagents.enabled: {} -> {}",
+            config.subagents.enabled, after.subagents.enabled
+        ));
+        changes.push(serde_json::json!({
+            "field": "subagents.enabled",
+            "was": config.subagents.enabled,
+            "now": after.subagents.enabled,
+        }));
+    }
+    if config.auto_pr.enabled != after.auto_pr.enabled {
+        lines.push(format!(
+            "auto_pr.enabled: {} -> {}",
+            config.auto_pr.enabled, after.auto_pr.enabled
+        ));
+        changes.push(serde_json::json!({
+            "field": "auto_pr.enabled",
+            "was": config.auto_pr.enabled,
+            "now": after.auto_pr.enabled,
+        }));
+    }
+    let project_path = config_commands::project_policy_preset_path(workspace);
+    let target = match &project_path {
+        Some(path) => path.clone(),
+        None => tipple_config::paths().config_file,
+    };
+    let written = match &project_path {
+        Some(path) => config_commands::set_project_policy_preset(path, preset.label()),
+        None => {
+            config_commands::update_user_config(&target, "policy.preset", preset.label(), &[], &[])
+                .map(|_| ())
+        }
+    };
+    if let Err(err) = written {
+        return Output::error(format!("tipple policy: {err}"));
+    }
+    if json {
+        let body = serde_json::json!({
+            "preset": preset.label(),
+            "target": target.display().to_string(),
+            "layer": if project_path.is_some() { "project" } else { "user" },
+            "changes": changes,
+        });
+        return Output::ok(format!("{body}\n"));
+    }
+    let mut out = String::new();
+    for line in &lines {
+        out.push_str(line);
+        out.push('\n');
+    }
+    if lines.is_empty() {
+        out.push_str(&format!("preset: {} (no changes)\n", preset.label()));
+    }
+    out.push_str(&format!("wrote {}\n", target.display()));
+    Output::ok(out)
 }
 
 fn policy_workspace(cwd: Option<String>) -> PathBuf {

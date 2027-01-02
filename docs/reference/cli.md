@@ -1170,6 +1170,16 @@ Show the org, project, and user policy layers and the merged rule set
 | `--cwd <CWD>` | Workspace directory used to find .tippletree/policy.toml (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
+### `tipple policy set-preset`
+
+Set the active policy preset and show what changes
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<PRESET>` | Preset to apply: strict, balanced, or yolo |  |
+| `--cwd <CWD>` | Workspace directory used to find .tippletree/policy.toml (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
 ### `tipple policy diff`
 
 Dry-run what the org and project policy layers would change

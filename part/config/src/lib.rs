@@ -132,6 +132,16 @@ pub enum Permission {
     Deny,
 }
 
+impl Permission {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Ask => "ask",
+            Self::Deny => "deny",
+        }
+    }
+}
+
 fn default_theme() -> String {
     "tippletree".to_string()
 }
