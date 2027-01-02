@@ -59,17 +59,11 @@ impl Tool for GlobTool {
                 format!("path not found: {root_text}"),
             ));
         }
-        let base = root
+        let in_cwd = root
             .strip_prefix(&ctx.cwd)
+            .ok()
             .map(Path::to_path_buf)
             .unwrap_or_default();
-        let display = |relative: &Path| -> String {
-            if base.as_os_str().is_empty() {
-                path_to_display(relative)
-            } else {
-                path_to_display(&base.join(relative))
-            }
-        };
         let mut matches = Vec::new();
         if root.is_file() {
             let name = PathBuf::from(
@@ -78,7 +72,12 @@ impl Tool for GlobTool {
                     .unwrap_or_default(),
             );
             if pattern.matches_path(&name) {
-                matches.push(display(&name));
+                let shown = if in_cwd.as_os_str().is_empty() {
+                    name.clone()
+                } else {
+                    in_cwd.clone()
+                };
+                matches.push(path_to_display(&shown));
                 if let Ok(content) = fs::read_to_string(&root) {
                     ctx.record_content(&root, &content);
                 }
@@ -86,7 +85,12 @@ impl Tool for GlobTool {
         } else {
             for relative in walk_search_files(&root) {
                 if pattern.matches_path(&relative) {
-                    matches.push(display(&relative));
+                    let shown = if in_cwd.as_os_str().is_empty() {
+                        relative.clone()
+                    } else {
+                        in_cwd.join(&relative)
+                    };
+                    matches.push(path_to_display(&shown));
                     let full_path = root.join(&relative);
                     if let Ok(content) = fs::read_to_string(&full_path) {
                         ctx.record_content(&full_path, &content);
