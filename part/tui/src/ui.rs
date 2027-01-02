@@ -2043,7 +2043,10 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     '@' => Style::default().fg(theme.accent),
                     _ => Style::default().fg(theme.foreground),
                 };
-                for (index, chunk) in wrap_text(&line.text, width.max(4)).into_iter().enumerate() {
+                for (index, chunk) in wrap_text(&line.text, width.saturating_sub(2).max(4))
+                    .into_iter()
+                    .enumerate()
+                {
                     if index == 0 {
                         lines.push(Line::from(Span::styled(
                             format!(" {}{chunk}", line.kind),
@@ -2237,8 +2240,9 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         '@' => Style::default().fg(theme.accent),
                         _ => Style::default().fg(theme.foreground),
                     };
-                    for (index, chunk) in
-                        wrap_text(&line.text, width.max(4)).into_iter().enumerate()
+                    for (index, chunk) in wrap_text(&line.text, width.saturating_sub(2).max(4))
+                        .into_iter()
+                        .enumerate()
                     {
                         if index == 0 {
                             lines.push(Line::from(Span::styled(
@@ -6414,6 +6418,29 @@ mod tests {
         assert!(text.contains("main ±1"));
         assert!(text.contains("s:abc12345"));
         assert!(text.contains("tui"));
+    }
+
+    #[test]
+    fn sidebar_diff_wraps_within_the_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.tab = SideTab::Diff;
+        state.diff = vec![DiffLine {
+            kind: '+',
+            text: "x".repeat(80),
+        }];
+        let text = render(&mut state, 100, 30);
+        let x_lines: Vec<&str> = text.lines().filter(|line| line.contains('x')).collect();
+        assert!(
+            x_lines.iter().all(|line| !line.contains('…')),
+            "diff row truncated: {text}"
+        );
+        let total: usize = x_lines
+            .iter()
+            .map(|line| line.chars().filter(|ch| *ch == 'x').count())
+            .sum();
+        assert_eq!(total, 80, "wrapped diff lost text: {text}");
     }
 
     #[test]

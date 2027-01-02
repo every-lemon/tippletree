@@ -7,6 +7,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod agents;
+pub mod atomic_file;
 pub mod commands;
 pub mod context;
 pub mod custom_tools;
@@ -112,9 +113,11 @@ pub use knowledge::{
     KnowledgeScope, KnowledgeStore,
 };
 pub use marketplace::{
-    compare_versions, find_entry, is_newer_version, is_remote_source, load_index_file,
-    local_index_path, parse_index, search_index, validate_entry, validate_index, MarketplaceConfig,
-    MarketplaceEntry, MarketplaceIndex, MARKETPLACE_INDEX_VERSION, MARKETPLACE_KINDS,
+    canonical_entry_bytes, canonical_index_bytes, compare_versions, find_entry, is_newer_version,
+    is_remote_source, load_index_file, local_index_path, parse_index, search_index, validate_entry,
+    validate_index, validate_public_key, verify_ed25519_signature, verify_index_signature,
+    MarketplaceConfig, MarketplaceEntry, MarketplaceIndex, MARKETPLACE_INDEX_VERSION,
+    MARKETPLACE_KINDS,
 };
 pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
@@ -2973,5 +2976,48 @@ tier = "quality"
         assert_eq!(env_var_for_provider("gemini"), "GEMINI_API_KEY");
         assert_eq!(env_var_for_provider("openrouter"), "OPENROUTER_API_KEY");
         assert_eq!(env_var_for_provider("azure-openai"), "AZURE_OPENAI_API_KEY");
+    }
+
+    struct ConfigRng(u64);
+
+    impl ConfigRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            (self.next() % limit as u64) as usize
+        }
+    }
+
+    #[test]
+    fn property_config_parse_survives_arbitrary_toml_text() {
+        let alphabet: Vec<char> = "ab09=[]{}.,\"'#\\\n\t-é:".chars().collect();
+        let mut rng = ConfigRng(0xc0ff_ee00_1234_5678);
+        let path = std::path::Path::new("probe.toml");
+        for _ in 0..400 {
+            let length = rng.below(60);
+            let text: String = (0..length)
+                .map(|_| alphabet[rng.below(alphabet.len())])
+                .collect();
+            if let Ok(config) = parse(&text, path) {
+                assert_ne!(config.config_version, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn property_default_config_round_trips_through_toml() {
+        let default = Config::default();
+        let rendered = toml::to_string(&default).expect("default config serializes");
+        let parsed =
+            parse(&rendered, std::path::Path::new("default.toml")).expect("rendered config parses");
+        assert_eq!(parsed, default);
+        let reparsed = parse(&rendered, std::path::Path::new("default.toml"))
+            .expect("rendered config parses again");
+        assert_eq!(reparsed, parsed);
     }
 }

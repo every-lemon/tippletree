@@ -178,6 +178,18 @@ pub async fn plugins_command(args: PluginsArgs) -> Output {
             )
             .await
         }
+        PluginsAction::Verify {
+            index,
+            public_key,
+            json,
+        } => {
+            crate::marketplace_commands::marketplace_verify(
+                index.as_deref(),
+                public_key.as_deref(),
+                json,
+            )
+            .await
+        }
         PluginsAction::Update { name, index, json } => {
             crate::marketplace_install::marketplace_update(name.as_deref(), index.as_deref(), json)
                 .await
