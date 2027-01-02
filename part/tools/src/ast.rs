@@ -330,7 +330,7 @@ pub fn replace_capture(
         updated.replace_range(*start..*end, rendered);
     }
     if write && !edits.is_empty() {
-        fs::write(path, updated)
+        tipple_sandbox::write_file_no_follow(path, updated.as_bytes())
             .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     }
     let changes: Vec<Value> = edits
@@ -422,7 +422,7 @@ pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Resu
         updated.replace_range(*start..*end, to);
     }
     if write && !edits.is_empty() {
-        fs::write(path, updated)
+        tipple_sandbox::write_file_no_follow(path, updated.as_bytes())
             .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     }
     let changes: Vec<Value> = edits
@@ -548,6 +548,21 @@ mod tests {
         assert!(updated.contains("new_name = 1"));
         assert!(updated.contains("print(new_name)"));
         assert!(updated.contains("old_name_extra = 2"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rename_refuses_to_write_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = temp_dir("ast-symlink");
+        let outside = dir.join("outside.rs");
+        fs::write(&outside, "fn alpha() {}\n").unwrap();
+        let link = dir.join("link.rs");
+        symlink(&outside, &link).unwrap();
+        let result = rename_identifier(&link, "alpha", "beta", true);
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "fn alpha() {}\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

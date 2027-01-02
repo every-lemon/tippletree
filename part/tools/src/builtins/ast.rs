@@ -14,7 +14,11 @@ fn workspace_root(ctx: &ToolContext) -> &Path {
     }
 }
 
-fn resolve_path(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
+fn resolve_path(
+    ctx: &ToolContext,
+    path: &str,
+    mode: tipple_sandbox::PathMode,
+) -> Result<PathBuf, ToolError> {
     let trimmed = path.trim();
     if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains('\0') {
         return Err(ToolError::InvalidArgs("invalid file path".to_string()));
@@ -35,7 +39,7 @@ fn resolve_path(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
     let resolved = workspace_root(ctx).join(candidate);
     if let Some(sandbox) = &ctx.sandbox {
         sandbox
-            .check_path(&resolved.to_string_lossy(), tipple_sandbox::PathMode::Read)
+            .check_path(&resolved.to_string_lossy(), mode)
             .map_err(|err| ToolError::Denied(err.to_string()))?;
     }
     Ok(resolved)
@@ -93,7 +97,7 @@ impl Tool for AstSearchTool {
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("query is required".to_string()))?;
         let path = match input.get("path").and_then(Value::as_str) {
-            Some(path) => Some(resolve_path(ctx, path)?),
+            Some(path) => Some(resolve_path(ctx, path, tipple_sandbox::PathMode::Read)?),
             None => None,
         };
         let glob = input.get("glob").and_then(Value::as_str);
@@ -142,13 +146,18 @@ impl Tool for AstEditTool {
             .unwrap_or("replace");
         let write = input.get("write").and_then(Value::as_bool).unwrap_or(true);
         let root = workspace_root(ctx);
+        let mode = if write {
+            tipple_sandbox::PathMode::Write
+        } else {
+            tipple_sandbox::PathMode::Read
+        };
         match action {
             "replace" => {
                 let path_text = input
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or_else(|| ToolError::InvalidArgs("path is required".to_string()))?;
-                let path = resolve_path(ctx, path_text)?;
+                let path = resolve_path(ctx, path_text, mode)?;
                 let query = input
                     .get("query")
                     .and_then(Value::as_str)
@@ -178,7 +187,7 @@ impl Tool for AstEditTool {
                     .filter(|value| !value.trim().is_empty())
                     .ok_or_else(|| ToolError::InvalidArgs("to is required".to_string()))?;
                 let path = match input.get("path").and_then(Value::as_str) {
-                    Some(path) => Some(resolve_path(ctx, path)?),
+                    Some(path) => Some(resolve_path(ctx, path, tipple_sandbox::PathMode::Read)?),
                     None => None,
                 };
                 let glob = input.get("glob").and_then(Value::as_str);
@@ -198,6 +207,9 @@ impl Tool for AstEditTool {
                 let mut files = Vec::new();
                 let mut renamed = 0usize;
                 for target in targets {
+                    if write {
+                        ctx.check_path(&target.to_string_lossy(), tipple_sandbox::PathMode::Write)?;
+                    }
                     match ast::rename_identifier(&target, from, to, write) {
                         Ok(result) => {
                             renamed +=
@@ -229,5 +241,67 @@ impl Tool for AstEditTool {
                 format!("unknown ast_edit action `{other}`"),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("tipple-tool-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn ast_edit_rename_refuses_sensitive_write_targets() {
+        let root = temp_dir("ast-deny");
+        let ssh = root.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        let target = ssh.join("keys.rs");
+        std::fs::write(&target, "fn alpha() {}\n").unwrap();
+        let sandbox = Arc::new(tipple_sandbox::Sandbox::new(&root).with_home_dir(&root));
+        let ctx = ToolContext::new(root.clone()).with_sandbox(sandbox);
+        let error = AstEditTool
+            .execute(
+                json!({"action": "rename", "path": ".ssh", "from": "alpha", "to": "beta"}),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("writes to ~/.ssh are forbidden"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "fn alpha() {}\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn ast_edit_replace_keeps_writes_inside_the_workspace() {
+        let root = temp_dir("ast-replace");
+        let file = root.join("lib.rs");
+        std::fs::write(&file, "fn hello() {}\n").unwrap();
+        let sandbox = Arc::new(tipple_sandbox::Sandbox::new(&root));
+        let ctx = ToolContext::new(root.clone()).with_sandbox(sandbox);
+        let output = AstEditTool
+            .execute(
+                json!({
+                    "action": "replace",
+                    "path": "lib.rs",
+                    "query": "(function_item name: (identifier) @name)",
+                    "capture": "name",
+                    "replacement": "greet"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "fn greet() {}\n");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

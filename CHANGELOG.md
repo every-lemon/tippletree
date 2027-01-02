@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `ast_edit` now checks its targets with the sandbox's write mode before
+  renaming or replacing and writes through `write_file_no_follow`, so read-only
+  and sensitive paths stay off limits and a symlink swapped in after the check
+  is not followed.
 - File write tools open the checked path with `O_NOFOLLOW` on Unix
   (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
   path check makes the write fail instead of landing outside the workspace.
