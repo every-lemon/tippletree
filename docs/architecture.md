@@ -72,8 +72,9 @@ snapshot when the workspace is a repo, and hook context. Each turn:
    `StreamReset` carrying the text stitched by earlier requests of the turn is
    sent first so consumers drop only the abandoned partial text.
 5. Runs `pre_tool_use` hooks, captures file checkpoints for mutating tools,
-   executes tools concurrently, runs `post_tool_use` hooks, and feeds tool
-   results back as messages.
+   executes up to four read-only tool calls concurrently when the turn has no
+   mutating calls, otherwise runs calls sequentially, runs `post_tool_use`
+   hooks, and feeds tool results back as messages.
 6. Emits `ToolStart`, `ToolOutput`, `ToolEnd`, `TodoUpdated`, usage updates,
    and finally `Done`.
 

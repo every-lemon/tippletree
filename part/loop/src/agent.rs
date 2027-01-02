@@ -1921,6 +1921,7 @@ impl AgentLoop {
             }
 
             let mut futures = Vec::new();
+            let mut all_read_only = true;
             let mut hook_results: Vec<(PendingToolCall, Execution, Vec<u64>)> = Vec::new();
             let mut snapshot_notes: Vec<(String, String)> = Vec::new();
             for call in &pending_calls {
@@ -2175,6 +2176,7 @@ impl AgentLoop {
                         }
                     }
                 }
+                all_read_only &= self.tools.is_read_only(&call.name);
                 let call_index = futures.len();
                 futures.push(async move {
                     let execution = registry.execute(&call.name, args, &context).await;
@@ -2205,13 +2207,24 @@ impl AgentLoop {
                     break 'turns;
                 }
                 results = async {
-                    let mut ordered: Vec<Option<(_, _, _)>> =
-                        (0..total_calls).map(|_| None).collect();
-                    let mut stream = stream::iter(futures).buffer_unordered(MAX_PARALLEL_READ_CALLS);
-                    while let Some((index, call, execution, checkpoint_ids)) = stream.next().await {
-                        ordered[index] = Some((call, execution, checkpoint_ids));
+                    if all_read_only {
+                        let mut ordered: Vec<Option<(_, _, _)>> =
+                            (0..total_calls).map(|_| None).collect();
+                        let mut stream =
+                            stream::iter(futures).buffer_unordered(MAX_PARALLEL_READ_CALLS);
+                        while let Some((index, call, execution, checkpoint_ids)) = stream.next().await
+                        {
+                            ordered[index] = Some((call, execution, checkpoint_ids));
+                        }
+                        ordered.into_iter().flatten().collect::<Vec<_>>()
+                    } else {
+                        let mut ordered = Vec::with_capacity(total_calls);
+                        for future in futures {
+                            let (_, call, execution, checkpoint_ids) = future.await;
+                            ordered.push((call, execution, checkpoint_ids));
+                        }
+                        ordered
                     }
-                    ordered.into_iter().flatten().collect::<Vec<_>>()
                 } => results,
             };
             hook_results.extend(results);
@@ -3459,7 +3472,7 @@ mod tests {
         let barrier = Arc::new(tokio::sync::Barrier::new(2));
         let active = Arc::new(AtomicUsize::new(0));
         let mut registry = ToolRegistry::new();
-        for name in ["first", "second"] {
+        for name in ["read", "glob"] {
             registry.register(Arc::new(EchoTool {
                 name,
                 barrier: Some(barrier.clone()),
@@ -3468,9 +3481,9 @@ mod tests {
             registry.set_permission(name, Permission::Allow);
         }
         let registry = Arc::new(registry);
-        let mut first_turn = tool_events("call_1", "first", json!({"x": 1}));
+        let mut first_turn = tool_events("call_1", "read", json!({"x": 1}));
         first_turn.pop();
-        let mut second_turn = tool_events("call_2", "second", json!({"x": 2}));
+        let mut second_turn = tool_events("call_2", "glob", json!({"x": 2}));
         second_turn.pop();
         first_turn.extend(second_turn);
         first_turn.push(Ok(StreamEvent::Done {
@@ -6172,6 +6185,56 @@ mod tests {
             })
             .collect();
         assert_eq!(outputs.len(), 6);
+        for (index, content) in outputs.iter().enumerate() {
+            assert!(content.contains(&format!("\"i\":{index}")), "{content}");
+        }
+        assert_eq!(outcome.turns, 2);
+    }
+
+    #[tokio::test]
+    async fn runs_mutating_tool_calls_sequentially() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(ConcurrencyTool {
+            name: "mutator",
+            active: active.clone(),
+            max_active: max_active.clone(),
+        }));
+        registry.set_permission("mutator", Permission::Allow);
+        let registry = Arc::new(registry);
+        let mut turn = Vec::new();
+        for index in 0..4 {
+            turn.push(Ok(StreamEvent::ToolCallDone {
+                id: format!("call_{index}"),
+                name: "mutator".to_string(),
+                arguments: json!({"i": index}),
+            }));
+        }
+        turn.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::ToolUse,
+        }));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![turn, text_events("done")],
+        ));
+        let agent = AgentLoop::new(provider, registry, LoopConfig::new("model"), ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("many")], cancel);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(30), handle)
+            .await
+            .expect("sequential tool execution timed out")
+            .unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        let outputs: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ToolOutput { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs.len(), 4);
         for (index, content) in outputs.iter().enumerate() {
             assert!(content.contains(&format!("\"i\":{index}")), "{content}");
         }

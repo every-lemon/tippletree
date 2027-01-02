@@ -30,6 +30,37 @@ pub trait Tool: Send + Sync {
     fn source(&self) -> ToolSource {
         ToolSource::Builtin
     }
+
+    fn is_read_only(&self) -> bool {
+        matches!(
+            self.name(),
+            "read"
+                | "read_image"
+                | "glob"
+                | "grep"
+                | "semantic_search"
+                | "code_search"
+                | "ast_search"
+                | "web_fetch"
+                | "web_search"
+                | "repo_map"
+                | "hotspots"
+                | "repo_health"
+                | "diagnostics"
+                | "git_status"
+                | "git_diff"
+                | "git_log"
+                | "git_blame"
+                | "issue_list"
+                | "issue_show"
+                | "docs_lookup"
+                | "test_impact"
+                | "tool_output"
+                | "probe_capabilities"
+                | "triage_failure"
+                | "package_projects"
+        )
+    }
 }
 
 #[async_trait::async_trait]
@@ -313,6 +344,15 @@ impl ToolRegistry {
 
     pub fn contains(&self, name: &str) -> bool {
         self.tools.read().unwrap().contains_key(name)
+    }
+
+    pub fn is_read_only(&self, name: &str) -> bool {
+        self.tools
+            .read()
+            .unwrap()
+            .get(name)
+            .map(|tool| tool.is_read_only())
+            .unwrap_or(false)
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
