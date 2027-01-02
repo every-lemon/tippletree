@@ -156,6 +156,10 @@ impl ShellAllowlist {
     }
 }
 
+fn is_shell_boundary(ch: char) -> bool {
+    matches!(ch, ';' | '|' | '&' | ')' | '(' | '`' | '\n')
+}
+
 fn contains_glob(entry: &str) -> bool {
     entry
         .chars()
@@ -308,16 +312,62 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                     let mut duplicate = String::new();
                     duplicate.push('&');
                     chars.next();
+                    let mut target = String::new();
                     while let Some(peek) = chars.peek().copied() {
                         if peek.is_ascii_digit() || peek == '-' {
-                            duplicate.push(peek);
+                            target.push(peek);
                             chars.next();
                         } else {
                             break;
                         }
                     }
+                    if target.is_empty() {
+                        let mut look = chars.clone();
+                        while let Some(peek) = look.peek().copied() {
+                            if peek.is_whitespace() {
+                                look.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        while let Some(peek) = look.peek().copied() {
+                            if peek.is_ascii_digit() || peek == '-' {
+                                target.push(peek);
+                                look.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        let boundary = look
+                            .peek()
+                            .copied()
+                            .map(|ch| ch.is_whitespace() || is_shell_boundary(ch))
+                            .unwrap_or(true);
+                        if target.is_empty() || !boundary {
+                            return Err("file redirection requires approval".to_string());
+                        }
+                        while let Some(peek) = chars.peek().copied() {
+                            if peek.is_whitespace() {
+                                chars.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        for _ in 0..target.chars().count() {
+                            chars.next();
+                        }
+                    }
+                    let boundary = chars
+                        .peek()
+                        .copied()
+                        .map(|ch| ch.is_whitespace() || is_shell_boundary(ch))
+                        .unwrap_or(true);
+                    if !boundary {
+                        return Err("file redirection requires approval".to_string());
+                    }
                     current.push(character);
                     current.push_str(&duplicate);
+                    current.push_str(&target);
                     continue;
                 }
                 return Err("file redirection requires approval".to_string());
@@ -709,6 +759,26 @@ mod tests {
             Some(PolicyDecision::Ask)
         );
         assert_eq!(decision(&list, "echo hi 2>&1"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "cargo test >&out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >& out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>&1 out.txt"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>& 1"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >&1x"),
+            Some(PolicyDecision::Ask)
+        );
         assert_eq!(
             decision(&list, "echo \"a > b\""),
             Some(PolicyDecision::Allow)
