@@ -1382,6 +1382,21 @@ pub enum PluginsAction {
         #[arg(long, help = "Print the matching entries as JSON")]
         json: bool,
     },
+    #[command(about = "Verify marketplace index signatures")]
+    Verify {
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(
+            long,
+            help = "Ed25519 public key in hex (overrides [marketplace] public_key)"
+        )]
+        public_key: Option<String>,
+        #[arg(long, help = "Print the verification result as JSON")]
+        json: bool,
+    },
     #[command(about = "Update installed plugins from the marketplace index")]
     Update {
         #[arg(help = "Installed plugin to update (all installed plugins when omitted)")]
@@ -2408,6 +2423,11 @@ pub enum Command {
         about = "Map a stack trace or CI log back to source files and likely culprits"
     )]
     FailureLog(FailureLogArgs),
+    #[command(
+        name = "crash-report",
+        about = "Show, locate, or list the local crash reports written on panic"
+    )]
+    CrashReport(CrashReportArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -3149,6 +3169,82 @@ pub struct FailureLogArgs {
     pub top: usize,
     #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct CrashReportArgs {
+    #[arg(
+        long,
+        help = "Print the path of the last crash report instead of its contents"
+    )]
+    pub path: bool,
+    #[arg(
+        long,
+        help = "List recent crash reports newest first instead of printing one"
+    )]
+    pub list: bool,
+    #[arg(long, default_value_t = 5, help = "How many reports --list shows")]
+    pub limit: usize,
+    #[arg(long, help = "Emit the report or the listing as JSON")]
+    pub json: bool,
+}
+
+fn crash_report_command(args: CrashReportArgs) -> Output {
+    let state_dir = tipple_config::paths().state_dir;
+    let files = crate::logging::crash_files(&state_dir);
+    if args.list {
+        let limited: Vec<&PathBuf> = files.iter().take(args.limit.max(1)).collect();
+        if args.json {
+            let items: Vec<serde_json::Value> = limited
+                .iter()
+                .map(|path| {
+                    serde_json::json!({
+                        "path": path.display().to_string(),
+                        "bytes": std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0),
+                    })
+                })
+                .collect();
+            return match serde_json::to_string_pretty(&items) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple crash-report: {err}")),
+            };
+        }
+        if limited.is_empty() {
+            return Output::ok("no crash reports".to_string());
+        }
+        let lines: Vec<String> = limited
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        return Output::ok(lines.join("\n"));
+    }
+    let Some(path) = files.first() else {
+        return Output::error("tipple crash-report: no crash report found".to_string());
+    };
+    if args.path {
+        return Output::ok(path.display().to_string());
+    }
+    let report = match std::fs::read_to_string(path) {
+        Ok(report) => report,
+        Err(err) => {
+            return Output::error(format!(
+                "tipple crash-report: cannot read {}: {err}",
+                path.display()
+            ))
+        }
+    };
+    if args.json {
+        let value = serde_json::json!({
+            "path": path.display().to_string(),
+            "bytes": report.len(),
+            "report": report,
+        });
+        return match serde_json::to_string_pretty(&value) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple crash-report: {err}")),
+        };
+    }
+    Output::ok(report.trim_end().to_string())
 }
 
 #[derive(Args, Debug)]
@@ -9314,6 +9410,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Artifacts(_)) => "artifacts",
         Some(Command::Notify(_)) => "notify",
         Some(Command::FailureLog(_)) => "failure-log",
+        Some(Command::CrashReport(_)) => "crash-report",
         Some(Command::Man(_)) => "man",
         _ => "other",
     }
@@ -9412,6 +9509,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
         Some(Command::FailureLog(args)) => failure_log_command(args, cli.cwd.clone()),
+        Some(Command::CrashReport(args)) => crash_report_command(args),
         Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Hotspots(args)) => hotspots_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),

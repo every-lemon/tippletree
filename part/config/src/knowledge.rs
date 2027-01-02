@@ -1,3 +1,4 @@
+use crate::atomic_file::{write_atomic_bytes, FileLock};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
@@ -166,6 +167,7 @@ impl KnowledgeStore {
     ) -> Result<KnowledgeEntry, KnowledgeError> {
         let normalized = normalize_text(text);
         validate_text(&normalized)?;
+        let _lock = FileLock::acquire(self.path_for(scope)).map_err(KnowledgeError::Io)?;
         let mut entries = self.read_scope(scope)?;
         if let Some(existing) = entries.iter().find(|entry| entry.text == normalized) {
             return Ok(existing.clone());
@@ -205,6 +207,7 @@ impl KnowledgeStore {
         };
         let mut removed = 0;
         for scope in scopes {
+            let _lock = FileLock::acquire(self.path_for(scope)).map_err(KnowledgeError::Io)?;
             let mut entries = self.read_scope(scope)?;
             let before = entries.len();
             entries.retain(|entry| {
@@ -264,6 +267,7 @@ impl KnowledgeStore {
             files_scanned: files.len(),
             ..IngestReport::default()
         };
+        let _lock = FileLock::acquire(self.path_for(scope)).map_err(KnowledgeError::Io)?;
         let mut entries = self.read_scope(scope)?;
         let mut seen_sources: BTreeSet<String> = BTreeSet::new();
         let now = now_secs();
@@ -390,7 +394,7 @@ impl KnowledgeStore {
         };
         let data =
             serde_json::to_vec_pretty(&file).map_err(|err| KnowledgeError::Io(err.to_string()))?;
-        fs::write(path, data).map_err(|err| KnowledgeError::Io(err.to_string()))
+        write_atomic_bytes(path, &data).map_err(KnowledgeError::Io)
     }
 }
 
@@ -656,6 +660,37 @@ mod tests {
             project: dir.join("project").join("knowledge.json"),
         });
         (store, dir)
+    }
+
+    #[test]
+    fn concurrent_adds_keep_every_entry() {
+        let (store, dir) = temp_store("concurrent");
+        let mut handles = Vec::new();
+        for index in 0..12 {
+            let store = store.clone();
+            handles.push(std::thread::spawn(move || {
+                for round in 0..3 {
+                    store
+                        .add(
+                            KnowledgeScope::Project,
+                            &format!("fact {index}-{round} about the build"),
+                            &[],
+                            None,
+                        )
+                        .unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let entries = store.list_scope(KnowledgeScope::Project).unwrap();
+        assert_eq!(entries.len(), 36);
+        let path = store.path_for(KnowledgeScope::Project).to_path_buf();
+        assert!(!crate::atomic_file::lock_path_for(&path).exists());
+        let parsed: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(parsed["entries"].as_array().unwrap().len(), 36);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

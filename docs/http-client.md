@@ -20,10 +20,14 @@ Send at most one of `json`, `form`, and `body`; two of them is an argument
 error. The single field that is set is sent as given.
 
 `timeout_secs` defaults to 30 and is clamped to 300. `follow_redirects` defaults
-to `false`; `true` follows up to five redirects. When `auth` is set, a redirect
-to a different host is refused instead of followed, so a bearer token, basic
-credential, or auth header never reaches a host the request did not name; the
-error message names the redirect host and never includes the secret. `max_body_bytes` caps the
+to `false`; `true` follows up to five redirects. When the request carries
+credentials (`auth`, or an `Authorization`, `Cookie`, `Proxy-Authorization`,
+`X-API-Key`, or `API-Key` header), a redirect to a different origin — another
+host, another port, or another scheme's default port — is refused instead of
+followed, so a token never reaches a service the request did not name; the
+error message names the redirect origin (host and port) and never includes the
+secret. Same-origin redirects, including `https://example.test:443` to
+`https://example.test`, are followed normally. `max_body_bytes` caps the
 returned body (default 16 KiB, clamped between 256 bytes and 200 KB) and the
 response reports `truncated: true` when the cap bites.
 

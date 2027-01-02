@@ -161,9 +161,40 @@ tipple plugins search rust
 tipple plugins search --index ./index.json --json
 ```
 
+### Signed indexes
+
+A marketplace index can be signed with an Ed25519 key. Configure the 64-hex
+character raw public key in `config.toml` (or pass `--public-key` to
+`tipple plugins verify`):
+
+```toml
+[marketplace]
+index = "https://example.test/tippletree/index.json"
+public_key = "8f1b...64-hex-chars..."
+```
+
+Sign either the whole index with a top-level `"signature"` field, or sign
+each entry with its own `"signature"` field. Signatures are 128 hex
+characters over compact JSON (UTF-8, no extra whitespace):
+
+- an index signature covers the serialized index with its top-level
+  `signature` removed (entry signatures, if present, are included);
+- an entry signature covers that entry serialized without its `signature`.
+
+```sh
+tipple plugins verify --index ./index.json --public-key <64-hex-key>
+tipple plugins verify --json
+```
+
+`verify` exits 0 with `verified marketplace index signatures (<n> entries)`
+when the index signature is valid. When no index signature is present, every
+entry must carry a valid signature. A malformed key, bad signature, or
+missing signature (when a key is configured) exits 1 with the reason. The
+`--json` output is `{"verified": true, "entries": <n>}`.
+
 The index is a JSON document listing entries with a name, version, kind
 (`plugin`, `skill`, or `theme`), description, author, source URL, sha256, and
-tags:
+tags (plus optional `signature` fields as described above):
 
 ```json
 {
