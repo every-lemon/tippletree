@@ -46,33 +46,49 @@ pub fn notify_command(args: NotifyArgs) -> Output {
     };
     let interactive = std::io::stdout().is_terminal();
     let stdout = format_notification(&title, &body, interactive, !args.no_bell);
-    run_notify_command(&title, &body);
-    Output {
-        stdout,
-        stderr: String::new(),
-        code: 0,
+    match run_notify_command(&title, &body) {
+        Ok(()) => Output {
+            stdout,
+            stderr: String::new(),
+            code: 0,
+        },
+        Err(message) => Output {
+            stdout,
+            stderr: format!("tipple notify: {message}\n"),
+            code: 1,
+        },
     }
 }
 
-pub fn run_notify_command(title: &str, body: &str) {
-    if let Ok(command) = std::env::var("TIPPLETREE_NOTIFY_COMMAND") {
-        let command = command.trim().to_string();
-        if !command.is_empty() {
-            let _ = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(command)
-                .env("TIPPLETREE_NOTIFY_TITLE", title)
-                .env("TIPPLETREE_NOTIFY_BODY", body)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
+pub fn run_notify_command(title: &str, body: &str) -> Result<(), String> {
+    let Ok(command) = std::env::var("TIPPLETREE_NOTIFY_COMMAND") else {
+        return Ok(());
+    };
+    let command = command.trim().to_string();
+    if command.is_empty() {
+        return Ok(());
+    }
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&command)
+        .env("TIPPLETREE_NOTIFY_TITLE", title)
+        .env("TIPPLETREE_NOTIFY_BODY", body)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|err| format!("cannot run notify command `{command}`: {err}"))?;
+    if status.success() {
+        return Ok(());
+    }
+    match status.code() {
+        Some(code) => Err(format!("notify command `{command}` exited with {code}")),
+        None => Err(format!("notify command `{command}` was killed by a signal")),
     }
 }
 
 pub fn push_notification(title: &str, body: &str, bell: bool) -> String {
-    run_notify_command(title, body);
+    let _ = run_notify_command(title, body);
     format_notification(title, body, std::io::stdout().is_terminal(), bell)
 }
 
