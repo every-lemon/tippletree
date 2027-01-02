@@ -431,6 +431,10 @@ impl Tool for PatchTool {
                     "type": "boolean",
                     "description": "Write the changes; when false (default) only the review is returned"
                 },
+                "dry_run": {
+                    "type": "boolean",
+                    "description": "Compute and show the diff without writing anything; wins over apply"
+                },
                 "force": {
                     "type": "boolean",
                     "description": "Bypass stale-read protection and overwrite existing add/rename targets"
@@ -450,6 +454,10 @@ impl Tool for PatchTool {
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing patch".to_string()))?;
         let apply = input.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let dry_run = input
+            .get("dry_run")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let force = input.get("force").and_then(Value::as_bool).unwrap_or(false);
         let files = parse_patch(patch).map_err(ToolError::InvalidArgs)?;
         if files.is_empty() {
@@ -476,12 +484,20 @@ impl Tool for PatchTool {
         let display = ToolDisplay::new(ToolKind::Edit, "patch")
             .with_preview(first_lines(&review, 20))
             .with_diff(review.clone());
-        if !apply {
-            let summary = format!(
-                "review only: {} file(s) would change; nothing written\n{}\nrun again with \"apply\": true to write these changes",
-                changes.len(),
-                review
-            );
+        if dry_run || !apply {
+            let summary = if dry_run {
+                format!(
+                    "dry run: {} file(s) would change; nothing written\n{}\nrun again without \"dry_run\" and with \"apply\": true to write these changes",
+                    changes.len(),
+                    review
+                )
+            } else {
+                format!(
+                    "review only: {} file(s) would change; nothing written\n{}\nrun again with \"apply\": true to write these changes",
+                    changes.len(),
+                    review
+                )
+            };
             return Ok(ToolOutput::new(summary, display));
         }
         match apply_all(&changes, ctx) {
@@ -697,6 +713,35 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn dry_run_reports_the_diff_without_writing() {
+        let dir = temp_dir("dry-run");
+        fs::write(dir.join("one.txt"), "alpha\nbeta\n").unwrap();
+        let patch = "--- a/one.txt\n+++ b/one.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(
+                json!({"patch": patch, "apply": true, "dry_run": true}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        assert!(
+            output
+                .content
+                .contains("dry run: 1 file(s) would change; nothing written"),
+            "{}",
+            output.content
+        );
+        assert!(output.content.contains("-beta"), "{}", output.content);
+        assert_eq!(
+            fs::read_to_string(dir.join("one.txt")).unwrap(),
             "alpha\nbeta\n"
         );
         let _ = fs::remove_dir_all(&dir);
