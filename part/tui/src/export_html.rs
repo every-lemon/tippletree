@@ -283,6 +283,7 @@ fn tool_html(name: &str, summary: &str, status: &str, output: &str) -> String {
     let (class, label) = match status {
         "ok" => ("ok", "completed"),
         "err" => ("err", "failed"),
+        "call" => ("call", "call"),
         _ => ("run", "running"),
     };
     format!(
@@ -354,7 +355,7 @@ fn message_html(message: &Message) -> String {
 
 fn page_shell(theme: &Theme, title: &str, meta: &str, body: &str, footer: &str) -> String {
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>TippleTree — {}</title>\n<style>{}</style>\n</head>\n<body>\n<header><h1>TippleTree</h1><div class=\"meta\">{}</div></header>\n<main>\n{}\n</main>\n<footer>{}</footer>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Tipple — {}</title>\n<style>{}</style>\n</head>\n<body>\n<header><h1>Tipple</h1><div class=\"meta\">{}</div></header>\n<main>\n{}\n</main>\n<footer>{}</footer>\n</body>\n</html>\n",
         escape_html(title),
         style_sheet(theme),
         meta,
@@ -410,6 +411,14 @@ pub fn render_session_html(state: &SessionState, theme: &Theme) -> String {
         escape_html(&state.model),
         escape_html(&state.cwd)
     );
+    let mut tool_names: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    for message in &state.messages {
+        for block in &message.content {
+            if let tipple_provider::Content::ToolUse { id, name, .. } = block {
+                tool_names.insert(id.as_str(), name.as_str());
+            }
+        }
+    }
     let mut body = String::new();
     for message in &state.messages {
         let mut inner = String::new();
@@ -428,13 +437,19 @@ pub fn render_session_html(state: &SessionState, theme: &Theme) -> String {
                     inner.push_str(&reasoning_html(thinking));
                 }
                 tipple_provider::Content::ToolUse { name, input, .. } => {
-                    inner.push_str(&tool_html(name, "", "run", &input.to_string()));
+                    inner.push_str(&tool_html(name, "", "call", &input.to_string()));
                 }
                 tipple_provider::Content::ToolResult {
-                    content, is_error, ..
+                    tool_use_id,
+                    content,
+                    is_error,
                 } => {
+                    let name = tool_names
+                        .get(tool_use_id.as_str())
+                        .copied()
+                        .unwrap_or("tool result");
                     inner.push_str(&tool_html(
-                        "tool result",
+                        name,
                         "",
                         if *is_error { "err" } else { "ok" },
                         content,
@@ -538,7 +553,7 @@ mod tests {
         state.cost_micros = 1250;
         let html = render_transcript_html(&state, &state.theme);
         assert!(html.starts_with("<!DOCTYPE html>"));
-        assert!(html.contains("<header><h1>TippleTree</h1>"));
+        assert!(html.contains("<header><h1>Tipple</h1>"));
         assert!(html.contains("<details class=\"reasoning\">"));
         assert!(html.contains("tool-card"));
         assert!(html.contains("tool-status ok"));
@@ -606,7 +621,7 @@ mod tests {
             cost_usd: Some(0.0005),
         };
         let html = render_session_html(&state, &theme);
-        assert!(html.contains("TippleTree"));
+        assert!(html.contains("<header><h1>Tipple</h1>"));
         assert!(html.contains("Fix &lt;bug&gt;"));
         assert!(html.contains("run &lt;cmd&gt;"));
         assert!(html.contains("output &lt;err&gt;"));
@@ -615,5 +630,59 @@ mod tests {
         assert!(html.contains("Tokens</strong> 10 in / 5 out"));
         assert!(html.contains("$0.0005"));
         assert!(!html.contains("http://"));
+    }
+
+    #[test]
+    fn session_html_labels_tool_results_with_the_tool_name() {
+        use tipple_provider::{
+            Content, Message as ProviderMessage, Role as ProviderRole, TokenUsage,
+        };
+        let theme = theme_by_name("dark");
+        let state = SessionState {
+            schema_version: tipple_session::SESSION_SCHEMA_VERSION,
+            id: "abc".to_string(),
+            created_at: 1,
+            updated_at: 2,
+            cwd: "/repo".to_string(),
+            model: "model-x".to_string(),
+            parent_id: None,
+            origin_id: None,
+            label: None,
+            title: None,
+            agent_mode: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
+            bookmarks: Vec::new(),
+            messages: vec![
+                ProviderMessage::new(
+                    ProviderRole::Assistant,
+                    vec![Content::tool_use(
+                        "c9",
+                        "apply_patch",
+                        serde_json::json!({"path": "a.rs"}),
+                    )],
+                ),
+                ProviderMessage::new(
+                    ProviderRole::Tool,
+                    vec![Content::tool_result("c9", "patched", true)],
+                ),
+            ],
+            todos: Vec::new(),
+            usage: TokenUsage {
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+            },
+            cost_usd: None,
+        };
+        let html = render_session_html(&state, &theme);
+        assert!(html.contains("tool-status call\">call</span>"));
+        assert!(html.contains(
+            "tool-name\">apply_patch</span><span class=\"tool-status err\">failed</span>"
+        ));
+        assert!(html.contains("{\"path\":\"a.rs\"}"));
+        assert!(html.contains("patched"));
     }
 }
