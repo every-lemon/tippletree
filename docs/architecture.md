@@ -123,7 +123,7 @@ Built-in tools registered in `ToolRegistry`:
 - Execution: `shell`, `kernel` (long-lived python/node/ruby sessions with persistent state, timeouts, restart, and close)
 - Data: `sql` (SQLite via python3, PostgreSQL via `psql`, MySQL via `mysql`) and `csv` (summaries, previews, filters, sorting)
 - Data: `notebook` (read and execute Jupyter `.ipynb` cells with the local `python3`, writing captured outputs back)
-- Web: `web_fetch`, `browser` (headless Chromium/Chrome over the DevTools protocol: navigate, click, type, evaluate, text, wait, viewport, screenshots)
+- Web: `web_fetch`, `browser` (headless Chromium/Chrome over the DevTools protocol: navigate, click, type, evaluate, text, wait, viewport, screenshots), `screenshot_compare` (pixel diff between two PNG screenshots with a threshold)
 - Web: `web_fetch`, `docs_lookup` (std/crate documentation pages and project docs with citations)
 - HTTP API calls: `http_request` (method, URL, query, headers, JSON/form/text body, secret-referenced auth, capped response) — see [http-client.md](http-client.md)
 - Git: `git_status`, `git_diff`, `git_log`, `git_blame`, `git_branch`, `git_stage`, `git_commit`, `git_stash`, `git_reset`, `git_tag`, `git_remote`, `git_sync`, `git_merge`, `git_rebase`, `git_worktree`, and `git_pr`

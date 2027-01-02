@@ -87,7 +87,7 @@ pub fn is_write_tool(name: &str) -> bool {
     )
 }
 
-pub const BUILTIN_TOOL_NAMES: [&str; 54] = [
+pub const BUILTIN_TOOL_NAMES: [&str; 55] = [
     "apply_patch",
     "ast_edit",
     "ast_search",
@@ -135,6 +135,7 @@ pub const BUILTIN_TOOL_NAMES: [&str; 54] = [
     "rust_fix",
     "rust_lsp",
     "rust_project",
+    "screenshot_compare",
     "secret_scan",
     "shell",
     "snapshot",

@@ -455,6 +455,7 @@ const COMPACT_TOKENS: &[(&str, &str, Category)] = &[
 const READ_ONLY_TOOLS: &[&str] = &[
     "read",
     "read_image",
+    "screenshot_compare",
     "glob",
     "grep",
     "web_search",
