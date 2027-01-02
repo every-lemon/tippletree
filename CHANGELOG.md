@@ -124,6 +124,7 @@ approval gate.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- Panic hook can no longer abort the process: the hook body runs inside `catch_unwind` and falls back to the previous (default) hook when the crash report cannot be written or anything in the hook fails, and it writes its note with a failure-tolerant `writeln!` so a closed stderr cannot turn a panic into a double-panic abort.
 - Crash report log tail is read bounded: the panic hook seeks to the last 8 KB of the log file instead of reading the whole file into memory, so a large log (for example a `[general] log_file` pointing at a multi-gigabyte file) can no longer stall or exhaust memory while a crash report is being written.
 - Crash report retention: writing a new panic report prunes older `crash-*.log` files so only the newest 20 are kept; `tipple crash-report --list` shows the newest first.
 - `tipple crash-report`: prints the last panic report written under `<state dir>/logs/crash-*.log`, with `--path` for just the file path, `--list [--limit N]` for recent reports newest first, and `--json` for the report with its path and size; it exits 1 with `no crash report found` when there is none.

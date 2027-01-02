@@ -500,39 +500,50 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let state_dir = tipple_config::paths().state_dir;
-        let config = tipple_config::load().unwrap_or_default();
-        let log_path = resolve_log_file(&config, &state_dir);
-        let message = panic_message(info.payload());
-        let backtrace = std::backtrace::Backtrace::force_capture().to_string();
-        let location = info
-            .location()
-            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
-        if let Some(path) = write_crash_report(
-            &state_dir,
-            Some(log_path.as_path()),
-            &message,
-            location.as_deref(),
-            Some(backtrace.as_str()),
-        ) {
-            let secrets = known_secrets(&config);
-            let workspace = std::env::current_dir().ok();
-            let safe_message = redact_crash_text(&message, workspace.as_deref(), &secrets);
-            let safe_location = redact_crash_text(
-                location.as_deref().unwrap_or("unknown"),
-                workspace.as_deref(),
-                &secrets,
-            );
-            let thread = std::thread::current();
-            let name = thread.name().unwrap_or("unnamed").to_string();
-            eprintln!(
-                "tipple: panic in thread '{name}' at {safe_location}: {safe_message}\ntipple: crash report written to {}",
-                path.display()
-            );
-            return;
+        let reported =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| report_panic(info)))
+                .unwrap_or(false);
+        if !reported {
+            previous(info);
         }
-        previous(info);
     }));
+}
+
+fn report_panic(info: &std::panic::PanicHookInfo<'_>) -> bool {
+    let state_dir = tipple_config::paths().state_dir;
+    let config = tipple_config::load().unwrap_or_default();
+    let log_path = resolve_log_file(&config, &state_dir);
+    let message = panic_message(info.payload());
+    let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+    let location = info
+        .location()
+        .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
+    let Some(path) = write_crash_report(
+        &state_dir,
+        Some(log_path.as_path()),
+        &message,
+        location.as_deref(),
+        Some(backtrace.as_str()),
+    ) else {
+        return false;
+    };
+    let secrets = known_secrets(&config);
+    let workspace = std::env::current_dir().ok();
+    let safe_message = redact_crash_text(&message, workspace.as_deref(), &secrets);
+    let safe_location = redact_crash_text(
+        location.as_deref().unwrap_or("unknown"),
+        workspace.as_deref(),
+        &secrets,
+    );
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("unnamed").to_string();
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(
+        stderr,
+        "tipple: panic in thread '{name}' at {safe_location}: {safe_message}\ntipple: crash report written to {}",
+        path.display()
+    );
+    true
 }
 
 #[cfg(test)]
