@@ -682,6 +682,8 @@ pub struct SessionTab {
     pub second_opinion: Option<SecondOpinionPrompt>,
     pub touched_files: Vec<String>,
     pub touched_selected: usize,
+    pub safeguard_banner: Option<String>,
+    pub error_card: Option<FriendlyError>,
 }
 
 fn tab_label_text(text: &str, max: usize) -> String {
@@ -720,6 +722,8 @@ impl SessionTab {
             second_opinion: None,
             touched_files: Vec::new(),
             touched_selected: 0,
+            safeguard_banner: None,
+            error_card: None,
         }
     }
 
@@ -4305,6 +4309,8 @@ impl TuiState {
         tab.second_opinion = self.second_opinion.clone();
         tab.touched_files = self.touched_files.clone();
         tab.touched_selected = self.touched_selected;
+        tab.safeguard_banner = self.safeguard_banner.clone();
+        tab.error_card = self.error_card.clone();
     }
 
     fn load_active_tab(&mut self, index: usize) {
@@ -4340,6 +4346,8 @@ impl TuiState {
         self.second_opinion = tab.second_opinion;
         self.touched_files = tab.touched_files;
         self.touched_selected = tab.touched_selected;
+        self.safeguard_banner = tab.safeguard_banner;
+        self.error_card = tab.error_card;
         self.diff_review = None;
         self.find = None;
         self.visual = None;
@@ -4382,6 +4390,8 @@ impl TuiState {
         self.diff_review = None;
         self.touched_files.clear();
         self.touched_selected = 0;
+        self.safeguard_banner = None;
+        self.error_card = None;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4455,6 +4465,8 @@ impl TuiState {
             self.diff_review = None;
             self.touched_files.clear();
             self.touched_selected = 0;
+            self.safeguard_banner = None;
+            self.error_card = None;
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
             return Vec::new();
@@ -11322,6 +11334,25 @@ mod tests {
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());
+    }
+
+    #[test]
+    fn safeguard_banner_and_error_card_stay_with_their_tab() {
+        let mut state = TuiState::new();
+        state.safeguard_banner = Some("blocked: outside workspace".to_string());
+        state.error_card = Some(crate::errors::classify_error(
+            "401 unauthorized",
+            Some("anthropic"),
+        ));
+        state.open_new_tab();
+        assert!(state.safeguard_banner.is_none());
+        assert!(state.error_card.is_none());
+        state.switch_tab(0);
+        assert_eq!(
+            state.safeguard_banner.as_deref(),
+            Some("blocked: outside workspace")
+        );
+        assert!(state.error_card.is_some());
     }
 
     #[test]
