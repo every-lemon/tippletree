@@ -813,7 +813,7 @@ fn render_cards(reports: &[Value]) -> String {
             None => report
                 .pointer("/coverage/tool")
                 .and_then(Value::as_str)
-                .map(|tool| format!("no report ({tool})"))
+                .map(|tool| format!("no report ({})", escape_html(tool)))
                 .unwrap_or_else(|| "none".to_string()),
         };
         let dep_count = report
@@ -823,7 +823,7 @@ fn render_cards(reports: &[Value]) -> String {
         let lock_text = match report.pointer("/dependencies/lockfile") {
             Some(value) => format!(
                 "{} ({}d)",
-                value.get("path").and_then(Value::as_str).unwrap_or(""),
+                escape_html(value.get("path").and_then(Value::as_str).unwrap_or("")),
                 value.get("age_days").and_then(Value::as_u64).unwrap_or(0)
             ),
             None => "none".to_string(),
@@ -975,6 +975,27 @@ mod tests {
         assert!(html.contains("<!doctype html>"));
         assert!(html.contains("demo"));
         assert!(html.contains("87.5%"));
+    }
+
+    #[test]
+    fn escapes_html_in_dependency_paths_and_coverage_tool() {
+        let report = json!({
+            "repo": "demo",
+            "path": "/tmp/demo",
+            "coverage": {"tool": "<img src=x onerror=alert(1)>"},
+            "dependencies": {"count": 1, "lockfile": {"path": "<script>alert(2)</script>", "age_days": 3}},
+        });
+        let html = render_html(&[report]);
+        assert!(!html.contains("<img src=x"), "{html}");
+        assert!(!html.contains("<script>alert(2)"), "{html}");
+        assert!(
+            html.contains("no report (&lt;img src=x onerror=alert(1)&gt;)"),
+            "{html}"
+        );
+        assert!(
+            html.contains("&lt;script&gt;alert(2)&lt;/script&gt; (3d)"),
+            "{html}"
+        );
     }
 
     #[test]

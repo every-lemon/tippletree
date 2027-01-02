@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Dashboard HTML escapes everything it renders from a report: a dependency
+  lockfile path or a coverage tool name containing `<`, `>` or `&` is written
+  as escaped text instead of markup, so a repository path can no longer inject
+  HTML into `tipple dashboard serve` or `tipple health --html`.
 - `tipple dashboard serve` gained an editor action: `POST /api/actions/report`
   renders the dashboard HTML and writes it to `dashboard-report.html` in the
   workspace folder (or the served directory), answering the written path and
