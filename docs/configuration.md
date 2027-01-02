@@ -325,7 +325,9 @@ Set `check_for_updates = false` to turn the check off.
 `update_channel` chooses which GitHub releases the updater considers: `stable`
 uses published releases only, `beta` additionally accepts `-beta`/`-rc`
 pre-releases, and `nightly` accepts nightly pre-releases too. Override it per
-run with `tipple update --channel beta`.
+run with `tipple update --channel beta`. The first-run onboarding wizard asks
+for the channel (default `stable`) and writes it here, and the choice applies
+to `tipple update`, `tipple update --check`, and the TUI update notice alike.
 
 With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), Tipple
 does not call the network: `web_search`, `web_fetch`, and issue-tracker tools

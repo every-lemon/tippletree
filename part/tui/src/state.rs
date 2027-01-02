@@ -597,7 +597,10 @@ pub enum OnboardingStep {
     Provider,
     ApiKey,
     Model,
+    Channel,
 }
+
+pub const UPDATE_CHANNELS: [&str; 3] = ["stable", "beta", "nightly"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Onboarding {
@@ -607,6 +610,7 @@ pub struct Onboarding {
     pub api_key: String,
     pub models: Vec<ModelOption>,
     pub model_index: usize,
+    pub channel_index: usize,
 }
 
 pub const MAX_MENTION_MATCHES: usize = 8;
@@ -1365,6 +1369,9 @@ pub enum Effect {
     },
     SaveTheme {
         theme: String,
+    },
+    SaveChannel {
+        channel: String,
     },
     RefreshUsage,
     RefreshJobs,
@@ -3126,6 +3133,7 @@ impl TuiState {
             api_key: String::new(),
             models,
             model_index: 0,
+            channel_index: 0,
         });
     }
 
@@ -5204,6 +5212,16 @@ impl TuiState {
                             as usize;
                     }
                 }
+                OnboardingStep::Channel => {
+                    let delta: isize = if matches!(key.code, KeyCode::Up) {
+                        -1
+                    } else {
+                        1
+                    };
+                    onboarding.channel_index = (onboarding.channel_index as isize + delta)
+                        .clamp(0, UPDATE_CHANNELS.len() as isize - 1)
+                        as usize;
+                }
                 OnboardingStep::ApiKey => {}
             },
             KeyCode::Backspace => {
@@ -5221,6 +5239,9 @@ impl TuiState {
                     }
                 }
                 OnboardingStep::Model => {
+                    onboarding.step = OnboardingStep::Channel;
+                }
+                OnboardingStep::Channel => {
                     let provider = onboarding
                         .providers
                         .get(onboarding.provider_index)
@@ -5232,14 +5253,22 @@ impl TuiState {
                         .map(|option| option.id.clone())
                         .unwrap_or_else(|| "default".to_string());
                     let api_key = onboarding.api_key.clone();
+                    let channel = UPDATE_CHANNELS
+                        .get(onboarding.channel_index)
+                        .copied()
+                        .unwrap_or("stable")
+                        .to_string();
                     self.provider = provider.clone();
                     self.model = model.clone();
                     self.onboarding = None;
-                    return vec![Effect::SaveProvider {
-                        provider,
-                        api_key,
-                        model,
-                    }];
+                    return vec![
+                        Effect::SaveProvider {
+                            provider,
+                            api_key,
+                            model,
+                        },
+                        Effect::SaveChannel { channel },
+                    ];
                 }
             },
             KeyCode::Char(ch)
@@ -8895,14 +8924,25 @@ mod tests {
             let onboarding = state.onboarding.as_ref().unwrap();
             assert_eq!(onboarding.step, OnboardingStep::Model);
         }
+        state.apply(key(KeyCode::Enter));
+        {
+            let onboarding = state.onboarding.as_ref().unwrap();
+            assert_eq!(onboarding.step, OnboardingStep::Channel);
+        }
+        state.apply(key(KeyCode::Down));
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(
             effects,
-            vec![Effect::SaveProvider {
-                provider: "openai".to_string(),
-                api_key: "sk-test".to_string(),
-                model: "gpt-5".to_string(),
-            }]
+            vec![
+                Effect::SaveProvider {
+                    provider: "openai".to_string(),
+                    api_key: "sk-test".to_string(),
+                    model: "gpt-5".to_string(),
+                },
+                Effect::SaveChannel {
+                    channel: "beta".to_string(),
+                },
+            ]
         );
         assert!(state.onboarding.is_none());
         assert_eq!(state.provider, "openai");
