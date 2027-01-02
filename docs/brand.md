@@ -1,18 +1,19 @@
-# TippleTree brand
+# Tipple brand
 
 ## Naming
 
-- The brand name is always written `TippleTree` — capital T, capital T, no
-  space. Never "Tippletree" and never "Tipple" on its own as the product name.
-- Lowercase `tippletree` is only for prose and code identifiers: config paths
-  (`~/.config/tippletree/`), state directories, crate and repo names, and
-  environment variables (`TIPPLETREE_DEMO`, `TIPPLETREE_API_KEY`).
+- The brand name is always written `Tipple` — capital T, no space. Never
+  `TippleTree` or `Tippletree`.
+- Lowercase `tippletree` remains for config paths (`~/.config/tippletree/`),
+  state directories, and environment variables (`TIPPLETREE_DEMO`,
+  `TIPPLETREE_API_KEY`) that have not been renamed yet. Crates are `tipple-*`
+  and the repository is `tipplelabs/tippleagent`.
 - The command and binary are `tipple`, with `tt` as a short alias. Use code
   formatting (`tipple run "…"`) when referring to the command.
 
 | Context | Write | Example |
 | --- | --- | --- |
-| Prose, headings, UI labels | `TippleTree` | "TippleTree streams the reply" |
+| Prose, headings, UI labels | `Tipple` | "Tipple streams the reply" |
 | Files, paths, identifiers | `tippletree` | `docs/brand.md`, `.tippletree/commands` |
 | Command and binary | `tipple` / `tt` | `tipple models` |
 | Environment variables | `TIPPLETREE_*` | `TIPPLETREE_DEMO=1` |
@@ -72,7 +73,7 @@ Built with the logo-design discipline skill (brief → concepts → audit → te
 
 ## Wordmark
 
-The lockup sets "TippleTree" in a geometric sans at weight 700 with tight
+The lockup sets "Tipple" in a geometric sans at weight 700 with tight
 negative tracking (-0.024em), using the stack:
 
 ```
@@ -80,16 +81,16 @@ Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
 "Helvetica Neue", Arial, sans-serif
 ```
 
-"Tipple" is Ink and "Tree" is Canopy Green; the monochrome lockup sets the whole
-word in Snow. Keep the word on one line and never draw custom letterforms.
+"Tipple" is Ink on light surfaces; the monochrome lockup sets the whole word in
+Snow. Keep the word on one line and never draw custom letterforms.
 
 ## Palette
 
 | Name | Hex | Where |
 | --- | --- | --- |
-| Canopy Green | `#1F7A4C` | Bulbs of the canopy, "Tree" in the light-surface wordmark |
+| Canopy Green | `#1F7A4C` | Bulbs of the canopy |
 | Deep Canopy | `#14523B` | Trunk |
-| Ink | `#0D1F1A` | "Tipple" in the light-surface wordmark and body text on light surfaces |
+| Ink | `#0D1F1A` | Tipple wordmark and body text on light surfaces |
 | Snow | `#EAF4EE` | Monochrome lockup and text on dark surfaces |
 
 The identity is green-led. There is no orange or terracotta in the brand; do

@@ -237,7 +237,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
             transcript.push_str(&format!("watch: green after {attempt} attempt(s)\n"));
             if args.notify {
                 transcript.push_str(&crate::notify::push_notification(
-                    "TippleTree watch",
+                    "Tipple watch",
                     &format!("green after {attempt} attempt(s): {command}"),
                     true,
                 ));
@@ -262,7 +262,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
                     .push_str("watch: failure output unchanged after the last fix; stopping\n");
                 if args.notify {
                     transcript.push_str(&crate::notify::push_notification(
-                        "TippleTree watch",
+                        "Tipple watch",
                         &format!("still failing after {attempt} attempt(s): {command}"),
                         true,
                     ));
@@ -292,7 +292,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
                 if args.fix.is_some() || args.no_agent {
                     if args.notify {
                         transcript.push_str(&crate::notify::push_notification(
-                            "TippleTree watch",
+                            "Tipple watch",
                             &format!("fix failed after {attempt} attempt(s): {command}"),
                             true,
                         ));
@@ -311,7 +311,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
     ));
     if args.notify {
         transcript.push_str(&crate::notify::push_notification(
-            "TippleTree watch",
+            "Tipple watch",
             &format!("still failing after {max_attempts} attempt(s): {command}"),
             true,
         ));
@@ -343,10 +343,27 @@ pub(crate) struct RerunOptions {
     pub notify: bool,
 }
 
+const HASH_MAX_BYTES: u64 = 64 * 1024;
+
+fn content_hash(path: &Path, len: u64) -> u64 {
+    if len > HASH_MAX_BYTES {
+        return 0;
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return 0;
+    };
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 fn collect_tree(
     root: &Path,
     dir: &Path,
-    entries: &mut std::collections::BTreeMap<String, (u64, u64)>,
+    entries: &mut std::collections::BTreeMap<String, (u64, u64, u64)>,
     depth: usize,
 ) {
     if depth > 16 {
@@ -372,28 +389,29 @@ fn collect_tree(
                 .as_ref()
                 .and_then(|meta| meta.modified().ok())
                 .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_millis() as u64)
+                .map(|duration| duration.as_nanos() as u64)
                 .unwrap_or(0);
             let len = meta.map(|meta| meta.len()).unwrap_or(0);
+            let hash = content_hash(&path, len);
             let relative = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .to_string();
-            entries.insert(relative, (modified, len));
+            entries.insert(relative, (modified, len, hash));
         }
     }
 }
 
-pub fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, (u64, u64)> {
+pub fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, (u64, u64, u64)> {
     let mut entries = std::collections::BTreeMap::new();
     collect_tree(root, root, &mut entries, 0);
     entries
 }
 
 fn changed_paths(
-    before: &std::collections::BTreeMap<String, (u64, u64)>,
-    after: &std::collections::BTreeMap<String, (u64, u64)>,
+    before: &std::collections::BTreeMap<String, (u64, u64, u64)>,
+    after: &std::collections::BTreeMap<String, (u64, u64, u64)>,
 ) -> Vec<String> {
     let mut changed: Vec<String> = after
         .iter()
@@ -467,7 +485,7 @@ pub(crate) fn rerun_watch(
         emit(&format!("watch: run {runs} {status} in {elapsed}ms"));
         if options.notify {
             emit(&crate::notify::push_notification(
-                "TippleTree watch",
+                "Tipple watch",
                 &format!("run {runs} {status} in {elapsed}ms: {}", options.command),
                 true,
             ));
@@ -601,6 +619,27 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn snapshot_detects_same_size_same_mtime_edits() {
+        let root = temp_root("same-meta");
+        let file = root.join("a.txt");
+        fs::write(&file, "aaaa").unwrap();
+        let stamp = fs::metadata(&file).unwrap().modified().unwrap();
+        let before = snapshot_tree(&root);
+        fs::write(&file, "bbbb").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let after = snapshot_tree(&root);
+        assert_eq!(after.get("a.txt").map(|entry| entry.1), Some(4));
+        assert_ne!(before, after, "content change must be detected");
+        assert_eq!(changed_paths(&before, &after), vec!["a.txt".to_string()]);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

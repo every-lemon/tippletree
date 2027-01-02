@@ -21,7 +21,7 @@ members = [
 [workspace.package]
 version = "0.0.1-beta.1"
 edition = "2021"
-repository = "https://github.com/every-lemon/tippletree"
+repository = "https://github.com/tipplelabs/tippleagent"
 rust-version = "1.80"
 
 [workspace.dependencies]

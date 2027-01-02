@@ -476,7 +476,7 @@ async fn send_push(
         )
         .await
     } else {
-        let title = format!("TippleTree approval: {}", sanitize_header(&approval.tool));
+        let title = format!("Tipple approval: {}", sanitize_header(&approval.tool));
         let actions = format!("view, Approve or deny, {url}, clear=true");
         let body = format!(
             "Approval needed for tool `{}`.\n{}\n\nApprove or deny: {}",

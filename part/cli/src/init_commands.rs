@@ -60,7 +60,7 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
         ensure_dir(&root.join("skills"), &mut created)?;
         ensure_file(
             &root.join("TIPPLE.md"),
-            "# Global instructions\n\nAdd standing instructions for every TippleTree session here.\n",
+            "# Global instructions\n\nAdd standing instructions for every Tipple session here.\n",
             args.force,
             &mut created,
             &mut skipped,
@@ -117,9 +117,9 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
     }
     let mut out = String::new();
     if args.global {
-        out.push_str("initialized global TippleTree configuration\n");
+        out.push_str("initialized global Tipple configuration\n");
     } else {
-        out.push_str("initialized TippleTree project\n");
+        out.push_str("initialized Tipple project\n");
     }
     for path in &created {
         out.push_str(&format!("created {path}\n"));
@@ -128,7 +128,7 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
         out.push_str(&format!("kept existing {path}\n"));
     }
     out.push_str(
-        "templates: see examples/ in https://github.com/every-lemon/tippletree for agents, commands, env recipes, and a commented config.toml\n",
+        "templates: see examples/ in https://github.com/tipplelabs/tippleagent for agents, commands, env recipes, and a commented config.toml\n",
     );
     Ok(out)
 }
@@ -198,10 +198,10 @@ mod tests {
             force: false,
         };
         let out = run_init(&args).unwrap();
-        assert!(out.contains("initialized TippleTree project\n"));
+        assert!(out.contains("initialized Tipple project\n"));
         assert!(out.contains("created "));
         assert!(
-            out.contains("templates: see examples/ in https://github.com/every-lemon/tippletree")
+            out.contains("templates: see examples/ in https://github.com/tipplelabs/tippleagent")
         );
         for relative in [
             ".tippletree/agents",

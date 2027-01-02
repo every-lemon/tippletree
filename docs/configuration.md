@@ -1,6 +1,6 @@
 # Configuration reference
 
-TippleTree reads one TOML file at startup. Everything in it is optional and
+Tipple reads one TOML file at startup. Everything in it is optional and
 every section has defaults, so an empty file behaves like no file at all.
 
 ## Where files live
@@ -47,7 +47,7 @@ notes) are kept above the entry list on every write.
 ### Portable mode
 
 If a directory named `tippletree-data/` sits next to the `tipple` binary,
-TippleTree runs in portable mode: `tippletree-data/config.toml` is the
+Tipple runs in portable mode: `tippletree-data/config.toml` is the
 config and `tippletree-data/state/` holds sessions, checkpoints, and
 update staging. No XDG or home-directory paths are used.
 
@@ -60,7 +60,7 @@ at `examples/config.toml`; see [examples.md](examples.md). `tipple init
 ### `config_version`
 
 `config_version` is a top-level integer marking the schema version of the file
-(currently `1`). Files written by TippleTree include `config_version = 1`.
+(currently `1`). Files written by Tipple include `config_version = 1`.
 Older or unversioned files still load and are treated as the current version
 in memory, so nothing breaks on upgrade. Run `tipple config migrate` to write
 the upgraded file in place; the previous file is backed up to
@@ -128,12 +128,17 @@ validates the value before saving:
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
+`tipple config unset <key>` removes one dotted key from `config.toml` and
+leaves the rest of the file as it was. A key that is not set exits 1 with a
+message naming the key and does not rewrite the file; `--json` prints the
+result (`key`, `removed`, and `error` on failure) as JSON.
+
 ### API keys and the OS keychain
 
 `tipple auth set <provider> <key>` stores the key in the OS keychain when one
 is available: libsecret (`secret-tool`) on Linux and the `security` keychain
 on macOS. When no keychain helper is installed, or `TIPPLETREE_KEYCHAIN=off`
-is set, TippleTree writes the key to `$XDG_CONFIG_HOME/tippletree/secrets.toml`
+is set, Tipple writes the key to `$XDG_CONFIG_HOME/tippletree/secrets.toml`
 with `0600` permissions inside a `0700` config directory instead, and never
 writes the plaintext key to `config.toml`. A key previously stored in
 `config.toml` is removed when a provider key is saved, and
@@ -255,7 +260,7 @@ startup.
 | `timeout_ms` | integer | `15000` | embedding request timeout |
 
 With `backend = "auto"` (the default), embeddings are used only when
-`base_url` or `model` is configured; otherwise TippleTree uses the
+`base_url` or `model` is configured; otherwise Tipple uses the
 deterministic offline ranking (token overlap, symbol and path matches), so
 search works with no network and no model. When an embedding backend is
 configured but unreachable, refresh records a warning, keeps the chunks, and
@@ -312,7 +317,7 @@ uses published releases only, `beta` additionally accepts `-beta`/`-rc`
 pre-releases, and `nightly` accepts nightly pre-releases too. Override it per
 run with `tipple update --channel beta`.
 
-With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), TippleTree
+With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), Tipple
 does not call the network: `web_search`, `web_fetch`, and issue-tracker tools
 return an offline error, `tipple update` refuses to run, and only local model
 providers are registered (`ollama` and providers whose `base_url` host is
@@ -1361,7 +1366,7 @@ Changelog generation for `tipple changelog`.
 ```toml
 [changelog]
 file = "CHANGELOG.md"
-repo_url = "https://github.com/every-lemon/tippletree"
+repo_url = "https://github.com/tipplelabs/tippleagent"
 ```
 
 ### `[release]`

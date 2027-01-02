@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>TippleTree — Web UI</title>
+<title>Tipple — Web UI</title>
 <style>
 :root {
   --ink: #0D1F1A;
@@ -351,7 +351,7 @@ button { cursor: pointer; }
   <form id="loginForm" class="login-card">
     <div class="brand">
       <svg viewBox="0 0 256 256" aria-hidden="true"><circle cx="128" cy="48" r="28" fill="#1F7A4C"/><circle cx="94" cy="103" r="28" fill="#1F7A4C"/><circle cx="162" cy="103" r="28" fill="#1F7A4C"/><circle cx="60" cy="158" r="28" fill="#1F7A4C"/><circle cx="128" cy="158" r="28" fill="#1F7A4C"/><circle cx="196" cy="158" r="28" fill="#1F7A4C"/><rect x="118" y="200" width="20" height="32" rx="10" fill="#14523B"/></svg>
-      <h1>TippleTree</h1>
+      <h1>Tipple</h1>
     </div>
     <p>Enter the access token printed by <code>tipple serve --web</code> to open this workspace.</p>
     <label for="tokenInput">Access token</label>
@@ -366,7 +366,7 @@ button { cursor: pointer; }
     <button id="sidebarToggle" class="icon-btn only-mobile" type="button" aria-label="Toggle sessions">☰</button>
     <div class="brand">
       <svg viewBox="0 0 256 256" aria-hidden="true"><circle cx="128" cy="48" r="28" fill="#1F7A4C"/><circle cx="94" cy="103" r="28" fill="#1F7A4C"/><circle cx="162" cy="103" r="28" fill="#1F7A4C"/><circle cx="60" cy="158" r="28" fill="#1F7A4C"/><circle cx="128" cy="158" r="28" fill="#1F7A4C"/><circle cx="196" cy="158" r="28" fill="#1F7A4C"/><rect x="118" y="200" width="20" height="32" rx="10" fill="#14523B"/></svg>
-      <span class="brand-word">TippleTree</span>
+      <span class="brand-word">Tipple</span>
     </div>
     <span id="sessionLabel" class="model-chip" aria-live="polite"></span>
     <div class="spacer"></div>
@@ -540,7 +540,7 @@ button { cursor: pointer; }
   function addMessage(role, text) {
     emptyStateVisible(false);
     const msg = el("div", "msg " + role);
-    msg.appendChild(el("div", "msg-role", role === "assistant" ? "TippleTree" : role));
+    msg.appendChild(el("div", "msg-role", role === "assistant" ? "Tipple" : role));
     const bubble = el("div", "msg-bubble");
     bubble.textContent = text || "";
     msg.appendChild(bubble);
@@ -826,7 +826,7 @@ button { cursor: pointer; }
     const card = $("modalCard");
     clear(card);
     card.appendChild(el("h2", "", "Approve tool: " + (params.tool || "tool")));
-    card.appendChild(el("p", "", "TippleTree wants to run this tool. Choose once, always for this server session, or deny."));
+    card.appendChild(el("p", "", "Tipple wants to run this tool. Choose once, always for this server session, or deny."));
     const pre = el("pre", "");
     pre.textContent = JSON.stringify(params.input || {}, null, 2);
     card.appendChild(pre);
@@ -905,7 +905,7 @@ button { cursor: pointer; }
     const card = $("modalCard");
     clear(card);
     card.appendChild(el("h2", "", "Approve " + batch.items.length + " tool calls"));
-    card.appendChild(el("p", "", "TippleTree wants to run these tools together. Choose once, always for this server session, or deny for each."));
+    card.appendChild(el("p", "", "Tipple wants to run these tools together. Choose once, always for this server session, or deny for each."));
     batch.items.forEach((item, index) => {
       const requestId = batchRequestId(item, index);
       const section = el("div", "batch-item");

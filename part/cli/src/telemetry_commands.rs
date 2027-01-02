@@ -119,7 +119,7 @@ fn write_bundle(out: Option<&Path>) -> Result<(PathBuf, Vec<String>), String> {
         serde_json::to_string_pretty(&environment).unwrap_or_else(|_| "{}".to_string());
     let secrets = crate::logging::crash_secrets(&config);
     let log_text = recent_log_tail(&paths.state_dir.join("logs"), 200, &secrets);
-    let readme = "TippleTree bug bundle\n\nContents:\n- doctor.txt: tipple doctor report\n- config.toml: effective configuration with secrets redacted\n- environment.json: version, platform, and paths\n- telemetry.txt: local telemetry summary\n- log.txt: tail of the newest log file (secrets scrubbed)\n\nNo session transcripts, shell history, or credentials are included.\n";
+    let readme = "Tipple bug bundle\n\nContents:\n- doctor.txt: tipple doctor report\n- config.toml: effective configuration with secrets redacted\n- environment.json: version, platform, and paths\n- telemetry.txt: local telemetry summary\n- log.txt: tail of the newest log file (secrets scrubbed)\n\nNo session transcripts, shell history, or credentials are included.\n";
     let mut files: Vec<(String, Vec<u8>)> = vec![
         ("README.txt".to_string(), readme.as_bytes().to_vec()),
         ("doctor.txt".to_string(), doctor_text.into_bytes()),

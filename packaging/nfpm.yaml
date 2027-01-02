@@ -4,12 +4,12 @@ platform: linux
 version: ${NFPM_VERSION}
 section: utils
 priority: optional
-maintainer: Every Lemon
-vendor: Every Lemon
-homepage: https://github.com/every-lemon/tippletree
+maintainer: Tipple Labs
+vendor: Tipple Labs
+homepage: https://github.com/tipplelabs/tippleagent
 license: MIT
 description: |
-  TippleTree terminal coding agent.
+  Tipple terminal coding agent.
   Ships the tipple binary, its manual pages, and shell completions.
 overrides:
   deb:

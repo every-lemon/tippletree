@@ -163,7 +163,10 @@ never the resolved credential.
 ## Output
 
 Text output shows the status line, the final URL, the response headers, and the
-body (JSON bodies are pretty-printed). `format: "json"` returns the same data as
+body (JSON bodies are pretty-printed). Response headers are capped at 64 headers
+and 8 KiB: when a server sends more, the extra headers are dropped and the
+output switches to `headers (first N shown, the rest omitted):`, with
+`headers_truncated: true` in `format: "json"` output. `format: "json"` returns the same data as
 `status`, `url`, `headers`, `body`, `truncated`, and `redacted_headers`.
 A non-2xx response is returned as normal output with its status so the agent can
 read and branch on it. A body that is not valid UTF-8 (an image or archive, for
