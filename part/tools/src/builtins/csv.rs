@@ -461,18 +461,24 @@ fn parse_filters(input: &Value) -> Result<Vec<(String, String, String)>, ToolErr
     Ok(filters)
 }
 
-fn parse_columns(input: &Value) -> Vec<String> {
-    input
-        .get("columns")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+fn parse_columns(input: &Value) -> Result<Vec<String>, ToolError> {
+    let Some(raw) = input.get("columns") else {
+        return Ok(Vec::new());
+    };
+    if raw.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = raw
+        .as_array()
+        .ok_or_else(|| ToolError::InvalidArgs("columns must be an array".to_string()))?;
+    let mut columns = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item
+            .as_str()
+            .ok_or_else(|| ToolError::InvalidArgs("columns must be strings".to_string()))?;
+        columns.push(name.to_string());
+    }
+    Ok(columns)
 }
 
 fn column_index(dataset: &Dataset, name: &str) -> Result<usize, ToolError> {
@@ -647,7 +653,10 @@ impl Tool for CsvTool {
             .map_err(|err| ToolError::Io(err.to_string()))?;
         let dataset =
             load_dataset(&content, delimiter, has_header).map_err(ToolError::InvalidArgs)?;
-        let selected = parse_columns(&input);
+        let selected = parse_columns(&input)?;
+        for name in &selected {
+            column_index(&dataset, name)?;
+        }
         let rendered = match action {
             "summary" => {
                 let summary = summarize(&dataset, &selected);
@@ -894,6 +903,28 @@ mod tests {
                 "{error}"
             );
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_columns() {
+        let root = temp_dir("bad-columns");
+        std::fs::write(root.join("people.csv"), SAMPLE).unwrap();
+        let tool = CsvTool;
+        let ctx = ToolContext::new(&root);
+        let unknown = tool
+            .execute(
+                json!({"path": "people.csv", "action": "summary", "columns": ["missing"]}),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(unknown.to_string().contains("unknown column: missing"));
+        let not_strings = tool
+            .execute(json!({"path": "people.csv", "columns": ["name", 1]}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(not_strings.to_string().contains("columns must be strings"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
