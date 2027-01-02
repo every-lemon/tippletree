@@ -498,6 +498,7 @@ command reference, and the generated reference pages in sync.
 ### Reference
 
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
+- [docs/whats-new.md](docs/whats-new.md) — first-release summary for the 0.0.1-beta.1 tag notes
 - [docs/examples.md](docs/examples.md) — ready-made TIPPLE.md, agents, commands, skills, env recipes, hooks, and a fully commented config.toml under [examples/](examples/README.md)
 - [docs/reference/cli.md](docs/reference/cli.md) — generated CLI reference (`tipple docs generate`)
 - [docs/reference/tools.md](docs/reference/tools.md) — generated built-in tool reference
