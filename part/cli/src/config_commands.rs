@@ -2738,7 +2738,7 @@ mod tests {
             "{listed}"
         );
         assert!(
-            listed.contains("mcp.servers.demo.bearer_token = <redacted>"),
+            listed.contains("mcp.demo.bearer_token = <redacted>"),
             "{listed}"
         );
         assert!(listed.contains("general.theme = forest"), "{listed}");
