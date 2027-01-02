@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -247,6 +248,12 @@ fn discover_skills(repo_root: &Path) -> Result<Vec<DiscoveredSkill>, String> {
     Ok(found)
 }
 
+fn canonical_key<'a, V>(entries: &'a BTreeMap<String, V>, name: &str) -> Option<&'a String> {
+    entries
+        .keys()
+        .find(|key| key.as_str().eq_ignore_ascii_case(name))
+}
+
 fn skills_root(config_dir: &Path) -> PathBuf {
     config_dir.join(SKILLS_DIR)
 }
@@ -312,14 +319,22 @@ pub fn update_skill(
     let registry = InstallRegistry::load(config_dir);
     let targets: Vec<(String, InstalledSkill)> = match name {
         Some(name) => match validate_extension_name("skill", name) {
-            Ok(name) => match registry.skills.get(&name) {
-                Some(record) => vec![(name, record.clone())],
-                None => {
-                    return vec![Err(format!(
-                        "skill `{name}` is not tracked as installed (add it with `tipple skills add <url>`)"
-                    ))]
+            Ok(name) => {
+                let tracked = canonical_key(&registry.skills, &name).and_then(|key| {
+                    registry
+                        .skills
+                        .get(key)
+                        .map(|record| (key.clone(), record.clone()))
+                });
+                match tracked {
+                    Some(pair) => vec![pair],
+                    None => {
+                        return vec![Err(format!(
+                            "skill `{name}` is not tracked as installed (add it with `tipple skills add <url>`)"
+                        ))]
+                    }
                 }
-            },
+            }
             Err(err) => return vec![Err(err)],
         },
         None => registry
@@ -374,20 +389,22 @@ fn update_one_skill(
 pub fn remove_skill(config_dir: &Path, name: &str) -> Result<String, String> {
     let name = validate_extension_name("skill", name)?;
     let mut registry = InstallRegistry::load(config_dir);
-    let tracked = registry.skills.remove(&name).is_some();
-    let dest = skills_root(config_dir).join(&name);
+    let tracked = canonical_key(&registry.skills, &name).cloned();
+    let installed = tracked.clone().unwrap_or_else(|| name.clone());
+    let dest = skills_root(config_dir).join(&installed);
     let existed = dest.is_dir();
-    if !existed && !tracked {
+    if !existed && tracked.is_none() {
         return Err(format!("no skill named `{name}` is installed"));
     }
     if existed {
         fs::remove_dir_all(&dest)
             .map_err(|err| format!("cannot remove {}: {err}", dest.display()))?;
     }
-    if tracked {
+    if let Some(key) = tracked {
+        registry.skills.remove(&key);
         registry.save(config_dir)?;
     }
-    Ok(format!("removed skill {name}"))
+    Ok(format!("removed skill {installed}"))
 }
 
 pub fn find_manifest(repo_root: &Path) -> Result<PluginManifest, String> {
@@ -477,32 +494,37 @@ pub fn install_plugin_tree(
 pub fn remove_plugin(config_dir: &Path, name: &str) -> Result<String, String> {
     let name = validate_extension_name("plugin", name)?;
     let mut registry = InstallRegistry::load(config_dir);
-    let tracked = registry.plugins.remove(&name).is_some();
-    let dest = plugins_root(config_dir).join(&name);
+    let tracked = canonical_key(&registry.plugins, &name).cloned();
+    let installed = tracked.clone().unwrap_or_else(|| name.clone());
+    let dest = plugins_root(config_dir).join(&installed);
     let existed = dest.is_dir();
-    if !existed && !tracked {
+    if !existed && tracked.is_none() {
         return Err(format!("no plugin named `{name}` is installed"));
     }
     if existed {
         fs::remove_dir_all(&dest)
             .map_err(|err| format!("cannot remove {}: {err}", dest.display()))?;
     }
-    if tracked {
+    if let Some(key) = tracked {
+        registry.plugins.remove(&key);
         registry.save(config_dir)?;
     }
-    Ok(format!("removed plugin {name}"))
+    Ok(format!("removed plugin {installed}"))
 }
 
 pub fn set_plugin_enabled(config_dir: &Path, name: &str, enabled: bool) -> Result<String, String> {
     let name = validate_extension_name("plugin", name)?;
     let mut registry = InstallRegistry::load(config_dir);
-    let Some(record) = registry.plugins.get_mut(&name) else {
+    let Some(key) = canonical_key(&registry.plugins, &name).cloned() else {
+        return Err(format!("no plugin named `{name}` is installed"));
+    };
+    let Some(record) = registry.plugins.get_mut(&key) else {
         return Err(format!("no plugin named `{name}` is installed"));
     };
     record.enabled = enabled;
     registry.save(config_dir)?;
     let state = if enabled { "enabled" } else { "disabled" };
-    Ok(format!("{state} plugin {name}"))
+    Ok(format!("{state} plugin {key}"))
 }
 
 pub fn list_plugins(config_dir: &Path) -> Vec<PluginSummary> {
@@ -679,6 +701,58 @@ mod tests {
         remove_plugin(&config, "demo").unwrap();
         assert!(list_plugins(&config).is_empty());
         assert!(!outcome.installed_dir.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_lookups_ignore_name_case_for_enable_and_remove() {
+        let root = temp_root("plugin-case");
+        let config = root.join("config");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(MANIFEST_FILE),
+            "name = \"Rust-Review\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let manifest = find_manifest(&source).unwrap();
+        let outcome =
+            install_plugin_tree(&config, &source, &manifest, "local", "abc", None, false).unwrap();
+        assert_eq!(outcome.name, "Rust-Review");
+
+        set_plugin_enabled(&config, "rust-review", false).unwrap();
+        assert!(!list_plugins(&config)[0].enabled);
+
+        let removed = remove_plugin(&config, "rust-review").unwrap();
+        assert_eq!(removed, "removed plugin Rust-Review");
+        assert!(!outcome.installed_dir.exists());
+        assert!(list_plugins(&config).is_empty());
+        assert!(remove_plugin(&config, "rust-review").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skill_remove_ignores_name_case() {
+        let root = temp_root("skill-case");
+        let config = root.join("config");
+        let dir = skills_root(&config).join("Rust-Review");
+        write_skill(&dir, "Rust-Review");
+        let mut registry = InstallRegistry::load(&config);
+        registry.skills.insert(
+            "Rust-Review".to_string(),
+            InstalledSkill {
+                source: "local".to_string(),
+                commit: "abc".to_string(),
+                git_ref: None,
+            },
+        );
+        registry.save(&config).unwrap();
+
+        let removed = remove_skill(&config, "rust-review").unwrap();
+        assert_eq!(removed, "removed skill Rust-Review");
+        assert!(!dir.exists());
+        assert!(InstallRegistry::load(&config).skills.is_empty());
+        assert!(remove_skill(&config, "rust-review").is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -108,6 +108,11 @@ impl WebPolicy {
 
     pub fn check_url(&self, raw_url: &str) -> Result<(), crate::error::SandboxError> {
         let url = raw_url.trim();
+        let cleaned: String = url
+            .chars()
+            .filter(|character| !matches!(character, '\t' | '\n' | '\r'))
+            .collect();
+        let url = cleaned.as_str();
         let (scheme, rest) = url.split_once("://").ok_or_else(|| {
             crate::error::SandboxError::InvalidPath("missing url scheme".to_string())
         })?;
@@ -118,7 +123,7 @@ impl WebPolicy {
             )));
         }
         let authority = rest
-            .split(['/', '?', '#'])
+            .split(['/', '\\', '?', '#'])
             .next()
             .unwrap_or("")
             .rsplit('@')
@@ -292,6 +297,25 @@ mod tests {
             policy.check_url("https://"),
             Err(SandboxError::Network(_))
         ));
+    }
+
+    #[test]
+    fn web_policy_matches_url_standard_normalization() {
+        let policy = WebPolicy::new();
+        assert!(matches!(
+            policy.check_url("http://127.0.0.1\\@example.com/"),
+            Err(SandboxError::Network(_))
+        ));
+        assert!(matches!(
+            policy.check_url("http://127.0.0.1\t/"),
+            Err(SandboxError::Network(_))
+        ));
+        assert!(matches!(
+            policy.check_url("http://example.com\t@127.0.0.1/"),
+            Err(SandboxError::Network(_))
+        ));
+        assert!(policy.check_url("https://example.com\\path").is_ok());
+        assert!(policy.check_url("http://[::1]/").is_err());
     }
 
     #[test]
