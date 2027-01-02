@@ -182,6 +182,7 @@ List, search, export, import, or prune saved sessions
 | `--live` | Only show sessions currently hosted by a running server |  |
 | `--tag <TAGS>` | Only show sessions with this tag (repeatable) |  |
 | `--folder <FOLDER>` | Only show sessions in this folder |  |
+| `--unfiled` | Only show sessions that have no folder |  |
 | `--pinned` | Only show pinned sessions |  |
 
 ### `tipple sessions list`
@@ -193,6 +194,8 @@ List saved sessions, optionally only live ones
 | `--live` | Only show sessions currently hosted by a running server |  |
 | `--tag <TAGS>` | Only show sessions with this tag (repeatable) |  |
 | `--folder <FOLDER>` | Only show sessions in this folder |  |
+| `--unfiled` | Only show sessions that have no folder |  |
+| `--search <SEARCH>` | Only show sessions whose id, title, label, model, cwd, folder, or tags contain this text |  |
 | `--pinned` | Only show pinned sessions |  |
 
 ### `tipple sessions export`
