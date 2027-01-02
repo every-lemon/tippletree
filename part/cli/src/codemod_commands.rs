@@ -89,7 +89,7 @@ const RECIPES: &[Recipe] = &[
         query: |language| {
             match language {
             "rust" => Some("(call_expression function: [(field_expression field: (field_identifier) @target) (generic_function function: (field_expression field: (field_identifier) @target))])"),
-            "python" => Some("(call function: (attribute attribute: (identifier) @target))"),
+            "python" => Some("(call function: (attribute attribute: (identifier) @target))\n(function_definition name: (identifier) @target)"),
             "typescript" => Some(
                 "(call_expression function: (member_expression property: (property_identifier) @target))\n(method_definition name: (property_identifier) @target)\n(method_signature name: (property_identifier) @target)\n(abstract_method_signature name: (property_identifier) @target)",
             ),
