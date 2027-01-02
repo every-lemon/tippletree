@@ -1786,6 +1786,17 @@ Map a stack trace or CI log back to source files and likely culprits
 | `--top <TOP>` | Maximum culprits to rank | `3` |
 | `--json` | Emit the report as JSON |  |
 
+## `tipple crash-report`
+
+Show, locate, or list the local crash reports written on panic
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--path` | Print the path of the last crash report instead of its contents |  |
+| `--list` | List recent crash reports newest first instead of printing one |  |
+| `--limit <LIMIT>` | How many reports --list shows | `5` |
+| `--json` | Emit the report or the listing as JSON |  |
+
 ## `tipple safeguard`
 
 Inspect the safeguard policy, check text, and read its audit log
@@ -2416,6 +2427,8 @@ Run one prompt across several repositories with linked pull requests
 | `--repo <REPOS>` | Repository directory (repeatable; defaults to [multi_repo] repos) |  |
 | `--no-pr` | Do not open pull requests after each run |  |
 | `--json` | Emit the summary as JSON |  |
+| `--list` | List the repositories in the workspace manifest without running a prompt |  |
+| `--manifest <FILE>` | Repository manifest (defaults to .tippletree/repos.toml in the workspace) |  |
 
 ## `tipple completions`
 
