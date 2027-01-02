@@ -3010,7 +3010,7 @@ mod fork_tests {
         assert_eq!(after.messages.len(), 2);
         let rewritten = fs::read_to_string(&path).unwrap();
         assert!(!rewritten.contains("first prompt"));
-        assert!(!rewritten.contains("compaction"));
+        assert!(!rewritten.contains("saved_tokens"));
         assert_eq!(rewritten.matches("\"type\":\"usage\"").count(), 1);
         let again = store.compact(id, false).unwrap();
         assert_eq!(again.lines_before, again.lines_after);
