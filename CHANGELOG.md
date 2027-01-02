@@ -5,12 +5,19 @@
 First release of TippleTree, a terminal coding agent.
 
 - Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+<<<<<<< HEAD
+=======
+>>>>>>> origin/main
 
+- `tipple dashboard serve` gained an editor action: `POST /api/actions/report`
+  renders the dashboard HTML and writes it to `dashboard-report.html` in the
+  workspace folder (or the served directory), answering the written path and
+  byte count; viewers get 403 `requires editor` and the page only shows the
+  Export button when `/api/whoami` reports `can_act`.
 - Knowledge store writes are locked and atomic: `KnowledgeStore::add`,
   `remove`, and `ingest_docs` take a per-file lock and replace `knowledge.json`
   through a temp-file rename, so concurrent writers no longer drop entries and
   a reader never sees a half-written file.
-
 - Memory writes keep hand-written content: lines in `memory.md` that are not
   `- ` bullets (headings, notes) are preserved on the next add or remove
   instead of being dropped by the rewrite.
@@ -102,11 +109,8 @@ First release of TippleTree, a terminal coding agent.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
-<<<<<<< HEAD
 - `tipple crash-report`: prints the last panic report written under `<state dir>/logs/crash-*.log`, with `--path` for just the file path, `--list [--limit N]` for recent reports newest first, and `--json` for the report with its path and size; it exits 1 with `no crash report found` when there is none.
-=======
 - Crash reports carry a redacted backtrace: the panic hook captures a backtrace into the `crash-<timestamp>.log` report, and the report is scrubbed before writing — known provider keys and `Bearer` tokens, `ghp_`/`sk-`/`AKIA`/`xoxb-`-shaped tokens, `NAME=value` environment assignments (value replaced with `[REDACTED]`), and absolute paths outside the current workspace (replaced with `[path]`), including the message printed on stderr.
->>>>>>> origin/main
 - Background job restart recovery: a job record keeps the wrapper's process start time (`/proc/<pid>/stat` on Linux), so after a restart a recycled pid is no longer mistaken for the job — `tipple jobs list` and `get` reconcile it to `lost` instead of reporting it `running` forever; records without the field keep the old pid-only check.
 - Usage ledger appends are crash-safe: `UsageLedger::record` starts the file on a fresh line when a crash left a partial trailing record, so the new usage entry parses instead of being glued to the broken line and dropped, and malformed or partial lines are still skipped when reading.
 - Interrupted-turn repair covers the whole history: `repair_interrupted` fills in an error tool result for every unanswered tool call in the transcript, not only the calls of the last assistant message, so a session crashed twice (or resumed after an earlier interrupted tool call with no result) no longer hands the provider a transcript with unpaired tool calls; partially answered tool turns keep their existing results and gain placeholders for the missing ones.
@@ -133,6 +137,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Session files migrate on open: loading a session written before the schema `version` field (or at an older version) rewrites its header to the current version atomically, keeping every message and event line; if the file cannot be rewritten the session still loads.
 - Persistent shell `cwd` overrides fail cleanly: a `cwd` that does not exist now exits with status 2 and skips the command instead of warning and running it in the previous directory, and the session stays usable afterward.
 - Session file schema version: the session header line now records a `version` (current 2), and files written before the field existed load as version 1, exposed as `SessionState.schema_version`; documented in docs/configuration.md.
 - `grep` with an explicit file `path` now reports the file relative to the working directory and applies the `glob` filter to it, so `path: "src/main.rs", glob: "*.rs"` matches as expected instead of comparing the filter against an absolute path.
