@@ -3419,6 +3419,7 @@ impl TuiState {
             }
             AppEvent::DiffUpdated(lines) => {
                 self.diff = lines;
+                self.sidebar_scroll = 0;
             }
             AppEvent::MessageCompleted => {
                 let was_streaming = self.status == Status::Streaming;
@@ -8207,6 +8208,17 @@ mod tests {
         ));
         assert_eq!(state.sidebar_scroll, 3);
         assert_eq!(state.scroll_from_bottom, 3);
+    }
+
+    #[test]
+    fn refreshed_diff_resets_sidebar_scroll() {
+        let mut state = TuiState::new();
+        state.sidebar_scroll = 18;
+        state.apply(Event::App(AppEvent::DiffUpdated(vec![DiffLine {
+            kind: '+',
+            text: "first".to_string(),
+        }])));
+        assert_eq!(state.sidebar_scroll, 0);
     }
 
     #[test]
