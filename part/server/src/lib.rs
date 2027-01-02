@@ -393,8 +393,9 @@ impl tipple_safeguard::Confirmer for GateConfirmer {
         let decision = self
             .gate
             .request(
-                "safeguard",
+                tool.unwrap_or("safeguard"),
                 &json!({
+                    "safeguard": true,
                     "rule": finding.rule,
                     "category": finding.category.label(),
                     "reason": finding.reason,
