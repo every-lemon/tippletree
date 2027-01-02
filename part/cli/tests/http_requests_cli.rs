@@ -120,7 +120,14 @@ fn http_run_saved_request_against_mock_server() {
     let run = run_tipple(
         &root,
         &work,
-        &["http", "run", "get_user", "--param", "id=42"],
+        &[
+            "http",
+            "run",
+            "get_user",
+            "--param",
+            "id=42",
+            "--allow-private",
+        ],
     );
     assert!(
         run.status.success(),
@@ -135,6 +142,45 @@ fn http_run_saved_request_against_mock_server() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].method, "GET");
     assert_eq!(records[0].path, "/users/42");
+}
+
+#[test]
+fn http_run_refuses_loopback_and_link_local_targets_without_opt_in() {
+    use std::collections::BTreeMap;
+    use tipple_tools::http_mock::{MockRoute, MockServer};
+
+    let root = temp_root("private");
+    let work = root.join("work");
+    let server = MockServer::start(vec![MockRoute {
+        method: "GET".to_string(),
+        path: "/health".to_string(),
+        status: 200,
+        headers: BTreeMap::new(),
+        body: "ok".to_string(),
+    }])
+    .unwrap();
+    fs::write(
+        work.join(".tippletree")
+            .join("http-requests")
+            .join("api.toml"),
+        format!(
+            "[health]\nurl = \"{{{{base}}}}/health\"\nparams = {{ base = \"{}\" }}\n\n[metadata]\nurl = \"http://169.254.169.254/latest/meta-data/\"\n",
+            server.base_url()
+        ),
+    )
+    .unwrap();
+
+    let loopback = run_tipple(&root, &work, &["http", "run", "health"]);
+    assert!(!loopback.status.success());
+    let stderr = String::from_utf8_lossy(&loopback.stderr);
+    assert!(stderr.contains("is a local or private address"), "{stderr}");
+    assert!(stderr.contains("--allow-private"), "{stderr}");
+    assert!(server.records().is_empty());
+
+    let metadata = run_tipple(&root, &work, &["http", "run", "metadata"]);
+    assert!(!metadata.status.success());
+    let stderr = String::from_utf8_lossy(&metadata.stderr);
+    assert!(stderr.contains("169.254.169.254"), "{stderr}");
 }
 
 #[test]
