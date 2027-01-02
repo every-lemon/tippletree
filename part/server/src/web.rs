@@ -25,11 +25,24 @@ pub struct WebHandle {
     pub addr: SocketAddr,
     pub token: String,
     pub task: JoinHandle<io::Result<()>>,
+    bridge: Arc<Bridge>,
+    shutdown: Option<oneshot::Sender<()>>,
 }
 
 impl WebHandle {
     pub fn url(&self) -> String {
         format!("http://{}/ui?token={}", self.addr, self.token)
+    }
+
+    pub async fn shutdown(&mut self) -> io::Result<()> {
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        match (&mut self.task).await {
+            Ok(result) => result,
+            Err(err) if err.is_cancelled() => Ok(()),
+            Err(err) => Err(io::Error::other(err.to_string())),
+        }
     }
 }
 
@@ -65,22 +78,12 @@ pub async fn bind_web(
 ) -> io::Result<WebHandle> {
     let listener = TcpListener::bind((host, port)).await?;
     let addr = listener.local_addr()?;
-    let token_for_task = token.clone();
     let mut options = options;
     options.live = crate::LiveOptions {
         transport: "web".to_string(),
         url: Some(format!("http://{addr}")),
         token: Some(token.clone()),
     };
-    let task = tokio::spawn(async move { serve_web_with(listener, token_for_task, options).await });
-    Ok(WebHandle { addr, token, task })
-}
-
-pub async fn serve_web_with(
-    listener: TcpListener,
-    token: String,
-    options: ServeOptions,
-) -> io::Result<()> {
     let status = json!({
         "name": "TippleTree",
         "version": env!("CARGO_PKG_VERSION"),
@@ -88,18 +91,54 @@ pub async fn serve_web_with(
         "model": options.config.general.default_model,
     });
     let bridge = Arc::new(Bridge::start(
-        token,
+        token.clone(),
         status,
         options,
-        format!("http://{}", listener.local_addr()?),
+        format!("http://{addr}"),
     )?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let bridge_for_task = bridge.clone();
+    let task =
+        tokio::spawn(async move { serve_web_with(listener, bridge_for_task, shutdown_rx).await });
+    Ok(WebHandle {
+        addr,
+        token,
+        task,
+        bridge,
+        shutdown: Some(shutdown_tx),
+    })
+}
+
+pub async fn serve_web_with(
+    listener: TcpListener,
+    bridge: Arc<Bridge>,
+    mut shutdown: oneshot::Receiver<()>,
+) -> io::Result<()> {
+    let mut ctrl_c = Box::pin(async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    });
     loop {
-        let (stream, _) = listener.accept().await?;
-        let bridge = bridge.clone();
-        tokio::spawn(async move {
-            let _ = handle_connection(stream, bridge).await;
-        });
+        tokio::select! {
+            _ = &mut shutdown => {
+                bridge.shutdown_tasks().await;
+                break;
+            }
+            _ = &mut ctrl_c => {
+                bridge.shutdown_tasks().await;
+                break;
+            }
+            accepted = listener.accept() => {
+                let (stream, _) = accepted?;
+                let bridge = bridge.clone();
+                tokio::spawn(async move {
+                    let _ = handle_connection(stream, bridge).await;
+                });
+            }
+        }
     }
+    Ok(())
 }
 
 const EVENT_HISTORY: usize = 512;
@@ -180,8 +219,46 @@ impl TaskStore {
                 task.error = Some("canceled before start".to_string());
                 CancelOutcome::Canceled(task.clone())
             }
+            TaskStatus::Canceled => CancelOutcome::Canceled(task.clone()),
             _ => CancelOutcome::Conflict,
         }
+    }
+
+    fn cancel_queued(&mut self, reason: &str) -> usize {
+        let mut canceled = 0;
+        for task in self.tasks.values_mut() {
+            if task.status == TaskStatus::Queued {
+                task.status = TaskStatus::Canceled;
+                task.error = Some(reason.to_string());
+                canceled += 1;
+            }
+        }
+        canceled
+    }
+
+    fn cancel_running(&mut self, reason: &str) -> usize {
+        let mut canceled = 0;
+        for task in self.tasks.values_mut() {
+            if task.status == TaskStatus::Running {
+                task.status = TaskStatus::Canceled;
+                task.error = Some(reason.to_string());
+                canceled += 1;
+            }
+        }
+        canceled
+    }
+
+    fn running_session(&self) -> Option<String> {
+        self.tasks
+            .values()
+            .find(|task| task.status == TaskStatus::Running)
+            .and_then(|task| task.session_id.clone())
+    }
+
+    fn has_running(&self) -> bool {
+        self.tasks
+            .values()
+            .any(|task| task.status == TaskStatus::Running)
     }
 
     fn counts(&self) -> Value {
@@ -527,6 +604,9 @@ async fn run_headless_task(
     {
         let mut store = tasks.lock().unwrap();
         if let Some(task) = store.tasks.get_mut(&task_id) {
+            if task.status != TaskStatus::Running {
+                return;
+            }
             task.session_id = Some(session_id.clone());
         }
     }
@@ -542,12 +622,28 @@ async fn run_headless_task(
     if let Some(task) = store.tasks.get_mut(&task_id) {
         match prompt_response {
             Ok(value) if value.get("error").is_none() => {
-                task.status = TaskStatus::Completed;
-                task.result = value.get("result").cloned();
+                let stop_reason = value
+                    .get("result")
+                    .and_then(|result| result.get("stopReason"))
+                    .and_then(Value::as_str);
+                if stop_reason == Some("cancelled") || task.status == TaskStatus::Canceled {
+                    task.status = TaskStatus::Canceled;
+                    task.error = Some("canceled while running".to_string());
+                    task.result = value.get("result").cloned();
+                } else {
+                    task.status = TaskStatus::Completed;
+                    task.result = value.get("result").cloned();
+                }
+            }
+            Ok(value) if task.status == TaskStatus::Canceled => {
+                task.error = Some("canceled while running".to_string());
             }
             Ok(value) => {
                 task.status = TaskStatus::Failed;
                 task.error = Some(rpc_error_message(&value));
+            }
+            Err(_) if task.status == TaskStatus::Canceled => {
+                task.error = Some("canceled while running".to_string());
             }
             Err(err) => {
                 task.status = TaskStatus::Failed;
@@ -757,8 +853,85 @@ impl Bridge {
         Some(task)
     }
 
-    fn cancel_task(&self, id: &str) -> CancelOutcome {
-        self.tasks.lock().unwrap().cancel(id)
+    async fn cancel_task(&self, id: &str) -> CancelOutcome {
+        enum State {
+            NotFound,
+            Queued,
+            Running(Option<String>),
+            Canceled,
+            Finished,
+        }
+        let state = {
+            let store = self.tasks.lock().unwrap();
+            match store.tasks.get(id) {
+                None => State::NotFound,
+                Some(task) => match task.status {
+                    TaskStatus::Queued => State::Queued,
+                    TaskStatus::Running => State::Running(task.session_id.clone()),
+                    TaskStatus::Canceled => State::Canceled,
+                    TaskStatus::Completed | TaskStatus::Failed => State::Finished,
+                },
+            }
+        };
+        match state {
+            State::NotFound => CancelOutcome::NotFound,
+            State::Queued => self.tasks.lock().unwrap().cancel(id),
+            State::Finished => CancelOutcome::Conflict,
+            State::Canceled => {
+                let store = self.tasks.lock().unwrap();
+                match store.tasks.get(id) {
+                    Some(task) => CancelOutcome::Canceled(task.clone()),
+                    None => CancelOutcome::NotFound,
+                }
+            }
+            State::Running(session_id) => {
+                if let Some(session_id) = session_id {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        self.request("session/cancel", json!({"sessionId": session_id})),
+                    )
+                    .await;
+                }
+                let mut store = self.tasks.lock().unwrap();
+                let Some(task) = store.tasks.get_mut(id) else {
+                    return CancelOutcome::NotFound;
+                };
+                match task.status {
+                    TaskStatus::Running => {
+                        task.status = TaskStatus::Canceled;
+                        task.error = Some("canceled while running".to_string());
+                        CancelOutcome::Canceled(task.clone())
+                    }
+                    TaskStatus::Canceled => CancelOutcome::Canceled(task.clone()),
+                    _ => CancelOutcome::Conflict,
+                }
+            }
+        }
+    }
+
+    async fn shutdown_tasks(&self) {
+        self.tasks
+            .lock()
+            .unwrap()
+            .cancel_queued("server shutting down");
+        if let Some(session_id) = self.tasks.lock().unwrap().running_session() {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                self.request("session/cancel", json!({"sessionId": session_id})),
+            )
+            .await;
+        }
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while self.tasks.lock().unwrap().has_running() {
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        self.tasks
+            .lock()
+            .unwrap()
+            .cancel_running("server shutting down");
     }
 
     fn task(&self, id: &str) -> Option<TaskRecord> {
@@ -1116,7 +1289,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         if req.method == "DELETE" && !rest.ends_with("/events") {
-            return match bridge.cancel_task(rest) {
+            return match bridge.cancel_task(rest).await {
                 CancelOutcome::Canceled(task) => write_json(&mut writer, 200, json!(task)).await,
                 CancelOutcome::NotFound => {
                     write_json(&mut writer, 404, json!({"error": "task not found"})).await
@@ -2264,6 +2437,126 @@ mod tests {
         assert_eq!(status_json["tasks"]["canceled"], 1);
         assert_eq!(status_json["tasks"]["queued"], MAX_QUEUED_TASKS);
         handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn wait_for_task_status(addr: SocketAddr, id: &str, expected: &str) -> Value {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let (status, body, _) = http_request(
+                addr,
+                "GET",
+                &format!("/tasks/{id}"),
+                Some("test-token"),
+                None,
+            )
+            .await;
+            assert_eq!(status, 200);
+            let task: Value = serde_json::from_str(&body).unwrap();
+            if task["status"] == expected {
+                return task;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "task never reached {expected}: {task}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn headless_running_task_cancel_interrupts_its_turn() {
+        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
+            Ok(Arc::new(BlockingProvider) as Arc<dyn tipple_provider::Provider>)
+        });
+        let (handle, dir) = start_test_server_with(factory).await;
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"first"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let first: Value = serde_json::from_str(&body).unwrap();
+        let first_id = first["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &first_id, "running").await;
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"second"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let second: Value = serde_json::from_str(&body).unwrap();
+        let second_id = second["id"].as_str().unwrap().to_string();
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "DELETE",
+            &format!("/tasks/{first_id}"),
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let canceled: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(canceled["status"], "canceled");
+        assert!(canceled["error"].is_string());
+
+        let task = wait_for_task_status(handle.addr, &first_id, "canceled").await;
+        assert!(task["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("canceled"));
+        wait_for_task_status(handle.addr, &second_id, "running").await;
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn headless_graceful_shutdown_cancels_running_and_queued_tasks() {
+        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
+            Ok(Arc::new(BlockingProvider) as Arc<dyn tipple_provider::Provider>)
+        });
+        let (mut handle, dir) = start_test_server_with(factory).await;
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"running"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let running: Value = serde_json::from_str(&body).unwrap();
+        let running_id = running["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &running_id, "running").await;
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"queued"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let queued: Value = serde_json::from_str(&body).unwrap();
+        let queued_id = queued["id"].as_str().unwrap().to_string();
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), handle.shutdown())
+            .await
+            .expect("shutdown timed out")
+            .unwrap();
+        let running_task = handle.bridge.task(&running_id).unwrap();
+        assert_eq!(running_task.status, TaskStatus::Canceled);
+        let queued_task = handle.bridge.task(&queued_id).unwrap();
+        assert_eq!(queued_task.status, TaskStatus::Canceled);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
