@@ -500,6 +500,10 @@ fn write_report(outcomes: &[RepoOutcome], dir: &Path) -> Result<PathBuf, String>
     Ok(path)
 }
 
+fn table_cell(value: &str) -> String {
+    value.replace(['\n', '\r', '\t'], " ").trim().to_string()
+}
+
 fn summary(outcomes: &[RepoOutcome]) -> String {
     let mut text = String::from(
         "repo	branch	base	commit	state	pull request	error
@@ -514,13 +518,13 @@ fn summary(outcomes: &[RepoOutcome]) -> String {
         text.push_str(&format!(
             "{}	{}	{}	{}	{}	{}	{}
 ",
-            outcome.repo,
-            outcome.branch.as_deref().unwrap_or("-"),
-            outcome.base.as_deref().unwrap_or("-"),
-            outcome.commit.as_deref().unwrap_or("-"),
-            state,
-            outcome.pr_url.as_deref().unwrap_or("-"),
-            outcome.error.as_deref().unwrap_or("-")
+            table_cell(&outcome.repo),
+            table_cell(outcome.branch.as_deref().unwrap_or("-")),
+            table_cell(outcome.base.as_deref().unwrap_or("-")),
+            table_cell(outcome.commit.as_deref().unwrap_or("-")),
+            table_cell(&state),
+            table_cell(outcome.pr_url.as_deref().unwrap_or("-")),
+            table_cell(outcome.error.as_deref().unwrap_or("-"))
         ));
     }
     let urls = outcomes
@@ -1027,5 +1031,23 @@ mod tests {
         assert!(options.create_branch);
         assert!(options.branch.is_none());
         assert_eq!(options.base.as_deref(), Some("develop"));
+    }
+
+    #[test]
+    fn summary_keeps_multi_line_errors_on_one_row() {
+        let outcomes = vec![RepoOutcome {
+            repo: "/repos/a".to_string(),
+            branch: None,
+            base: None,
+            commit: None,
+            run_exit: 1,
+            pr_url: None,
+            error: Some("fatal: bad revision\nhint: check the branch\tname".to_string()),
+        }];
+        let text = summary(&outcomes);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].ends_with("fatal: bad revision hint: check the branch name"));
+        assert_eq!(lines[1].matches('\t').count(), 6);
     }
 }
