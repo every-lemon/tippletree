@@ -400,7 +400,10 @@ mod tests {
         let effective = effective_policy(&layers, &PolicyConfig::default());
         assert_eq!(effective.policy.preset, crate::PolicyPreset::Balanced);
         assert!(effective.policy.shell_allowlist_mode);
-        assert_eq!(effective.policy.shell_allowlist, vec!["ls".to_string()]);
+        assert_eq!(
+            effective.policy.shell_allowlist,
+            vec!["cargo test".to_string()]
+        );
     }
 
     #[test]
