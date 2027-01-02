@@ -205,6 +205,16 @@ Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic
 | `--format <FORMAT>` | Output format: json, md, html, cast (asciinema v2), pdf, openai, or anthropic | `md` |
 | `-o, --output <OUTPUT>` | Write to a file instead of stdout |  |
 
+### `tipple sessions compact`
+
+Rewrite a session file losslessly, dropping superseded records
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+| `--write` | Rewrite the session file in place (dry run otherwise) |  |
+| `--json` | Print the compaction result as JSON |  |
+
 ### `tipple sessions import`
 
 Import a session from JSON, OpenAI, or Anthropic messages
