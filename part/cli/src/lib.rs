@@ -1656,6 +1656,13 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
+    #[command(about = "List effective config keys with secret values masked")]
+    List,
+    #[command(about = "Print one effective config value")]
+    Get {
+        #[arg(help = "Config key, e.g. providers.openai.api_key")]
+        key: String,
+    },
     #[command(about = "Print the effective config as redacted TOML")]
     Show,
     #[command(about = "Validate config values and print issues with key paths")]
@@ -9295,6 +9302,13 @@ fn config_command(args: ConfigArgs) -> Output {
             Output::ok(report)
         }
         Some(ConfigAction::Profile(args)) => config_commands::profile_command(args.action),
+        Some(ConfigAction::List) => Output::ok(config_commands::format_config_list(&config)),
+        Some(ConfigAction::Get { key }) => {
+            match config_commands::config_value_for_key(&config, &key) {
+                Ok(value) => Output::ok(format!("{key} = {value}\n")),
+                Err(err) => Output::error(format!("tipple config: {err}")),
+            }
+        }
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
         Some(ConfigAction::Validate) => {
             let themes = tipple_tui::theme::theme_names();
