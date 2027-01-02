@@ -1,6 +1,6 @@
 # Plugins and skill installs
 
-TippleTree can install skills and plugins from any git repository. Both are
+Tipple can install skills and plugins from any git repository. Both are
 copied into the user config directory with the fetched commit recorded, so
 installed content keeps working offline and `tipple skills update` /
 `tipple plugins update` can re-pin it later.
@@ -27,7 +27,7 @@ skills: a valid `name` (letters, digits, `-`, `_`), a `description`, and a
 non-empty body. An invalid file aborts the whole install before anything is
 written. Installed skills land in
 `$XDG_CONFIG_HOME/tippletree/skills/<name>/` with `.git` and symlinks
-skipped. Re-adding a skill that TippleTree installed replaces it; replacing
+skipped. Re-adding a skill that Tipple installed replaces it; replacing
 a hand-written skill in that folder requires `--force`.
 
 Each install is recorded in `$XDG_CONFIG_HOME/tippletree/installed.json`:
@@ -146,7 +146,7 @@ entry points.
 ## Marketplace
 
 `tipple plugins search [query]` browses a marketplace index without leaving
-the terminal. Point TippleTree at an index with `[marketplace] index` in
+the terminal. Point Tipple at an index with `[marketplace] index` in
 `config.toml`, or pass `--index` on the command line; both accept a local
 path, a `file://` URL, or an `https://` URL.
 

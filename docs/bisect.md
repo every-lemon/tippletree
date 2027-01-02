@@ -1,6 +1,6 @@
 # Blame the commit (auto-bisect)
 
-When a test or build fails, TippleTree can bisect git history to find the
+When a test or build fails, Tipple can bisect git history to find the
 commit that introduced the failure. Every candidate commit is checked out in
 a throwaway `git worktree` under the temp directory and tested with your
 command; the user's working tree, index, and branch are never touched and

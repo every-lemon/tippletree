@@ -1512,11 +1512,16 @@ impl Default for TuiState {
     }
 }
 
-pub fn palette_theme_items(names: &[&str]) -> Vec<crate::palette::PaletteItem> {
+pub fn palette_theme_items(names: &[&str], active: &str) -> Vec<crate::palette::PaletteItem> {
     names
         .iter()
         .map(|theme| {
-            let title = format!("Theme: {theme}");
+            let is_active = theme.eq_ignore_ascii_case(active);
+            let title = if is_active {
+                format!("Theme: {theme} (active)")
+            } else {
+                format!("Theme: {theme}")
+            };
             let id = format!("theme:{theme}");
             crate::palette::PaletteItem::new(
                 &id,
@@ -2271,7 +2276,10 @@ impl TuiState {
                 &["skill", "run", name.as_str()],
             ));
         }
-        items.extend(palette_theme_items(&crate::theme::theme_names()));
+        items.extend(palette_theme_items(
+            &crate::theme::theme_names(),
+            &self.theme_name,
+        ));
         items
     }
 
@@ -11042,13 +11050,15 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(user.join("aurora.toml"), "accent = \"#112233\"\n").unwrap();
         let catalog = crate::theme::ThemeCatalog::load_with_dirs(&user, &project);
-        let items = palette_theme_items(&catalog.names());
+        let items = palette_theme_items(&catalog.names(), "aurora");
         let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
         assert!(ids.contains(&"theme:dark"));
         assert!(ids.contains(&"theme:aurora"));
         assert_eq!(items.len(), catalog.len());
         let aurora = items.iter().find(|item| item.id == "theme:aurora").unwrap();
-        assert_eq!(aurora.title, "Theme: aurora");
+        assert_eq!(aurora.title, "Theme: aurora (active)");
+        let dark = items.iter().find(|item| item.id == "theme:dark").unwrap();
+        assert_eq!(dark.title, "Theme: dark");
         let _ = std::fs::remove_dir_all(&user);
         let _ = std::fs::remove_dir_all(&project);
     }
