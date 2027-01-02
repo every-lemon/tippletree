@@ -2,8 +2,8 @@
 [0m[38;2;62;143;108m┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────┐[0m
 [0m[38;2;62;143;108m│[0m[1;38;2;111;207;151myou ▸ [0mAdd an asciinema v2 export to [0m[38;2;158;216;184;48;2;16;44;36mtipple sessions export[0m, and document the flag.                [0m[38;2;62;143;108m│[0m
 [0m[38;2;62;143;108m│[0m[1;38;2;31;122;76mtipple ▸ [0m[3;38;2;62;143;108mthinking:[0m                                                                                [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mThe exporter already walks the transcript; the cast writer needs a header line and o…[0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mper message.[0m                                                                         [0m[38;2;62;143;108m│[0m
+[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mThe exporter already walks the transcript; the cast writer needs a header line and[0m   [0m[38;2;62;143;108m│[0m
+[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mone event per message.[0m                                                               [0m[38;2;62;143;108m│[0m
 [0m[38;2;62;143;108m│[0m         Added the cast writer and wired it into the export command.                              [0m[38;2;62;143;108m│[0m
 [0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
 [0m[38;2;62;143;108m│[0m         • [0m[38;2;158;216;184;48;2;16;44;36mSessionStore::export_cast[0m emits the v2 header and one event per message                [0m[38;2;62;143;108m│[0m
