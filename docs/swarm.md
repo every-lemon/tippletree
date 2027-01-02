@@ -81,6 +81,10 @@ every item in the queue file, and `items` carries each branch with its
 `queued`, `merged`, `failed`, or `cancelled` state, the task id and owner it
 was pushed with, and the merge error when one was recorded.
 
+The dashboard page reads the same endpoint for its **Merge queue** panel
+(depth plus the per-item lines); when the queue file cannot be read the panel
+says "Queue unavailable" and the rest of the dashboard still loads.
+
 ## Typical loop
 
 1. An orchestrator (see [teams.md](teams.md)) or a person adds tasks to the

@@ -1192,6 +1192,7 @@ mod tests {
         assert!(PAGE.contains("/api/dashboard"));
         assert!(PAGE.contains("/api/stats"));
         assert!(PAGE.contains("/api/tasks"));
+        assert!(PAGE.contains("/api/swarm/queue"));
         assert!(PAGE.contains("/api/activity"));
         assert!(PAGE.contains("Cost analytics"));
         assert!(PAGE.contains("Repo health"));
