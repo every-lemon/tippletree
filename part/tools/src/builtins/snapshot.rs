@@ -170,3 +170,112 @@ impl Tool for SnapshotTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_workspace(label: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("tipple-snapshot-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        std::fs::write(root.join("notes.txt"), "hello\n").unwrap();
+        root
+    }
+
+    fn tool_for(root: &PathBuf) -> SnapshotTool {
+        SnapshotTool::new(
+            SnapshotStore::new(root.join("state")),
+            SnapshotLimits::default(),
+        )
+    }
+
+    #[tokio::test]
+    async fn missing_action_lists_and_reports_no_snapshots() {
+        let root = temp_workspace("empty");
+        let ctx = ToolContext::new(&root);
+        let output = tool_for(&root).execute(json!({}), &ctx).await.unwrap();
+        assert!(!output.is_error);
+        assert_eq!(output.content, "no snapshots");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn unknown_action_returns_an_error_output() {
+        let root = temp_workspace("unknown");
+        let ctx = ToolContext::new(&root);
+        let output = tool_for(&root)
+            .execute(json!({"action": "explode"}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("unknown snapshot action `explode`"),
+            "{}",
+            output.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn restore_and_delete_require_an_id() {
+        let root = temp_workspace("needs-id");
+        let ctx = ToolContext::new(&root);
+        for (action, expected) in [
+            ("restore", "id is required for restore"),
+            ("delete", "id is required for delete"),
+        ] {
+            let output = tool_for(&root)
+                .execute(json!({"action": action}), &ctx)
+                .await
+                .unwrap();
+            assert!(output.is_error);
+            assert!(
+                output.content.contains(expected),
+                "{action}: {}",
+                output.content
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn create_list_and_delete_round_trip() {
+        let root = temp_workspace("round-trip");
+        let ctx = ToolContext::new(&root);
+        let tool = tool_for(&root);
+        let created = tool
+            .execute(json!({"action": "create", "label": "before edit"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!created.is_error, "{}", created.content);
+        assert!(
+            created.content.contains("before edit"),
+            "{}",
+            created.content
+        );
+
+        let snapshots = SnapshotStore::new(root.join("state")).list();
+        assert_eq!(snapshots.len(), 1);
+        let id = snapshots[0].id.clone();
+
+        let listed = tool.execute(json!({"action": "list"}), &ctx).await.unwrap();
+        assert!(listed.content.contains(&id), "{}", listed.content);
+
+        let deleted = tool
+            .execute(json!({"action": "delete", "id": id}), &ctx)
+            .await
+            .unwrap();
+        assert!(!deleted.is_error, "{}", deleted.content);
+        assert!(
+            deleted.content.contains(&format!("deleted snapshot {id}")),
+            "{}",
+            deleted.content
+        );
+
+        let after = tool.execute(json!({"action": "list"}), &ctx).await.unwrap();
+        assert_eq!(after.content, "no snapshots");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
