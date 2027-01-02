@@ -2,6 +2,7 @@
 
 ## 0.0.1
 
+- A `patch` or `apply_patch` that renames onto an existing file and then fails on a later section now restores the overwritten target on rollback instead of deleting it.
 - The TUI `/git` command line now parses quoted arguments, so commit messages and file names with spaces no longer keep literal quotes or split apart.
 - Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
