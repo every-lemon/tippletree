@@ -85,6 +85,16 @@ replaced by `<redacted>`: provider API keys, the web search API key, issue
 tracker tokens, the sync hub token, MCP bearer tokens, and MCP server
 env/header values.
 
+`tipple config diff` prints every effective key next to its default and names
+the layer that set it: `default`, `user` (`config.toml`), `profile:<name>`
+(the active profile overlay), `safe-mode` (the marker file or
+`TIPPLE_SAFE_MODE`), or `policy:<preset>` (the user policy preset applied on
+top). Values that match the default omit the default and print only the
+source; secrets are redacted the same way `config show` redacts them.
+`tipple config diff --json` emits the same rows with `key`, `value`,
+`default`, `source`, and `changed` fields. Policy rules from the org and
+project layers are shown by `tipple policy diff`.
+
 `tipple config set <key> <value>` edits common scalar values in place and
 validates the value before saving:
 

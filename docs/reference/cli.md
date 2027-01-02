@@ -869,6 +869,14 @@ Print one effective config value
 
 Print the effective config as redacted TOML
 
+### `tipple config diff`
+
+Show effective config values against defaults with the layer that set each one
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit machine-readable JSON |  |
+
 ### `tipple config validate`
 
 Validate config values and print issues with key paths

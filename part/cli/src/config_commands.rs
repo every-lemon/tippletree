@@ -1129,6 +1129,150 @@ pub fn format_config_show(config: &Config) -> String {
     toml::to_string_pretty(&redacted).unwrap_or_else(|_| String::new())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigDiffRow {
+    pub key: String,
+    pub value: String,
+    pub default: String,
+    pub source: String,
+    pub changed: bool,
+}
+
+fn flatten_config_map(config: &Config) -> std::collections::BTreeMap<String, String> {
+    let redacted = redacted_config(config);
+    let mut entries = Vec::new();
+    if let Ok(value) = toml::Value::try_from(&redacted) {
+        flatten_config_value(&value, &mut Vec::new(), &mut entries);
+    }
+    entries
+        .into_iter()
+        .map(|(key, value)| {
+            let value = if value_needs_redaction(&key, &value) {
+                "<redacted>".to_string()
+            } else {
+                value
+            };
+            (key, value)
+        })
+        .collect()
+}
+
+pub fn config_diff_rows(layers: &[(String, Config)], effective: &Config) -> Vec<ConfigDiffRow> {
+    let maps: Vec<std::collections::BTreeMap<String, String>> = layers
+        .iter()
+        .map(|(_, config)| flatten_config_map(config))
+        .collect();
+    let defaults = maps.first().cloned().unwrap_or_default();
+    let mut rows = Vec::new();
+    for (key, value) in flatten_config_map(effective) {
+        let mut source = layers
+            .first()
+            .map(|(label, _)| label.clone())
+            .unwrap_or_else(|| "default".to_string());
+        for index in 1..maps.len() {
+            let current = maps[index].get(&key);
+            if current.is_some() && current != maps[index - 1].get(&key) {
+                source = layers[index].0.clone();
+            }
+        }
+        let default = defaults.get(&key).cloned().unwrap_or_default();
+        let changed = value != default;
+        rows.push(ConfigDiffRow {
+            key,
+            value,
+            default,
+            source,
+            changed,
+        });
+    }
+    rows
+}
+
+pub fn format_config_diff(rows: &[ConfigDiffRow]) -> String {
+    let mut out = String::new();
+    for row in rows {
+        if row.changed {
+            out.push_str(&format!(
+                "{} = {} (default: {}) [{}]\n",
+                row.key, row.value, row.default, row.source
+            ));
+        } else {
+            out.push_str(&format!("{} = {} [{}]\n", row.key, row.value, row.source));
+        }
+    }
+    out
+}
+
+pub fn format_config_diff_json(
+    path: &Path,
+    profile: Option<&str>,
+    rows: &[ConfigDiffRow],
+) -> String {
+    let entries: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|row| {
+            serde_json::json!({
+                "key": row.key,
+                "value": row.value,
+                "default": row.default,
+                "source": row.source,
+                "changed": row.changed,
+            })
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "config": path.display().to_string(),
+        "profile": profile,
+        "entries": entries,
+    });
+    let mut out = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+    out.push('\n');
+    out
+}
+
+pub fn config_diff(
+    paths: &tipple_config::Paths,
+    cwd: &Path,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    json: bool,
+) -> Result<String, String> {
+    let mut layers: Vec<(String, Config)> = vec![("default".to_string(), Config::default())];
+    let base = tipple_config::load_from(&paths.config_file).map_err(|err| err.to_string())?;
+    layers.push((
+        format!("user ({})", paths.config_file.display()),
+        base.clone(),
+    ));
+    let (profile, _) = profiles::resolve_active_profile(&base, cwd, lookup);
+    let mut current = base.clone();
+    if let Some(name) = profile.as_deref() {
+        let profiled =
+            profiles::apply_profile(&base, paths, name).map_err(|err| err.to_string())?;
+        layers.push((format!("profile:{name}"), profiled.clone()));
+        current = profiled;
+    }
+    if profiles::safe_mode_requested(cwd, lookup) && !current.safe_mode.enabled {
+        let mut next = current.clone();
+        next.safe_mode.enabled = true;
+        layers.push(("safe-mode".to_string(), next.clone()));
+        current = next;
+    }
+    let mut effective = current.clone();
+    let policy = effective.policy.clone();
+    policy.apply(&mut effective);
+    if effective != current {
+        layers.push((
+            format!("policy:{}", policy.preset.label()),
+            effective.clone(),
+        ));
+    }
+    let rows = config_diff_rows(&layers, &effective);
+    Ok(if json {
+        format_config_diff_json(&paths.config_file, profile.as_deref(), &rows)
+    } else {
+        format_config_diff(&rows)
+    })
+}
+
 fn is_unset(value: &str) -> bool {
     let lowered = value.trim().to_ascii_lowercase();
     lowered.is_empty() || lowered == "none" || lowered == "unset"
@@ -3774,5 +3918,54 @@ mod tests {
             .unwrap()
             .contains("`general.theme` is not set"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diff_rows_name_the_layer_that_won_each_value() {
+        let default = Config::default();
+        let mut user = default.clone();
+        user.general.theme = "forest".to_string();
+        let mut profiled = user.clone();
+        profiled.budget.session_usd = Some(2.0);
+        let mut effective = profiled.clone();
+        effective.policy.preset = tipple_config::PolicyPreset::Strict;
+        let policy = effective.policy.clone();
+        policy.apply(&mut effective);
+        let layers = vec![
+            ("default".to_string(), default),
+            ("user (config.toml)".to_string(), user),
+            ("profile:work".to_string(), profiled),
+            ("policy:strict".to_string(), effective.clone()),
+        ];
+        let rows = config_diff_rows(&layers, &effective);
+        let row = |key: &str| {
+            rows.iter()
+                .find(|row| row.key == key)
+                .unwrap_or_else(|| panic!("missing diff row for {key}"))
+                .clone()
+        };
+        assert_eq!(row("general.theme").source, "user (config.toml)");
+        assert_eq!(row("general.theme").value, "forest");
+        assert_eq!(row("general.theme").default, "tippletree");
+        assert!(row("general.theme").changed);
+        assert_eq!(row("budget.session_usd").source, "profile:work");
+        assert_eq!(row("budget.session_usd").value, "2");
+        assert_eq!(row("safeguard.mode").source, "policy:strict");
+        assert_eq!(row("safeguard.mode").value, "strict");
+        let unchanged = row("config_version");
+        assert!(!unchanged.changed);
+        assert_eq!(unchanged.source, "default");
+        let text = format_config_diff(&rows);
+        assert!(text.contains("general.theme = forest (default: tippletree) [user (config.toml)]"));
+        let json = format_config_diff_json(Path::new("/tmp/config.toml"), Some("work"), &rows);
+        let payload: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(payload["profile"], "work");
+        assert!(payload["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["key"] == "budget.session_usd"
+                && entry["source"] == "profile:work"
+                && entry["changed"] == true));
     }
 }

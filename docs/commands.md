@@ -2430,6 +2430,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config list [--json]` | list effective config keys with secrets masked the same way `config show` does (provider keys, tokens, MCP `env`/`headers` values, database passwords), optionally as JSON |
 | `tipple config get <key>` | print one effective config value, including secrets |
 | `tipple config show` | print effective config as TOML with secrets redacted |
+| `tipple config diff [--json]` | print the effective config against the defaults, naming the layer that set each value (`default`, `user`, `profile:<name>`, `safe-mode`, `policy:<preset>`), optionally as JSON |
 | `tipple config validate [--json]` | validate values and print issues with key paths, optionally as JSON; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
 | `tipple config set <key> <value>` | validate and set a common scalar key (e.g. `general.model`, `general.theme`, `general.default_provider`, `budget.daily_usd`, `tui.theme`, `keys.quit`) |
