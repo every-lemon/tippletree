@@ -9015,6 +9015,17 @@ async fn remote_command(args: RemoteArgs) -> Output {
             if text.trim().is_empty() {
                 return Output::usage("tipple remote run: command must not be empty".to_string());
             }
+            if let Some(target) = &target {
+                let normalized = tipple_tools::remote::normalize_target(target);
+                if !normalized.is_empty()
+                    && !tipple_tools::remote::TARGETS.contains(&normalized.as_str())
+                {
+                    return Output::usage(format!(
+                        "tipple remote run: unknown target `{target}` (expected {})",
+                        tipple_tools::remote::TARGETS.join(", ")
+                    ));
+                }
+            }
             let root = cwd
                 .as_deref()
                 .map(resolve_cli_cwd)
@@ -9921,6 +9932,14 @@ mod tests {
         let output = run(["tipple", "--nope"]);
         assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--nope"));
+    }
+
+    #[test]
+    fn unknown_remote_target_reports_usage_exit_code() {
+        let output = run(["tipple", "remote", "run", "--target", "bogus", "echo", "hi"]);
+        assert_eq!(output.code, 2);
+        assert!(output.stderr.contains("unknown target"));
+        assert!(output.stdout.is_empty());
     }
 
     #[test]
