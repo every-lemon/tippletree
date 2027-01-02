@@ -950,7 +950,8 @@ pub fn redacted_config(config: &Config) -> Config {
 }
 
 pub fn format_config_list(config: &Config) -> String {
-    let value = match toml::Value::try_from(config) {
+    let redacted = redacted_config(config);
+    let value = match toml::Value::try_from(&redacted) {
         Ok(value) => value,
         Err(err) => return format!("tipple config: {err}\n"),
     };
@@ -969,7 +970,8 @@ pub fn format_config_list(config: &Config) -> String {
 }
 
 pub fn format_config_list_json(config: &Config) -> String {
-    let value = match toml::Value::try_from(config) {
+    let redacted = redacted_config(config);
+    let value = match toml::Value::try_from(&redacted) {
         Ok(value) => value,
         Err(err) => {
             return format!(
@@ -3139,6 +3141,55 @@ mod tests {
             config_value_for_key(&config, "issues.github_token").unwrap(),
             "ghp_secret"
         );
+    }
+
+    #[test]
+    fn list_masks_mcp_env_headers_and_database_credentials() {
+        let mut config = Config::default();
+        config.mcp.servers.insert(
+            "docs".to_string(),
+            McpServerConfig {
+                headers: [(
+                    "Authorization".to_string(),
+                    "Bearer header-secret".to_string(),
+                )]
+                .into_iter()
+                .collect(),
+                env: [(
+                    "DATABASE_URL".to_string(),
+                    "postgres://user:env-secret@host/db".to_string(),
+                )]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            },
+        );
+        config.databases.insert(
+            "prod".to_string(),
+            tipple_config::DatabaseConfig {
+                url: "postgres://user:db-secret@host/db".to_string(),
+                ..Default::default()
+            },
+        );
+
+        let listed = format_config_list(&config);
+        assert!(
+            listed.contains("mcp.docs.headers.Authorization = <redacted>"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("mcp.docs.env.DATABASE_URL = <redacted>"),
+            "{listed}"
+        );
+        for secret in ["header-secret", "env-secret", "db-secret"] {
+            assert!(!listed.contains(secret), "{listed}");
+        }
+
+        let listed_json = format_config_list_json(&config);
+        let parsed: serde_json::Value = serde_json::from_str(&listed_json).unwrap();
+        assert_eq!(parsed["mcp.docs.headers.Authorization"], "<redacted>");
+        assert_eq!(parsed["mcp.docs.env.DATABASE_URL"], "<redacted>");
+        assert!(!listed_json.contains("db-secret"), "{listed_json}");
     }
 
     #[test]
