@@ -446,6 +446,26 @@ pub fn record_verified_index(
     Ok(())
 }
 
+fn plain_http_host(source: &str) -> Option<&str> {
+    let rest = source.strip_prefix("http://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if let Some(inner) = host_port.strip_prefix('[') {
+        return inner.split(']').next();
+    }
+    Some(host_port.split(':').next().unwrap_or(host_port))
+}
+
+pub fn is_plain_http_source(source: &str) -> bool {
+    match plain_http_host(source.trim()) {
+        Some(host) => !matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "::1"
+        ),
+        None => false,
+    }
+}
+
 pub fn local_index_path(source: &str) -> Option<std::path::PathBuf> {
     let source = source.trim();
     if let Some(rest) = source.strip_prefix("file://") {
@@ -500,6 +520,18 @@ mod tests {
         assert_eq!(index.plugins.len(), 2);
         assert_eq!(index.plugins[0].kind, "plugin");
         assert_eq!(index.plugins[1].kind, "skill");
+    }
+
+    #[test]
+    fn flags_plain_http_sources_except_loopback() {
+        assert!(is_plain_http_source("http://example.test/demo.tar.gz"));
+        assert!(is_plain_http_source("http://user:pass@example.test:8080/x"));
+        assert!(!is_plain_http_source("https://example.test/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://localhost:8080/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://127.0.0.1:9/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://[::1]:8080/demo.tar.gz"));
+        assert!(!is_plain_http_source("file:///tmp/demo.tar.gz"));
+        assert!(!is_plain_http_source("/tmp/demo.tar.gz"));
     }
 
     #[test]

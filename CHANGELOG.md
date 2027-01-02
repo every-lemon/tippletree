@@ -217,6 +217,7 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
 - `tipple sessions import` with `--format auto` (the default) recognizes a native Tipple export and restores its cwd, model, title, usage, and cost; previously such a file was read as an OpenAI message list, which rooted the imported session at the current directory and dropped the rest.
 - `tipple sessions export` and `tipple sessions import` with an unknown `--format` now return a usage error (exit 2) instead of exit 1, matching the CLI exit-code convention for an invalid option value.
 - `tipple remote run --target <unknown>` now reports a usage error (exit 2) naming the expected targets instead of treating the invalid option value as a handled failure (exit 1).
@@ -701,7 +702,7 @@ approval gate.
 
 ### TUI
 
-- The settings shortcut no longer fires while the model picker is open.
+- The settings shortcut no longer fires while the session picker or slash-command palette is open, as well as the model picker.
 - Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
 - Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
@@ -1002,3 +1003,4 @@ approval gate.
 - tipple multi prints a combined per-repository report table (repository, branch, base, commit, run state, pull request, error) and writes it to the state dir as multi/multi-report.md; --json carries the same branch, base, and commit fields per repository.
 - `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
+- The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.

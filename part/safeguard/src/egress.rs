@@ -189,25 +189,27 @@ pub fn check_url(policy: &EgressPolicy, tool: &str, url: &str) -> Option<EgressO
     if policy.mode == EgressMode::Off {
         return None;
     }
-    let host = host_of_url(url)?;
-    if policy.host_denied(&host) {
-        let transfer = Transfer {
-            tool: tool.to_string(),
-            host: Some(host.clone()),
-            destination: url.to_string(),
-            files: Vec::new(),
-            inline: Vec::new(),
-            stdin_payload: false,
-            publish: false,
-        };
-        return Some(evaluate(policy, &transfer, Path::new("."), url));
-    }
-    if policy.host_allowed(&host) {
-        return None;
+    let host = host_of_url(url);
+    if let Some(host) = &host {
+        if policy.host_denied(host) {
+            let transfer = Transfer {
+                tool: tool.to_string(),
+                host: Some(host.clone()),
+                destination: url.to_string(),
+                files: Vec::new(),
+                inline: Vec::new(),
+                stdin_payload: false,
+                publish: false,
+            };
+            return Some(evaluate(policy, &transfer, Path::new("."), url));
+        }
+        if policy.host_allowed(host) {
+            return None;
+        }
     }
     let transfer = Transfer {
         tool: tool.to_string(),
-        host: Some(host),
+        host,
         destination: url.to_string(),
         files: Vec::new(),
         inline: Vec::new(),
@@ -1639,6 +1641,23 @@ mod tests {
         let denied = policy_with("standard", &["unknown-host.example"], 65_536);
         let outcome = check_url(&denied, "web_fetch", "https://unknown-host.example/page").unwrap();
         assert_eq!(outcome.rule, "egress.denied_host");
+    }
+
+    #[test]
+    fn urls_without_a_parseable_host_require_confirmation() {
+        let pol = policy();
+        for url in [
+            "http://intranet/api",
+            "http://buildserver:8080/x",
+            "http://2130706433/",
+        ] {
+            let outcome = check_url(&pol, "web_fetch", url).unwrap_or_else(|| panic!("{url}"));
+            assert_eq!(outcome.rule, "egress.unknown_host", "{url}");
+            assert!(matches!(outcome.decision, Decision::Confirm(_)), "{url}");
+            assert!(outcome.host.is_none(), "{url}");
+        }
+        let outcome = check_url(&pol, "web_fetch", "http://intranet/api").unwrap();
+        assert!(outcome.finding.reason.contains("unknown host"));
     }
 
     #[test]

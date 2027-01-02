@@ -128,6 +128,9 @@ impl ShellAllowlist {
         if tokens.is_empty() {
             return None;
         }
+        if tokens.iter().any(|token| has_parent_component(token)) {
+            return None;
+        }
         let joined = tokens.join(" ");
         for entry in &self.entries {
             if contains_glob(entry) {
@@ -424,6 +427,12 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
     Ok(segments)
 }
 
+fn has_parent_component(token: &str) -> bool {
+    token
+        .split(['/', '\\'])
+        .any(|component| component.trim() == "..")
+}
+
 fn tokenize(segment: &str) -> Option<Vec<String>> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -498,6 +507,33 @@ mod tests {
 
     fn decision(allowlist: &ShellAllowlist, command: &str) -> Option<PolicyDecision> {
         allowlist.evaluate(command).decision
+    }
+
+    #[test]
+    fn prefix_entries_ask_when_an_argument_traverses_parents() {
+        let list = allowlist(&["cat logs", "cargo *"]);
+        assert_eq!(
+            decision(&list, "cat logs/../../etc/passwd"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cat logs/../secrets"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "cat .. "), Some(PolicyDecision::Ask));
+        assert_eq!(
+            decision(&list, "cargo test ../other"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "cat logs"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "cat logs extra"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo build a..b"),
+            Some(PolicyDecision::Allow)
+        );
     }
 
     #[test]

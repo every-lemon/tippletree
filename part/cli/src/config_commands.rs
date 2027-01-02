@@ -449,6 +449,15 @@ pub fn validate_config(
         }
     }
 
+    for (name, database) in &config.databases {
+        if database.url.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("databases.{name}.url"),
+                "database connection needs a url",
+            ));
+        }
+    }
+
     if config.ci_watch.enabled && config.ci_watch.poll_interval_secs == 0 {
         issues.push(ConfigIssue::error(
             "ci_watch.poll_interval_secs",
@@ -849,6 +858,9 @@ pub fn redacted_config(config: &Config) -> Config {
     }
     if redacted.issues.linear_api_key.is_some() {
         redacted.issues.linear_api_key = Some("<redacted>".to_string());
+    }
+    if redacted.sync_server.token.is_some() {
+        redacted.sync_server.token = Some("<redacted>".to_string());
     }
     for database in redacted.databases.values_mut() {
         database.url = tipple_tools::db::redact_url(&database.url);
@@ -1608,6 +1620,36 @@ pub fn apply_config_set(
     }
 }
 
+pub fn project_policy_preset_path(cwd: &Path) -> Option<std::path::PathBuf> {
+    let path = tipple_config::find_project_policy(cwd)?;
+    let contents = std::fs::read_to_string(&path).ok()?;
+    let overlay = tipple_config::parse_policy_overlay(&contents).ok()?;
+    overlay.preset.map(|_| path)
+}
+
+pub fn set_project_policy_preset(path: &Path, preset: &str) -> Result<(), String> {
+    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let mut document: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
+    let Some(root) = document.as_table_mut() else {
+        return Err("project policy must be a TOML table".to_string());
+    };
+    if !root.contains_key("policy") {
+        root.insert("policy".to_string(), toml::Value::Table(toml::Table::new()));
+    }
+    let Some(policy) = root.get_mut("policy") else {
+        return Err("project policy is missing [policy]".to_string());
+    };
+    let Some(policy_table) = policy.as_table_mut() else {
+        return Err("project policy must be a TOML table under [policy]".to_string());
+    };
+    policy_table.insert(
+        "preset".to_string(),
+        toml::Value::String(preset.to_string()),
+    );
+    let rendered = toml::to_string_pretty(&document).map_err(|err| err.to_string())?;
+    std::fs::write(path, rendered).map_err(|err| err.to_string())
+}
+
 fn profile_error(message: String) -> Output {
     Output {
         stdout: String::new(),
@@ -2156,6 +2198,43 @@ mod tests {
     }
 
     #[test]
+    fn validation_checks_database_urls() {
+        let mut config = Config::default();
+        config
+            .databases
+            .insert("empty".to_string(), Default::default());
+        config.databases.insert(
+            "blank".to_string(),
+            tipple_config::DatabaseConfig {
+                url: "   ".to_string(),
+                read_only: true,
+            },
+        );
+        config.databases.insert(
+            "good".to_string(),
+            tipple_config::DatabaseConfig {
+                url: "sqlite:///tmp/example.db".to_string(),
+                read_only: true,
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: databases.empty.url: database connection needs a url"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: databases.blank.url: database connection needs a url"),
+            "{joined}"
+        );
+        assert!(!joined.contains("databases.good"), "{joined}");
+    }
+
+    #[test]
     fn validation_checks_ci_watch_poll_interval() {
         let mut config = Config::default();
         assert!(
@@ -2485,6 +2564,7 @@ mod tests {
             },
         );
         config.tools.web_search.api_key = Some("search-secret".to_string());
+        config.sync_server.token = Some("hub-token-secret".to_string());
         config.mcp.servers.insert(
             "docs".to_string(),
             McpServerConfig {
@@ -2511,6 +2591,7 @@ mod tests {
         for secret in [
             "sk-super-secret",
             "search-secret",
+            "hub-token-secret",
             "bearer-secret",
             "header-secret",
             "env-secret",
@@ -2525,6 +2606,7 @@ mod tests {
                 .and_then(|p| p.api_key.as_deref()),
             Some("<redacted>")
         );
+        assert_eq!(parsed.sync_server.token.as_deref(), Some("<redacted>"));
     }
 
     #[test]

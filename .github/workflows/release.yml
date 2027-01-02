@@ -442,9 +442,18 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $target = Join-Path $env:RUNNER_TEMP "tipple-install"
-          & "dist/tipple-windows-x86_64-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$target"
+          $log = Join-Path $env:RUNNER_TEMP "tipple-install.log"
+          $setup = "dist/tipple-windows-x86_64-setup.exe"
+          $process = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LOG=$log", "/DIR=$target"
+          )
+          Write-Host "installer exit code: $($process.ExitCode)"
           $exe = Join-Path $target "tipple.exe"
-          if (-not (Test-Path $exe)) { throw "installer did not place tipple.exe" }
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
+          if (-not (Test-Path $exe)) {
+            if (Test-Path $log) { Get-Content $log | Select-Object -Last 40 }
+            throw "installer did not place tipple.exe in $target"
+          }
           $version = & $exe --version
           Write-Host $version
           if (-not ($version -like "tippletree *")) { throw "unexpected --version output: $version" }
