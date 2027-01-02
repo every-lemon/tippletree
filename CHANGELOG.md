@@ -642,6 +642,7 @@ approval gate.
 
 ### TUI
 
+- Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
 - Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
 - Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.
