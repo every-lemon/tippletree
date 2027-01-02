@@ -569,7 +569,14 @@ impl SessionStore {
             }
             Err(err) => return Err(SessionError::Io(err.to_string())),
         };
-        parse_state(id, &contents)
+        let mut state = parse_state(id, &contents)?;
+        if state.schema_version < SESSION_SCHEMA_VERSION {
+            let migrated = migrate_contents(&contents);
+            if replace_contents(&path, &migrated).is_ok() {
+                state.schema_version = SESSION_SCHEMA_VERSION;
+            }
+        }
+        Ok(state)
     }
 
     pub fn resume(&self, id: &str) -> Result<SessionState, SessionError> {
@@ -1084,6 +1091,33 @@ fn parse_summary(id: &str, contents: &str) -> Result<SessionSummary, SessionErro
         folder,
         message_count,
     })
+}
+
+fn migrate_contents(contents: &str) -> String {
+    let mut out = String::with_capacity(contents.len() + 16);
+    let mut migrated_header = false;
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if !migrated_header && !trimmed.is_empty() {
+            if let Ok(mut value) = serde_json::from_str::<Value>(trimmed) {
+                if value.get("type").and_then(Value::as_str) == Some("meta") {
+                    if let Some(map) = value.as_object_mut() {
+                        map.insert("version".to_string(), Value::from(SESSION_SCHEMA_VERSION));
+                        if let Ok(rewritten) = serde_json::to_string(&value) {
+                            out.push_str(&rewritten);
+                            out.push('\n');
+                            migrated_header = true;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    let _ = migrated_header;
+    out
 }
 
 fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
@@ -2538,9 +2572,11 @@ mod fork_tests {
             "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/old\",\"model\":\"old-model\"}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n",
             serde_json::to_string(&Message::user("old prompt")).unwrap()
         );
-        fs::write(&path, fixture).unwrap();
+        fs::write(&path, &fixture).unwrap();
+        let detected = parse_state(id, &fixture).unwrap();
+        assert_eq!(detected.schema_version, 1);
         let state = store.load(id).unwrap();
-        assert_eq!(state.schema_version, 1);
+        assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION);
         assert_eq!(state.model, "old-model");
         assert_eq!(state.messages.len(), 1);
     }
@@ -2630,5 +2666,54 @@ mod fork_tests {
                 assert!(complete_lines <= message_count + 8);
             }
         }
+    }
+
+    #[test]
+    fn load_migrates_an_old_session_file_to_the_current_version() {
+        let dir = TestDir::new("schema-migrate");
+        let store = SessionStore::new(&dir.path);
+        let id = "2b3dc02f0c4a45516";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let fixture = format!(
+            "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/old\",\"model\":\"old-model\"}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n{{\"type\":\"custom\",\"ts\":3000,\"name\":\"title\",\"data\":{{\"title\":\"kept\"}}}}\n",
+            serde_json::to_string(&Message::user("old prompt")).unwrap()
+        );
+        fs::write(&path, fixture).unwrap();
+        let state = store.load(id).unwrap();
+        assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION);
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.title.as_deref(), Some("kept"));
+        let rewritten = fs::read_to_string(&path).unwrap();
+        let header: serde_json::Value =
+            serde_json::from_str(rewritten.lines().next().unwrap()).unwrap();
+        assert_eq!(header["version"], SESSION_SCHEMA_VERSION);
+        assert!(rewritten.contains("\"name\":\"title\""));
+        let reloaded = store.load(id).unwrap();
+        assert_eq!(reloaded.schema_version, SESSION_SCHEMA_VERSION);
+        assert_eq!(reloaded.messages.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_succeeds_when_an_old_file_cannot_be_rewritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("schema-readonly");
+        let store = SessionStore::new(&dir.path);
+        let id = "3c4ed1301d5b46627";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let fixture = format!(
+            "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/old\",\"model\":\"old-model\"}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n",
+            serde_json::to_string(&Message::user("old prompt")).unwrap()
+        );
+        fs::write(&path, fixture).unwrap();
+        let sessions = path.parent().unwrap().to_path_buf();
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o500)).unwrap();
+        let state = store.load(id);
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
+        let state = state.unwrap();
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.model, "old-model");
     }
 }
