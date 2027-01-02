@@ -349,7 +349,7 @@ pub fn requirements_add(content: &str, spec: &str) -> Option<String> {
 }
 
 pub fn requirements_remove(content: &str, name: &str) -> (String, usize) {
-    let wanted = name.to_ascii_lowercase();
+    let wanted = package_name(name).to_ascii_lowercase();
     let mut kept: Vec<&str> = Vec::new();
     let mut removed = 0;
     for line in content.lines() {
@@ -866,6 +866,19 @@ dependencies = [
         let added = requirements_add("requests==2.31.0\n", "httpx>=0.27").unwrap();
         assert!(added.contains("httpx>=0.27"));
         assert!(requirements_add("httpx==0.27.0\n", "httpx>=0.27").is_none());
+
+        #[test]
+        fn requirements_remove_matches_a_name_given_as_a_spec() {
+            let (next, removed) = requirements_remove("httpx>=0.27\nflask==3.0\n", "httpx");
+            assert_eq!(removed, 1);
+            assert_eq!(next, "flask==3.0\n");
+            let (next, removed) = requirements_remove("httpx>=0.27\nflask==3.0\n", "flask>=2");
+            assert_eq!(removed, 1);
+            assert_eq!(next, "httpx>=0.27\n");
+            let (next, removed) = requirements_remove("httpx[cli]==0.27\n", "httpx[cli]");
+            assert_eq!(removed, 1);
+            assert_eq!(next, "");
+        }
         let (next, removed) = requirements_remove(&added, "httpx");
         assert_eq!(removed, 1);
         assert!(!next.contains("httpx"));
