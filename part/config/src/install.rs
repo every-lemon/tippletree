@@ -254,6 +254,19 @@ fn canonical_key<'a, V>(entries: &'a BTreeMap<String, V>, name: &str) -> Option<
         .find(|key| key.as_str().eq_ignore_ascii_case(name))
 }
 
+fn remove_stale_dir(label: &str, path: &Path, keep: &Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Ok(());
+    }
+    if let (Ok(stale), Ok(kept)) = (fs::canonicalize(path), fs::canonicalize(keep)) {
+        if stale == kept {
+            return Ok(());
+        }
+    }
+    fs::remove_dir_all(path)
+        .map_err(|err| format!("cannot remove stale {label} at {}: {err}", path.display()))
+}
+
 fn skills_root(config_dir: &Path) -> PathBuf {
     config_dir.join(SKILLS_DIR)
 }
@@ -271,15 +284,15 @@ pub fn install_skill_repo(
     let (clone, commit) = clone_repo(url, git_ref, "skill-clone")?;
     let discovered = discover_skills(&clone.path)?;
     let mut registry = InstallRegistry::load(config_dir);
-    let mut seen = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     for skill in &discovered {
         let name = validate_extension_name("skill", &skill.definition.name)?;
-        if seen.contains(&name) {
+        if seen.iter().any(|other| other.eq_ignore_ascii_case(&name)) {
             return Err(format!("repository defines two skills named `{name}`"));
         }
         seen.push(name.clone());
         let dest = skills_root(config_dir).join(&name);
-        let managed = registry.skills.contains_key(&name);
+        let managed = canonical_key(&registry.skills, &name).is_some();
         if dest.exists() && !managed && !force {
             return Err(format!(
                 "skill `{name}` already exists at {} (pass --force to replace it)",
@@ -291,7 +304,16 @@ pub fn install_skill_repo(
     for skill in discovered {
         let name = validate_extension_name("skill", &skill.definition.name)?;
         let dest = skills_root(config_dir).join(&name);
+        let existing = canonical_key(&registry.skills, &name).cloned();
         replace_dir(&skill.root, &dest, "skill-copy")?;
+        if let Some(key) = existing.as_deref().filter(|key| *key != &name) {
+            remove_stale_dir(
+                &format!("skill `{key}`"),
+                &skills_root(config_dir).join(key),
+                &dest,
+            )?;
+            registry.skills.remove(key);
+        }
         registry.skills.insert(
             name.clone(),
             InstalledSkill {
@@ -457,10 +479,11 @@ pub fn install_plugin_tree(
 ) -> Result<InstalledPluginOutcome, String> {
     let mut registry = InstallRegistry::load(config_dir);
     let dest = plugins_root(config_dir).join(&manifest.name);
-    let managed = registry.plugins.contains_key(&manifest.name);
-    let was_enabled = registry
-        .plugins
-        .get(&manifest.name)
+    let existing = canonical_key(&registry.plugins, &manifest.name).cloned();
+    let managed = existing.is_some();
+    let was_enabled = existing
+        .as_deref()
+        .and_then(|key| registry.plugins.get(key))
         .map(|record| record.enabled)
         .unwrap_or(true);
     if dest.exists() && !managed && !force {
@@ -471,6 +494,14 @@ pub fn install_plugin_tree(
         ));
     }
     replace_dir(source_dir, &dest, "plugin-copy")?;
+    if let Some(key) = existing.as_deref().filter(|key| *key != &manifest.name) {
+        remove_stale_dir(
+            &format!("plugin `{key}`"),
+            &plugins_root(config_dir).join(key),
+            &dest,
+        )?;
+        registry.plugins.remove(key);
+    }
     registry.plugins.insert(
         manifest.name.clone(),
         InstalledPlugin {
@@ -753,6 +784,50 @@ mod tests {
         assert!(!dir.exists());
         assert!(InstallRegistry::load(&config).skills.is_empty());
         assert!(remove_skill(&config, "rust-review").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reinstalling_with_a_differently_cased_name_replaces_the_old_directory() {
+        let root = temp_root("plugin-variant");
+        let config = root.join("config");
+        let first = root.join("first");
+        fs::create_dir_all(&first).unwrap();
+        fs::write(
+            first.join(MANIFEST_FILE),
+            "name = \"rust-review\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
+        fs::write(first.join("old-file.txt"), "old").unwrap();
+        let manifest = find_manifest(&first).unwrap();
+        let outcome =
+            install_plugin_tree(&config, &first, &manifest, "local", "v1", None, false).unwrap();
+        set_plugin_enabled(&config, "rust-review", false).unwrap();
+
+        let second = root.join("second");
+        fs::create_dir_all(&second).unwrap();
+        fs::write(
+            second.join(MANIFEST_FILE),
+            "name = \"Rust-Review\"\nversion = \"1.2.0\"\n",
+        )
+        .unwrap();
+        let manifest = find_manifest(&second).unwrap();
+        let updated =
+            install_plugin_tree(&config, &second, &manifest, "local", "v2", None, true).unwrap();
+        assert_eq!(updated.name, "Rust-Review");
+        assert!(
+            !outcome.installed_dir.exists(),
+            "old plugin directory survived the update"
+        );
+        assert!(updated.installed_dir.join(MANIFEST_FILE).is_file());
+        let listed = list_plugins(&config);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "Rust-Review");
+        assert_eq!(listed[0].version, "1.2.0");
+        assert!(
+            !listed[0].enabled,
+            "disabled state should survive the rename"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
