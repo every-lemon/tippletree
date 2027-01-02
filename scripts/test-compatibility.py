@@ -62,7 +62,7 @@ docs = read("docs/compatibility.md")
 
 release = read(".github/workflows/release.yml")
 release_archives = set(re.findall(r"archive:\s*(\S+\.(?:tar\.gz|zip))", release))
-doc_archives = set(re.findall(r"tipple-[a-z0-9_]+-[a-z0-9_]+\.(?:tar\.gz|zip)", section(docs, "Operating systems and architectures")))
+doc_archives = set(re.findall(r"tipple-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?\.(?:tar\.gz|zip)", section(docs, "Operating systems and architectures")))
 check("OS archives vs release.yml", release_archives, doc_archives)
 
 release_targets = set(re.findall(r"^\s*target:\s*(\S+)$", release, flags=re.M))
