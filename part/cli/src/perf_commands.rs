@@ -356,3 +356,182 @@ fn list_command(json: bool) -> Output {
     }
     Output::ok(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tipple_tools::perf::{ComparisonRow, Delta, PerfComparison};
+
+    fn comparison(threshold_pct: f64, rows: Vec<ComparisonRow>) -> PerfComparison {
+        let regressions = rows
+            .iter()
+            .filter(|row| row.status == Delta::Regressed)
+            .count();
+        let improvements = rows
+            .iter()
+            .filter(|row| row.status == Delta::Improved)
+            .count();
+        PerfComparison {
+            baseline_label: "main".into(),
+            current_label: "current".into(),
+            threshold_pct,
+            rows,
+            regressions,
+            improvements,
+        }
+    }
+
+    fn row(name: &str, status: Delta) -> ComparisonRow {
+        ComparisonRow {
+            name: name.into(),
+            baseline_ns_per_iter: Some(100.0),
+            current_ns_per_iter: Some(120.0),
+            delta_pct: Some(20.0),
+            status,
+        }
+    }
+
+    #[test]
+    fn first_line_skips_blanks_trims_and_truncates() {
+        assert_eq!(
+            first_line(b"  \n\n  hello world  \nsecond\n"),
+            "hello world"
+        );
+        assert_eq!(first_line(b""), "");
+        assert_eq!(first_line(b"   \n\t\n"), "");
+        assert_eq!(first_line(b"caf\xe9 ok"), "caf\u{fffd} ok");
+        let long = format!("  {}  \n", "x".repeat(200));
+        assert_eq!(first_line(long.as_bytes()).chars().count(), 160);
+    }
+
+    #[test]
+    fn regression_message_is_empty_without_a_comparison() {
+        assert_eq!(regression_message(&None), "");
+    }
+
+    #[test]
+    fn regression_message_names_every_regressed_workload() {
+        let comparison = Some(comparison(
+            5.0,
+            vec![
+                row("select", Delta::Regressed),
+                row("write", Delta::Improved),
+                row("render", Delta::Regressed),
+            ],
+        ));
+        assert_eq!(
+            regression_message(&comparison),
+            "tipple perf: 2 regression(s) above 5%: select, render\n"
+        );
+    }
+
+    #[test]
+    fn run_command_rejects_a_negative_or_non_finite_threshold() {
+        for threshold in [-1.0, f64::NAN, f64::INFINITY] {
+            let output = run_command(1, None, "main", None, threshold, false);
+            assert_ne!(output.code, 0);
+            assert!(
+                output
+                    .stderr
+                    .contains("--threshold must be a non-negative number"),
+                "unexpected stderr: {}",
+                output.stderr
+            );
+            assert!(output.stdout.is_empty());
+        }
+    }
+
+    #[test]
+    fn run_command_reports_a_filter_that_matches_no_workload() {
+        let output = run_command(1, Some("no-such-workload"), "main", None, 5.0, true);
+        assert_ne!(output.code, 0);
+        assert!(
+            output
+                .stderr
+                .contains("no workload matches `no-such-workload`"),
+            "unexpected stderr: {}",
+            output.stderr
+        );
+    }
+}
+
+#[cfg(test)]
+mod perf_cli_contract_tests {
+    use super::*;
+
+    #[test]
+    fn list_reports_the_baseline_directory_in_text_and_json() {
+        let text = perf_command(PerfArgs {
+            action: Some(PerfAction::List { json: false }),
+        });
+        assert_eq!(text.code, 0);
+        assert!(text.stderr.is_empty());
+        assert!(
+            text.stdout.contains("baseline")
+                && text.stdout.contains(&perf_dir().display().to_string()),
+            "{}",
+            text.stdout
+        );
+
+        let json = perf_command(PerfArgs {
+            action: Some(PerfAction::List { json: true }),
+        });
+        assert_eq!(json.code, 0);
+        let parsed: serde_json::Value = serde_json::from_str(&json.stdout).expect("baseline list");
+        assert!(parsed.is_array());
+    }
+
+    #[test]
+    fn sample_without_a_command_uses_the_timing_wrapper() {
+        let output = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: false,
+                command: Vec::new(),
+            }),
+        });
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(
+            output
+                .stdout
+                .contains("hottest functions (timing wrapper):"),
+            "{}",
+            output.stdout
+        );
+
+        let json = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: true,
+                command: Vec::new(),
+            }),
+        });
+        assert_eq!(json.code, 0);
+        let parsed: serde_json::Value = serde_json::from_str(&json.stdout).expect("sample JSON");
+        assert_eq!(parsed["mode"], "timing-wrapper");
+        assert!(parsed["hot"].is_array());
+    }
+
+    #[test]
+    fn sample_with_a_missing_command_exits_one() {
+        let output = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: false,
+                command: vec!["tipple-definitely-not-a-binary".to_string()],
+            }),
+        });
+        assert_eq!(output.code, 1);
+        assert!(output.stdout.is_empty());
+        assert!(
+            output
+                .stderr
+                .contains("cannot run `tipple-definitely-not-a-binary`"),
+            "{}",
+            output.stderr
+        );
+    }
+}

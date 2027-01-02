@@ -15,6 +15,15 @@ fn workspace_root(ctx: &ToolContext) -> &Path {
     }
 }
 
+fn configured_command(command: &str) -> Option<String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 fn preview_content(content: String) -> String {
     content
         .lines()
@@ -40,9 +49,7 @@ impl Tool for LintTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
-            "properties": {
-                "command": {"type": "string", "description": "Optional command override for this run"}
-            }
+            "properties": {}
         })
     }
 
@@ -50,21 +57,11 @@ impl Tool for LintTool {
         Some(Permission::Allow)
     }
 
-    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+    async fn execute(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let config = tipple_config::load()
             .map(|config| config.tools.lint)
             .unwrap_or_default();
-        let override_command = input
-            .get("command")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .or(if config.command.trim().is_empty() {
-                None
-            } else {
-                Some(config.command.clone())
-            });
+        let override_command = configured_command(&config.command);
         let cwd = workspace_root(ctx);
         match quality::run_lint(cwd, override_command.as_deref(), config.timeout).await {
             Ok(result) => {
@@ -96,9 +93,7 @@ impl Tool for CoverageTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
-            "properties": {
-                "command": {"type": "string", "description": "Optional command override for this run"}
-            }
+            "properties": {}
         })
     }
 
@@ -106,21 +101,11 @@ impl Tool for CoverageTool {
         Some(Permission::Allow)
     }
 
-    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+    async fn execute(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let config = tipple_config::load()
             .map(|config| config.tools.coverage)
             .unwrap_or_default();
-        let override_command = input
-            .get("command")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .or(if config.command.trim().is_empty() {
-                None
-            } else {
-                Some(config.command.clone())
-            });
+        let override_command = configured_command(&config.command);
         let cwd = workspace_root(ctx);
         match quality::run_coverage(cwd, override_command.as_deref(), config.timeout).await {
             Ok(result) => {
@@ -152,9 +137,7 @@ impl Tool for DependencyAuditTool {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
-            "properties": {
-                "command": {"type": "string", "description": "Optional command override for this run"}
-            }
+            "properties": {}
         })
     }
 
@@ -162,21 +145,11 @@ impl Tool for DependencyAuditTool {
         Some(Permission::Allow)
     }
 
-    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+    async fn execute(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let config = tipple_config::load()
             .map(|config| config.tools.audit)
             .unwrap_or_default();
-        let override_command = input
-            .get("command")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .or(if config.command.trim().is_empty() {
-                None
-            } else {
-                Some(config.command.clone())
-            });
+        let override_command = configured_command(&config.command);
         let cwd = workspace_root(ctx);
         match audit::run_audit(cwd, override_command.as_deref(), config.timeout).await {
             Ok(result) => {
@@ -194,5 +167,27 @@ impl Tool for DependencyAuditTool {
                 message,
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_commands_cannot_override_quality_tools() {
+        for schema in [
+            LintTool.input_schema(),
+            CoverageTool.input_schema(),
+            DependencyAuditTool.input_schema(),
+        ] {
+            assert!(schema["properties"].get("command").is_none());
+        }
+        assert_eq!(configured_command(""), None);
+        assert_eq!(configured_command("   "), None);
+        assert_eq!(
+            configured_command("  cargo clippy  "),
+            Some("cargo clippy".to_string())
+        );
     }
 }

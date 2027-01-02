@@ -333,12 +333,16 @@ tipple --log-level debug doctor
 If `tipple` panics, a report with the message, location, version, platform, a
 backtrace, and the recent log tail is written to
 `<state dir>/logs/crash-<timestamp>.log` and the path is printed. The report
-is redacted before writing: known provider keys and `Bearer` tokens, token
+is redacted before writing: known provider keys, values of environment
+variables with a KEY/TOKEN/SECRET/PASSWORD/AUTH-style name, and `Bearer` tokens, token
 shapes (`ghp_`, `sk-`, `AKIA`, `xoxb-`), `NAME=value` environment assignments,
 and absolute paths outside the workspace are replaced with `[REDACTED]` or
 `[path]`.
 
-`tipple crash-report` prints the last report, `--path` prints only its path,
+Only the newest 20 crash reports are kept; older files are removed when a new
+report is written. If the report cannot be written (for example a read-only
+state directory) the hook falls back to the standard panic message, and a
+closed stderr never turns the panic into an abort. `tipple crash-report` prints the last report, `--path` prints only its path,
 `--list` lists recent reports newest first (`--limit N`, default 5), and
 `--json` emits the report with its path and size. `tipple doctor` shows the
 log directory and the last crash file if present.
@@ -907,10 +911,13 @@ commits since the latest tag (or `--from`) with `tipple changelog`, and renders
 GitHub-ready release notes with a compare link when `--repo-url` is known.
 
 Without `--apply` the plan is printed and nothing is written. With `--apply`
-the manifest version is rewritten, the changelog section is inserted under the
-`# Changelog` title, `--notes-file` is written when given, the changed files are
-committed, and the tag is created. Applying refuses to run on a dirty working
-tree unless `--allow-dirty` is passed.
+the manifest version is rewritten (workspace crates get the same version in
+`Cargo.lock`, so a `--locked` build still works), the changelog section is
+inserted under the
+`# Changelog` title (any stale `## Unreleased` block is dropped, since its
+entries are in the new section), `--notes-file` is written when given, the
+changed files are committed, and the tag is created. Applying refuses to run on
+a dirty working tree unless `--allow-dirty` is passed.
 
 Planning also refuses before anything is written when the commit range since
 the previous tag is empty, when the target tag already exists, or when the
@@ -926,7 +933,7 @@ requested version is not greater than the current one.
 | `tipple release --repo-url <url>` | base URL for PR and compare links |
 | `tipple release --notes-file <path>` | write the release notes to a file |
 | `tipple release --apply` | bump, update the changelog, commit, and tag |
-| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying |
+| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying (`--no-commit` needs `--no-tag`, since a tag cannot point at an uncommitted release) |
 | `tipple release --allow-dirty` | apply even with uncommitted changes |
 | `tipple release --json` | emit the plan or outcome as JSON |
 
@@ -1520,7 +1527,9 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 
 Import a session previously exported as JSON (`--format json`) or a message
 file in OpenAI or Anthropic format. `auto` (the default) detects the format
-from the JSON shape: a top-level `system`, `max_tokens`, or
+from the JSON shape: a top-level `version` with `exported_at` and `messages` is
+a native Tipple export and is restored in full (cwd, model, title, usage, and
+cost); otherwise a top-level `system`, `max_tokens`, or
 `tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
 `tool_calls` mean OpenAI. Thinking blocks round-trip in the Anthropic format
 with their `signature`; `error: `-prefixed tool results round-trip in the
@@ -1566,6 +1575,24 @@ tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
 
 Delete sessions not updated in the given number of days; prints the pruned ids.
 
+### `tipple sessions compact <id>`
+
+Rewrite one session file losslessly: messages superseded by the latest
+compaction snapshot are replaced by that snapshot's messages, earlier
+compaction events are dropped, and only the last usage line is kept. All other
+records (metadata, custom events, titles) stay as they are, and the session
+still loads with the same messages, usage, and cost.
+
+| Flag | Meaning |
+| --- | --- |
+| `--write` | rewrite the session file in place (atomic replace); without it the command only reports the savings |
+| `--json` | print `id`, `messages`, `lines_before`, `lines_after`, `bytes_before`, `bytes_after`, and `written` |
+
+```sh
+tipple sessions compact 1a2cd91e9c3f34405
+tipple sessions compact 1a2cd91e9c3f34405 --write --json
+```
+
 ```sh
 tipple sessions
 tipple sessions --search "render cache" --since 7
@@ -1576,6 +1603,7 @@ tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions export 1a2cd91e9c3f34405 --format pdf -o session.pdf
 tipple sessions import dump.json
+tipple sessions compact 1a2cd91e9c3f34405 --write
 tipple sessions prune --older-than 30
 ```
 
@@ -1605,8 +1633,6 @@ read-only web dashboard on `127.0.0.1` with the same data (sessions, cost
 analytics, repo health, active tasks, recent activity). It prints a tokenised
 URL (`http://127.0.0.1:<port>/?token=<token>`), sets an HttpOnly cookie, and
 rejects non-loopback `Host`/`Origin` headers and unauthenticated requests.
-See [health.md](health.md).
-
 See [health.md](health.md).
 
 ## `tipple health`
@@ -1723,7 +1749,7 @@ the pull requests linked to one another.
 
 | Flag | Meaning |
 | --- | --- |
-| `--repo <path>` | repository directory (repeatable; defaults to `[multi_repo] repos`) |
+| `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
 | `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
@@ -1740,6 +1766,13 @@ a pull request titled from the prompt with the prompt in its body. Once every
 repository has a pull request, each body gets a `### Linked pull requests`
 list naming the others, updated through `gh pr edit`. A repository whose run
 exits non-zero is reported and skipped for pull request creation.
+
+When a workspace manifest is present it drives the run: `tipple multi` without
+`--repo` targets every manifest repository, and `--repo <name>` picks entries
+by name. Before the prompt runs, each repository checks out its manifest
+branch (creating it from `workspace.base` when it does not exist yet), and the
+pull request targets that branch on top of `workspace.base`. A repository
+whose branch cannot be checked out is reported and skipped.
 
 ### Workspace manifest
 
@@ -2000,9 +2033,11 @@ tipple skills remove deploy
 
 ## `tipple mock`
 
-Serve canned HTTP responses from a route table for tests and offline runs. The
-table lives in `.tippletree/mock-routes.toml` unless a path is passed; see
-[http-client.md](http-client.md) for the fields.
+Serve canned HTTP responses from a route table for tests and offline runs. It is
+the same mock server as `tipple http mock`, with defaults for the project table:
+the file lives in `.tippletree/mock-routes.toml` unless a path is passed, and
+both `[[route]]` and `[[routes]]` table names are accepted. See
+[http-client.md](http-client.md) for the fields and matching rules.
 
 | Command | What it does |
 | --- | --- |
@@ -2345,9 +2380,11 @@ tipple bisect --test "cargo test" --good HEAD~10
 
 ## `tipple doctor`
 
-Diagnose config, providers, state directory, sandbox, configured budget caps,
-update reachability, and terminal support. Exits non-zero when a required
-check fails.
+Diagnose config, providers, state directory, sessions and log directories,
+sandbox, configured budget caps, update reachability, and terminal support.
+The state, sessions, and log directories are each probe-written and reported
+as writable or not writable; any unwritable directory fails the check and the
+command exits non-zero.
 
 ## `tipple config`
 
@@ -2367,10 +2404,6 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
-| `tipple remote status\|run\|sync\|copy` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, sync the workspace over SSH, or copy files with `scp` |
-| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
-| `tipple container status\|run` | show the repository container environment and run a command in a task container defined by `.tippletree/environment.toml` |
-| `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate
@@ -2747,7 +2780,12 @@ OSC 777 notification sequence followed by a bell to stdout when stdout is a
 terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
 notification title (default `TippleTree`), `--no-bell` skips the bell, and
 `TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
-`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set.
+`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set; the title and body
+travel through the environment rather than the shell line, so a message with
+quotes, `;`, or `$(...)` is delivered verbatim. A notify command that exits
+non-zero is reported on stderr (`tipple notify: notify command ... exited with
+N`) and makes `tipple notify` exit 1, while the automatic notifications from
+the TUI and `jobs watch` stay silent.
 
 ```sh
 tipple notify "build finished"

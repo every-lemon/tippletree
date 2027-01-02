@@ -325,14 +325,12 @@ fn apply_all(changes: &[FileChange], ctx: &ToolContext) -> Result<usize, String>
                     if let Err(err) = fs::create_dir_all(parent) {
                         Err(err.to_string())
                     } else {
-                        fs::write(&step.path, content)
+                        tipple_sandbox::write_file_no_follow(&step.path, content.as_bytes())
                             .map_err(|err| err.to_string())
-                            .map(|_| ())
                     }
                 } else {
-                    fs::write(&step.path, content)
+                    tipple_sandbox::write_file_no_follow(&step.path, content.as_bytes())
                         .map_err(|err| err.to_string())
-                        .map(|_| ())
                 }
             }
             StepOp::Remove => match fs::remove_file(&step.path) {
@@ -375,13 +373,13 @@ fn rollback_refs(applied: &[&Step]) {
     for step in applied.iter().rev() {
         match (&step.op, &step.previous) {
             (StepOp::Write(_), Some(previous)) => {
-                let _ = fs::write(&step.path, previous);
+                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_bytes());
             }
             (StepOp::Write(_), None) => {
                 let _ = fs::remove_file(&step.path);
             }
             (StepOp::Remove, Some(previous)) => {
-                let _ = fs::write(&step.path, previous);
+                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_bytes());
             }
             (StepOp::Remove, None) => {}
         }

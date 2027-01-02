@@ -181,6 +181,9 @@ fn image_overlay_rects(state: &TuiState, area: Rect) -> Option<(Rect, Rect)> {
 }
 
 fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
+    if state.error_card.is_some() {
+        return;
+    }
     let Some(info) = &state.info else {
         return;
     };
@@ -621,7 +624,11 @@ fn message_lines(
                 };
                 lines.push(header);
                 if expanded {
-                    let body = wrap_maybe(text, width.saturating_sub(4).max(8), state.wrap);
+                    let body = wrap_maybe(
+                        text,
+                        width.saturating_sub(indent.chars().count() + 4).max(8),
+                        state.wrap,
+                    );
                     for text_line in body {
                         lines.push(Line::from(vec![
                             Span::raw(indent.clone()),
@@ -911,7 +918,11 @@ fn tool_lines(
                 }
                 crate::diagnostics::DiagnosticLineKind::Plain => Style::default().fg(theme.muted),
             };
-            for wrapped in wrap_maybe(&raw, width.saturating_sub(4).max(8), state.wrap) {
+            for wrapped in wrap_maybe(
+                &raw,
+                width.saturating_sub(indent.chars().count() + 4).max(8),
+                state.wrap,
+            ) {
                 out.push(Line::from(vec![
                     Span::raw(indent.to_string()),
                     Span::styled("  │ ", Style::default().fg(theme.muted)),
@@ -921,7 +932,11 @@ fn tool_lines(
         }
     } else if expanded && !call.output.is_empty() {
         for raw in call.output.lines() {
-            for wrapped in wrap_maybe(raw, width.saturating_sub(4).max(8), state.wrap) {
+            for wrapped in wrap_maybe(
+                raw,
+                width.saturating_sub(indent.chars().count() + 4).max(8),
+                state.wrap,
+            ) {
                 out.push(Line::from(vec![
                     Span::raw(indent.to_string()),
                     Span::styled("  │ ", Style::default().fg(theme.muted)),
@@ -2932,7 +2947,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         ));
     let selected = state.session_picker_index();
     let mut lines: Vec<Line> = Vec::new();
-    let new_selected = selected == 0;
+    let new_selected = selected == 0 && state.session_search.is_empty();
     lines.push(Line::from(Span::styled(
         format!("{}n  new session", if new_selected { "▸ " } else { "  " }),
         if new_selected {
@@ -5192,6 +5207,32 @@ mod tests {
     }
 
     #[test]
+    fn expanded_tool_output_wraps_inside_the_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.wrap = true;
+        state.tools_expanded = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "bash".to_string(),
+            summary: "cargo test".to_string(),
+        }));
+        let output = "word ".repeat(40) + "TAILMARKER";
+        state.apply(Event::App(AppEvent::ToolCallProgress(output)));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        let text = render(&mut state, 80, 30);
+        let marker_lines: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("TAILMARKER"))
+            .collect();
+        assert!(!marker_lines.is_empty(), "tool output missing: {text}");
+        assert!(
+            marker_lines.iter().all(|line| !line.contains('…')),
+            "tool output truncated: {text}"
+        );
+    }
+
+    #[test]
     fn approval_prompt_states_deny_once() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::PermissionRequested {
@@ -6243,6 +6284,41 @@ mod tests {
     }
 
     #[test]
+    fn session_picker_search_does_not_highlight_new_session_row() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![
+            crate::state::SessionEntry {
+                id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                model: "m".to_string(),
+                messages: 2,
+                updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
+            },
+        ])));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        state.session_search = "cache".to_string();
+        state.apply(Event::App(crate::state::AppEvent::SessionSearchResults(
+            vec![crate::state::SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "the render cache is warm".to_string(),
+                last_used: 1_700_000_000_000,
+                message_index: 2,
+            }],
+        )));
+        let text = render(&mut state, 120, 34);
+        assert!(text.contains("  n  new session"), "{text}");
+        assert!(!text.contains("▸ n  new session"), "{text}");
+    }
+
+    #[test]
     fn status_bar_shows_update_notice() {
         let mut state = TuiState::new();
         state.apply(Event::App(crate::state::AppEvent::UpdateAvailable(
@@ -6520,6 +6596,23 @@ mod tests {
         }];
         let text = render(&mut state, 120, 30);
         assert_eq!(text.matches("tipple-demo.md").count(), 1);
+    }
+
+    #[test]
+    fn toast_does_not_cover_error_card() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.error_card = Some(crate::errors::classify_error(
+            "provider request failed: unauthorized",
+            Some("anthropic"),
+        ));
+        state.info = Some("copied 12 chars".to_string());
+        let text = render(&mut state, 100, 30);
+        assert!(!text.contains("copied 12 chars"), "{text}");
+        assert!(
+            text.contains("Authentication") || text.contains("auth"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tipple_config::ChangelogConfig;
 
 use crate::git_ops;
+use crate::release::compare_versions;
 
 const FIELD_SEPARATOR: char = '\u{1f}';
 
@@ -393,6 +395,28 @@ fn pr_suffix(pr: Option<u32>, repo_url: Option<&str>) -> String {
     }
 }
 
+pub fn strip_unreleased(existing: &str) -> String {
+    let existing = existing.trim_start_matches('\u{feff}');
+    let trimmed = existing.trim();
+    if trimmed.is_empty() {
+        return existing.to_string();
+    }
+    let (title, body) = split_title(trimmed);
+    let body = strip_version_section(body, "Unreleased");
+    let body = body.trim_matches('\n').trim();
+    let mut out = String::new();
+    if let Some(title) = title {
+        out.push_str(title.trim_end());
+        out.push('\n');
+    }
+    if !body.is_empty() {
+        out.push('\n');
+        out.push_str(body);
+        out.push('\n');
+    }
+    out
+}
+
 pub fn insert_section(existing: &str, section: &str, version: &str) -> String {
     let section = section.trim();
     let existing = existing.trim_start_matches('\u{feff}');
@@ -403,19 +427,66 @@ pub fn insert_section(existing: &str, section: &str, version: &str) -> String {
     let (title, body) = split_title(existing_trimmed);
     let body = strip_version_section(body, version);
     let body = body.trim_matches('\n').trim();
+    let body = merge_sections(body, section, version);
     let mut out = String::new();
     if let Some(title) = title {
         out.push_str(title.trim_end());
         out.push_str("\n\n");
     }
-    out.push_str(section);
+    out.push_str(&body);
     out.push('\n');
-    if !body.is_empty() {
-        out.push('\n');
-        out.push_str(body);
-        out.push('\n');
+    out
+}
+
+fn merge_sections(body: &str, section: &str, version: &str) -> String {
+    if body.trim().is_empty() {
+        return section.to_string();
+    }
+    let lines: Vec<&str> = body.lines().collect();
+    if version_rank(version).is_none() {
+        return format!("{section}\n\n{body}");
+    }
+    let headings: Vec<(usize, String)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            heading_version(line)
+                .filter(|other| version_rank(other).is_some())
+                .map(|other| (index, other))
+        })
+        .collect();
+    if !headings
+        .iter()
+        .any(|(_, other)| compare_versions(other, version) == Some(Ordering::Greater))
+    {
+        return format!("{section}\n\n{body}");
+    }
+    let insert_at = headings
+        .iter()
+        .find(|(_, other)| compare_versions(other, version) == Some(Ordering::Less))
+        .map(|(index, _)| *index)
+        .unwrap_or(lines.len());
+    let mut out = String::new();
+    let before = lines[..insert_at].join("\n");
+    if !before.trim().is_empty() {
+        out.push_str(before.trim_end());
+        out.push_str("\n\n");
+    }
+    out.push_str(section);
+    if insert_at < lines.len() {
+        out.push_str("\n\n");
+        out.push_str(lines[insert_at..].join("\n").trim_start_matches('\n'));
     }
     out
+}
+
+fn heading_version(line: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix("## ")?;
+    rest.split_whitespace().next().map(str::to_string)
+}
+
+fn version_rank(version: &str) -> Option<(u64, u64, u64)> {
+    crate::release::parse_version(version.trim())
 }
 
 fn split_title(text: &str) -> (Option<&str>, &str) {
@@ -680,6 +751,53 @@ mod tests {
         );
         assert!(untouched.starts_with("# Changelog\n\n## 0.0.10 (2027-01-01)"));
         assert!(untouched.contains("## 0.0.1\n\nFirst release.\n"));
+    }
+
+    #[test]
+    fn keeps_version_order_when_rewriting_an_older_section() {
+        let existing = "# Changelog\n\n## 0.2.0 (2027-02-01)\n\n### Added\n\n- Second\n\n## 0.1.0 (2027-01-01)\n\n### Fixed\n\n- First\n";
+        let updated = insert_section(
+            existing,
+            "## 0.1.0 (2027-01-05)\n\n### Fixed\n\n- Backport\n",
+            "0.1.0",
+        );
+        let expected = "# Changelog\n\n## 0.2.0 (2027-02-01)\n\n### Added\n\n- Second\n\n## 0.1.0 (2027-01-05)\n\n### Fixed\n\n- Backport\n";
+        assert_eq!(updated, expected);
+
+        let middle = insert_section(
+            existing,
+            "## 0.1.5 (2027-01-03)\n\n### Added\n\n- Between\n",
+            "0.1.5",
+        );
+        let expected = "# Changelog\n\n## 0.2.0 (2027-02-01)\n\n### Added\n\n- Second\n\n## 0.1.5 (2027-01-03)\n\n### Added\n\n- Between\n\n## 0.1.0 (2027-01-01)\n\n### Fixed\n\n- First\n";
+        assert_eq!(middle, expected);
+
+        let newest = insert_section(
+            existing,
+            "## 0.3.0 (2027-03-01)\n\n### Added\n\n- Newest\n",
+            "0.3.0",
+        );
+        assert!(newest.starts_with("# Changelog\n\n## 0.3.0 (2027-03-01)"));
+        assert!(newest.contains("## 0.2.0 (2027-02-01)"));
+    }
+
+    #[test]
+    fn orders_prerelease_sections_below_their_release() {
+        let existing = "# Changelog\n\n## 0.0.1 (2027-02-01)\n\n### Added\n\n- Final\n\n## 0.0.1-beta.1 (2027-01-01)\n\n### Added\n\n- First beta\n";
+        let updated = insert_section(
+            existing,
+            "## 0.0.1-beta.2 (2027-01-15)\n\n### Fixed\n\n- Beta fix\n",
+            "0.0.1-beta.2",
+        );
+        let expected = "# Changelog\n\n## 0.0.1 (2027-02-01)\n\n### Added\n\n- Final\n\n## 0.0.1-beta.2 (2027-01-15)\n\n### Fixed\n\n- Beta fix\n\n## 0.0.1-beta.1 (2027-01-01)\n\n### Added\n\n- First beta\n";
+        assert_eq!(updated, expected);
+
+        let release = insert_section(
+            existing,
+            "## 0.0.1 (2027-02-05)\n\n### Added\n\n- Final again\n",
+            "0.0.1",
+        );
+        assert!(release.starts_with("# Changelog\n\n## 0.0.1 (2027-02-05)"));
     }
 
     #[test]

@@ -173,6 +173,37 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+fn set_header(headers: &mut BTreeMap<String, String>, name: &str, value: String) {
+    headers.retain(|key, _| !key.eq_ignore_ascii_case(name));
+    headers.insert(name.to_string(), value);
+}
+
+fn validate_headers(headers: &BTreeMap<String, String>) -> Result<(), String> {
+    for (name, value) in headers {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("header name is empty".to_string());
+        }
+        if !trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+        {
+            return Err(format!(
+                "invalid header name `{name}` (use letters, digits, and the HTTP token characters)"
+            ));
+        }
+        if let Some(bad) = value
+            .bytes()
+            .find(|byte| !(*byte == b'\t' || (0x20..=0x7e).contains(byte)))
+        {
+            return Err(format!(
+                "header `{trimmed}` value contains a byte (0x{bad:02x}) that cannot be sent; control characters and non-ASCII text are not allowed"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn apply_auth(
     spec: &HttpRequestSpec,
     config: &Config,
@@ -187,13 +218,13 @@ fn apply_auth(
     let secret = resolve_secret(&auth.secret, config)?;
     match kind.as_str() {
         "bearer" => {
-            headers.insert("Authorization".to_string(), format!("Bearer {secret}"));
+            set_header(headers, "Authorization", format!("Bearer {secret}"));
             secrets.push(secret);
         }
         "basic" => {
             let username = auth.username.clone().unwrap_or_default();
             let token = basic_token(&username, &secret);
-            headers.insert("Authorization".to_string(), format!("Basic {token}"));
+            set_header(headers, "Authorization", format!("Basic {token}"));
             secrets.push(secret);
             secrets.push(token);
         }
@@ -203,7 +234,7 @@ fn apply_auth(
                 .clone()
                 .filter(|name| !name.trim().is_empty())
                 .ok_or_else(|| "auth kind `header` needs a header name".to_string())?;
-            headers.insert(name, secret.clone());
+            set_header(headers, name.trim(), secret.clone());
             secrets.push(secret);
         }
         other => {
@@ -270,6 +301,18 @@ fn redirect_policy(
         }
         attempt.follow()
     })
+}
+
+fn decode_body(bytes: &[u8], truncated: bool) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(err) => {
+            if truncated && err.error_len().is_none() {
+                return String::from_utf8_lossy(&bytes[..err.valid_up_to()]).to_string();
+            }
+            format!("[binary body: {} bytes; not valid UTF-8]", bytes.len())
+        }
+    }
 }
 
 fn describe_request_error(err: reqwest::Error) -> String {
@@ -345,6 +388,12 @@ pub async fn send_with_policy(
     let mut headers = spec.headers.clone();
     let mut secrets = Vec::new();
     apply_auth(spec, config, &mut headers, &mut secrets)?;
+    for (name, value) in &headers {
+        if is_sensitive_header(name) {
+            secrets.push(value.clone());
+        }
+    }
+    validate_headers(&headers)?;
 
     let mut request = client
         .request(
@@ -364,7 +413,7 @@ pub async fn send_with_policy(
         request = request.body(body.clone());
     }
 
-    let response = request.send().await.map_err(describe_request_error)?;
+    let mut response = request.send().await.map_err(describe_request_error)?;
     let status = response.status().as_u16();
     let final_url = response.url().to_string();
     let mut response_headers = BTreeMap::new();
@@ -379,12 +428,22 @@ pub async fn send_with_policy(
             response_headers.insert(key, redact_secrets(&text, &secrets));
         }
     }
-    let bytes = response
-        .bytes()
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|err| format!("cannot read response body: {err}"))?;
-    let truncated = bytes.len() > max_body;
-    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(max_body)]).to_string();
+        .map_err(|err| format!("cannot read response body: {err}"))?
+    {
+        if bytes.len() + chunk.len() > max_body {
+            let take = max_body.saturating_sub(bytes.len());
+            bytes.extend_from_slice(&chunk[..take]);
+            truncated = true;
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let text = decode_body(&bytes, truncated);
     let body = redact_secrets(&text, &secrets);
     redacted_headers.sort();
     redacted_headers.dedup();
@@ -500,6 +559,12 @@ impl SavedRequestLoader {
     }
 
     pub fn project_dir(&self) -> PathBuf {
+        for ancestor in self.cwd.ancestors() {
+            let candidate = ancestor.join(".tippletree").join("http-requests");
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
         self.cwd.join(".tippletree").join("http-requests")
     }
 
@@ -736,6 +801,222 @@ mod tests {
             }
         });
         port
+    }
+
+    fn echo_head() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 8192];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let body = String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn auth_header_replaces_a_differently_cased_authorization_header() {
+        let port = echo_head();
+        std::env::set_var("TIPPLETREE_DUPLICATE_TOKEN", "fresh-token-value");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([(
+                "authorization".to_string(),
+                "Bearer stale-token".to_string(),
+            )]),
+            auth: Some(HttpAuth {
+                kind: "bearer".to_string(),
+                secret: "env:TIPPLETREE_DUPLICATE_TOKEN".to_string(),
+                username: None,
+                header: None,
+            }),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            response.body.matches("authorization:").count(),
+            1,
+            "{}",
+            response.body
+        );
+        assert!(response.body.contains("authorization: bearer ***"));
+        assert!(!response.body.contains("stale-token"));
+    }
+
+    #[tokio::test]
+    async fn custom_auth_header_replaces_a_differently_cased_header() {
+        let port = echo_head();
+        std::env::set_var("TIPPLETREE_CUSTOM_TOKEN", "custom-token-value");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([("x-api-key".to_string(), "stale-key".to_string())]),
+            auth: Some(HttpAuth {
+                kind: "header".to_string(),
+                secret: "env:TIPPLETREE_CUSTOM_TOKEN".to_string(),
+                username: None,
+                header: Some("X-API-Key".to_string()),
+            }),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            response.body.matches("x-api-key:").count(),
+            1,
+            "{}",
+            response.body
+        );
+        assert!(response.body.contains("x-api-key: ***"));
+        assert!(!response.body.contains("stale-key"));
+    }
+
+    #[test]
+    fn validate_headers_rejects_unsendable_names_and_values() {
+        let ok = BTreeMap::from([
+            ("Accept".to_string(), "application/json".to_string()),
+            ("X-Trace".to_string(), "a\tb".to_string()),
+        ]);
+        assert!(validate_headers(&ok).is_ok());
+
+        let bad_name = BTreeMap::from([("Bad Header".to_string(), "1".to_string())]);
+        let err = validate_headers(&bad_name).unwrap_err();
+        assert!(err.contains("invalid header name `Bad Header`"), "{err}");
+
+        let empty_name = BTreeMap::from([("  ".to_string(), "1".to_string())]);
+        assert!(validate_headers(&empty_name)
+            .unwrap_err()
+            .contains("header name is empty"));
+
+        let newline = BTreeMap::from([("X-Note".to_string(), "one\ntwo".to_string())]);
+        let err = validate_headers(&newline).unwrap_err();
+        assert!(
+            err.contains("header `X-Note` value contains a byte"),
+            "{err}"
+        );
+
+        let non_ascii = BTreeMap::from([("X-Note".to_string(), "caf\u{e9}".to_string())]);
+        assert!(validate_headers(&non_ascii)
+            .unwrap_err()
+            .contains("header `X-Note`"));
+    }
+
+    #[tokio::test]
+    async fn unsendable_header_values_fail_before_the_request_is_sent() {
+        let spec = HttpRequestSpec {
+            url: "http://127.0.0.1:1/never".to_string(),
+            headers: BTreeMap::from([("X-Note".to_string(), "one\ntwo".to_string())]),
+            ..Default::default()
+        };
+        let err = send(&spec, &Config::default()).await.unwrap_err();
+        assert!(
+            err.contains("header `X-Note` value contains a byte"),
+            "{err}"
+        );
+        assert!(!err.contains("request failed"), "{err}");
+    }
+
+    fn echo_raw_head() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 8192];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let body = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn sensitive_request_headers_are_redacted_in_the_response() {
+        let port = echo_raw_head();
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([
+                ("X-API-Key".to_string(), "header-api-key-value".to_string()),
+                ("Accept".to_string(), "application/json".to_string()),
+            ]),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        let body = response.body.to_ascii_lowercase();
+        assert!(!body.contains("header-api-key-value"), "{}", response.body);
+        assert!(body.contains("x-api-key: ***"), "{}", response.body);
+        assert!(
+            body.contains("accept: application/json"),
+            "{}",
+            response.body
+        );
+        assert!(!format_response(&response).contains("header-api-key-value"));
+    }
+
+    fn serve_bytes(body: &'static [u8], content_type: &'static str) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn binary_response_body_is_summarised_instead_of_mangled() {
+        let port = serve_bytes(
+            &[0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00, 0x10],
+            "image/png",
+        );
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/image.png"),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "[binary body: 8 bytes; not valid UTF-8]");
+        assert!(!response.body.contains('\u{fffd}'));
+        assert!(format_response(&response).contains("[binary body: 8 bytes"));
+    }
+
+    #[tokio::test]
+    async fn truncated_utf8_body_keeps_its_valid_prefix() {
+        let mut bytes: Vec<u8> = vec![b'a'; 255];
+        bytes.extend_from_slice("\u{e9}".as_bytes());
+        let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let port = serve_bytes(leaked, "text/plain");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/text"),
+            max_body_bytes: Some(256),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert!(response.truncated);
+        assert_eq!(response.body.len(), 255);
+        assert!(response.body.chars().all(|c| c == 'a'));
     }
 
     #[test]
@@ -1009,6 +1290,44 @@ mod tests {
         assert!(format_response(&response).contains("truncated to 256 bytes"));
     }
 
+    #[tokio::test]
+    async fn body_cap_stops_reading_before_the_whole_response_arrives() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000000\r\n\r\n";
+                if stream.write_all(head.as_bytes()).is_err() {
+                    return;
+                }
+                let chunk = vec![b'x'; 4096];
+                for _ in 0..64 {
+                    if stream.write_all(&chunk).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        });
+        let config = Config::default();
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            max_body_bytes: Some(1024),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let response = send(&spec, &config).await.unwrap();
+        let elapsed = started.elapsed();
+        assert!(response.truncated);
+        assert_eq!(response.body.len(), 1024);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the cap waited for the full body: {elapsed:?}"
+        );
+    }
+
     #[test]
     fn rejects_invalid_specs_and_unknown_secrets() {
         let config = Config::default();
@@ -1133,6 +1452,24 @@ mod tests {
         let overrides = BTreeMap::from([("id".to_string(), "9".to_string())]);
         let spec = resolve_saved_request(&report, "get_user", &overrides).unwrap();
         assert_eq!(spec.url, "https://api.example.test/users/9");
+    }
+
+    #[test]
+    fn loader_finds_project_requests_from_a_subdirectory() {
+        let home = temp_dir("nested-home");
+        let cwd = temp_dir("nested-cwd");
+        let project_dir = cwd.join(".tippletree").join("http-requests");
+        fs::create_dir_all(&project_dir).unwrap();
+        fs::write(
+            project_dir.join("api.toml"),
+            "[health]\nurl = \"https://api.example.test/health\"\n",
+        )
+        .unwrap();
+        let nested = cwd.join("src").join("deep");
+        fs::create_dir_all(&nested).unwrap();
+        let report = SavedRequestLoader::new(&home, &nested).load();
+        assert!(report.warnings.is_empty());
+        assert_eq!(report.names(), vec!["health"]);
     }
 
     #[test]

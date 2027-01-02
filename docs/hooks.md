@@ -44,7 +44,7 @@ environment.
 
 | Code | Effect |
 | --- | --- |
-| `0` | Pass. Stdout may contain JSON with `decision` (`allow`/`deny`), `reason`, `context`, or `args`; for `session_start` and `user_prompt_submit`, plain stdout is injected as additional model context. |
+| `0` | Pass. Stdout may contain JSON with `decision` (`allow`/`deny`), `reason`, `context`, or `args`; an `allow` decision on `pre_tool_use` or `permission_decision` bypasses an ask gate while explicit deny rules still win. A `tool_result` (or `result`) string from `post_tool_use` replaces the tool result before it is shown to the model. For `session_start` and `user_prompt_submit`, plain stdout is injected as additional model context. |
 | `2` | Block. The trimmed stderr is surfaced as the block reason to the model and user. For `pre_tool_use` and `permission_decision` the tool call is prevented; other events record the reason as a warning and context. |
 | Other | Warn and continue. The failure is reported as a warning without blocking. |
 

@@ -315,12 +315,18 @@ fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
             continue;
         };
-        if path.is_dir() {
+        let Ok(file_type) = std::fs::symlink_metadata(&path).map(|meta| meta.file_type()) else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
             if SKIP_DIRS.contains(&name) {
                 continue;
             }
             walk_files(&path, out);
-        } else if path.is_file() {
+        } else if file_type.is_file() {
             out.push(path);
         }
     }
@@ -673,6 +679,30 @@ diff --git a/app.env b/app.env
         let single = scan_paths(&dir, &["src/config.rs".to_string()]).unwrap();
         assert_eq!(single.findings.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_paths_skips_symlinks_out_of_the_workspace() {
+        let base = temp_dir("commit-scan-symlink");
+        let workspace = base.join("workspace");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(
+            outside.join("key.txt"),
+            "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, workspace.join("link")).unwrap();
+            std::os::unix::fs::symlink(&outside.join("key.txt"), workspace.join("alias.txt"))
+                .unwrap();
+        }
+        let report = scan_paths(&workspace, &[]).unwrap();
+        assert_eq!(report.files, 0);
+        assert!(report.findings.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

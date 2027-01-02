@@ -82,3 +82,45 @@ one, the wrapped command's wall time, and the ranked functions.
 
 See [commands.md](commands.md) for the full flag list and
 [bench.md](bench.md) for `tipple bench`, which scores model routes instead.
+
+## Performance budgets
+
+`perf/budgets.json` holds the checked-in budgets for the release binary: its
+size, the median wall time of `tipple --version`, the peak resident memory of
+that process, and a baseline for every `tipple perf run` workload.
+
+`scripts/perf-budget.py` measures each of them against the budgets and prints
+a table:
+
+```sh
+cargo build --release -p tipple-cli --bin tipple
+python3 scripts/perf-budget.py --binary target/release/tipple
+```
+
+- Size, startup time and peak memory pass while they stay at or under budget.
+- A workload passes while it stays within `workload_threshold_pct` (default
+  25%) of its recorded baseline; a fixed budget is too noisy for a tight
+  regression check on shared runners.
+- `--gate` exits non-zero when any metric is over budget so a workflow can
+  block on it; without it the script only reports.
+- `--json` prints the same rows as one object, and `--runs` / `--iterations`
+  tune how many samples are taken.
+
+The `Performance budgets (informative)` step in CI builds the release binary
+and runs the script with `--gate` and `continue-on-error`, so a regression is
+visible on the pull request without blocking it. Raising a budget is a
+deliberate edit to `perf/budgets.json` in the same pull request that needs it.
+
+The checked-in baselines were recorded on the `ubuntu-latest` runner from that
+step:
+
+| Metric | Budget | Recorded baseline |
+| --- | --- | --- |
+| binary size | 56 MiB | 53.4 MiB |
+| `tipple --version` startup | 4 ms | 2.81 ms |
+| peak RSS | 20 MiB | 17,424 KiB |
+| `commit_subject_analysis` | 25% over baseline | 5,650 ns/iter |
+| `injection_scan` | 25% over baseline | 2,474 ns/iter |
+| `line_diff` | 25% over baseline | 3,430 ns/iter |
+| `test_path_classification` | 25% over baseline | 5,463 ns/iter |
+| `truncate_output` | 25% over baseline | 3,157 ns/iter |

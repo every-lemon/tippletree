@@ -1,0 +1,37 @@
+name: tipple
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${NFPM_VERSION}
+version_scheme: semver
+section: utils
+priority: optional
+maintainer: Every Lemon
+vendor: Every Lemon
+homepage: https://github.com/every-lemon/tippletree
+license: MIT
+description: |
+  TippleTree terminal coding agent.
+  Ships the tipple binary, its manual pages, and shell completions.
+overrides:
+  deb:
+    depends:
+      - libc6
+  rpm:
+    depends:
+      - glibc
+contents:
+  - src: dist/tipple
+    dst: /usr/bin/tipple
+    file_info:
+      mode: 0755
+  - src: /usr/bin/tipple
+    dst: /usr/bin/tt
+    type: symlink
+  - src: dist/man/*.1
+    dst: /usr/share/man/man1/
+  - src: dist/completions/tipple.bash
+    dst: /usr/share/bash-completion/completions/tipple
+  - src: dist/completions/_tipple
+    dst: /usr/share/zsh/vendor-completions/_tipple
+  - src: dist/completions/tipple.fish
+    dst: /usr/share/fish/vendor_completions.d/tipple.fish

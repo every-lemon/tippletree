@@ -205,6 +205,16 @@ Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic
 | `--format <FORMAT>` | Output format: json, md, html, cast (asciinema v2), pdf, openai, or anthropic | `md` |
 | `-o, --output <OUTPUT>` | Write to a file instead of stdout |  |
 
+### `tipple sessions compact`
+
+Rewrite a session file losslessly, dropping superseded records
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+| `--write` | Rewrite the session file in place (dry run otherwise) |  |
+| `--json` | Print the compaction result as JSON |  |
+
 ### `tipple sessions import`
 
 Import a session from JSON, OpenAI, or Anthropic messages
@@ -1090,7 +1100,7 @@ List or revert file checkpoints
 
 ## `tipple policy`
 
-Dry-run the [policy] permission rules for an action and target
+Show the merged [policy] layers, diff what they change, or dry-run one action
 
 ### `tipple policy check`
 
@@ -1101,6 +1111,24 @@ Evaluate the configured policy rules for one action and target
 | `<ACTION>` | Action to evaluate: read, write, or exec |  |
 | `<TARGET>` | Path for read/write, or the command string for exec |  |
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy layers`
+
+Show the org, project, and user policy layers and the merged rule set
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory used to find .tippletree/policy.toml (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy diff`
+
+Dry-run what the org and project policy layers would change
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory used to find .tippletree/policy.toml (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
 ## `tipple undo-tree`
@@ -1659,6 +1687,8 @@ Read the tool-call audit log
 | `--tail <TAIL>` | Maximum entries to show | `20` |
 | `--json` | Emit raw entries as JSON |  |
 | `--tool <TOOL>` | Only show entries for one tool |  |
+| `--verify` | Check the hash chain and report broken records |  |
+| `--export <EXPORT>` | Write the chained log as JSONL to a file, or - for stdout |  |
 
 ## `tipple watch`
 
@@ -1676,6 +1706,7 @@ Re-run a failing command and auto-fix until it passes
 | `--poll-ms <POLL_MS>` | Filesystem poll interval in milliseconds | `250` |
 | `--max-runs <MAX_RUNS>` | Stop after this many runs (0 = unlimited) | `0` |
 | `--clear` | Clear the screen before each run |  |
+| `--notify` | Send a terminal notification when a run or the watch finishes |  |
 
 ## `tipple swarm`
 
@@ -2434,7 +2465,7 @@ Run one prompt across several repositories with linked pull requests
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<PROMPT>` | Prompt sent to every repository |  |
-| `--repo <REPOS>` | Repository directory (repeatable; defaults to [multi_repo] repos) |  |
+| `--repo <REPOS>` | Manifest repository name or directory (repeatable; defaults to the manifest repos, then [multi_repo] repos) |  |
 | `--no-pr` | Do not open pull requests after each run |  |
 | `--json` | Emit the summary as JSON |  |
 | `--list` | List the repositories in the workspace manifest without running a prompt |  |

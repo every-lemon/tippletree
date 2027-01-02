@@ -56,14 +56,15 @@ source as `builtin` (user agents show their file path):
 | `debug` | primary | debugger, cargo, shell ask | reproduce, bisect, instrument, fix, regression test |
 | `review` | primary | read-only, git diff/status/log | critic with severities and file:line |
 | `test` | primary | read/glob/grep/write/edit/shell, writes ask | tests and coverage, no production changes without asking |
-| `testgen` | subagent | all tools | coverage-guided test generation driven by `tipple testgen` |
 | `docs` | primary | read/write/edit, shell deny | docs, changelog, comments |
 | `refactor` | primary | edit/ast tools, shell ask | behaviour-preserving small steps |
-| `git` | primary | git tools only, write/edit/shell deny | commits, branches, PRs, rebases |
+| `git` | primary | git tools plus read/glob/grep/secret_scan, write/edit/shell deny | commits, branches, PRs, rebases |
 | `security` | primary | read/scan/web, write/edit/shell deny (shell ask) | defensive audit: CVEs, secrets, unsafe input |
 | `explain` | primary | read-only | onboarding and architecture explanations |
 | `perf` | primary | shell/cargo/lint, edits ask | profiling and measured optimisations |
 | `migrate` | primary | edits and cargo, shell ask | framework/edition/dependency upgrades |
+
+These 14 presets are the ones `tipple agent list` and `tipple agent show` report. `tipple run --agent testgen` (and `tipple testgen`) still resolves a built-in test-generation preset with all tools, so `tipple agent show testgen` reports it as unknown while a run accepts it.
 
 A user-level file in `~/.config/tippletree/agents/` or
 `.tippletree/agents/` with the same name overrides the built-in preset

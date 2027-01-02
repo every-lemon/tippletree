@@ -329,6 +329,7 @@ impl ApprovalRelay {
                 "jsonrpc": "2.0",
                 "id": approval.request_id,
                 "result": decision,
+                "source": source,
             });
             let _ = self.in_tx.send(response.to_string());
         }
@@ -649,6 +650,22 @@ mod tests {
         assert_eq!(announced["params"]["source"], "web");
         assert_eq!(announced["params"]["decision"], "deny");
         assert_eq!(announced["params"]["approvalId"], approval_id);
+    }
+
+    #[tokio::test]
+    async fn decide_reports_the_source_on_the_permission_response() {
+        let (relay, mut in_rx, mut events) = relay();
+        relay.forward(&json!({"id": "perm-7", "params": {"tool": "shell", "input": {}}}));
+        let pending = events.recv().await.unwrap();
+        let approval_id = pending["params"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let _pushed = events.recv().await.unwrap();
+        relay.decide(&approval_id, "allow_once", "phone").unwrap();
+        let sent: Value = serde_json::from_str(&in_rx.recv().await.unwrap()).unwrap();
+        assert_eq!(sent["result"], "allow_once");
+        assert_eq!(sent["source"], "phone");
     }
 
     #[tokio::test]
