@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -433,11 +433,19 @@ pub fn write_crash_report(
 }
 
 fn read_log_tail(path: &Path, max_bytes: usize) -> String {
-    let Ok(bytes) = fs::read(path) else {
+    let Ok(mut file) = fs::File::open(path) else {
         return String::new();
     };
-    let start = bytes.len().saturating_sub(max_bytes);
-    String::from_utf8_lossy(&bytes[start..]).into_owned()
+    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let start = len.saturating_sub(max_bytes as u64);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
+    }
+    let mut buffer = Vec::new();
+    if file.read_to_end(&mut buffer).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&buffer).into_owned()
 }
 
 fn prune_crash_reports(dir: &Path, keep: usize) {
@@ -705,6 +713,23 @@ mod tests {
         assert!(remaining
             .iter()
             .any(|path| path == &logs.join("crash-1700000000006.log")));
+    }
+
+    #[test]
+    fn log_tail_reads_only_the_last_bytes_of_a_large_log() {
+        let dir = temp_dir("tail");
+        let path = dir.join("tippletree.log");
+        let mut contents = String::new();
+        for index in 0..2000 {
+            contents.push_str(&format!("line {index:04} padding padding padding\n"));
+        }
+        fs::write(&path, &contents).unwrap();
+        let tail = read_log_tail(&path, 32);
+        assert_eq!(tail.len(), 32);
+        assert!(tail.ends_with("padding padding padding\n"), "{tail}");
+        assert!(contents.ends_with(&tail));
+        assert_eq!(read_log_tail(&path, contents.len() + 10), contents);
+        assert!(read_log_tail(&dir.join("missing.log"), 32).is_empty());
     }
 
     #[test]
