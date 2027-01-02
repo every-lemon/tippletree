@@ -2611,12 +2611,16 @@ tipple jobs list
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
+tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
 `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
+`wait` blocks until the job ends or `--timeout` seconds pass (default 60),
+exiting 0 only for a clean exit and 1 when the job is still running at the
+timeout or ended failed, killed, or lost; `--json` emits the job record.
 `watch` waits for the running jobs to finish and prints one line per
 completion (exiting 1 if any failed); `--once` reports the current state and
 returns, `--notify` also sends the terminal notification for each finished
