@@ -1309,6 +1309,25 @@ fn replace_contents(path: &Path, contents: &str) -> Result<(), SessionError> {
     Ok(())
 }
 
+fn drop_stale_bookmarks(lines: Vec<String>, message_count: usize) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| {
+            let Ok(RawLine::Custom { name, data, .. }) = serde_json::from_str::<RawLine>(line)
+            else {
+                return true;
+            };
+            if name != "bookmark" {
+                return true;
+            }
+            match data.get("message_index").and_then(Value::as_u64) {
+                Some(index) => (index as usize) < message_count,
+                None => true,
+            }
+        })
+        .collect()
+}
+
 fn append_line(path: &Path, value: &impl Serialize) -> Result<(), SessionError> {
     ensure_trailing_newline(path)?;
     let mut line =
@@ -1393,6 +1412,7 @@ impl Session {
         if removed == 0 {
             return Ok(0);
         }
+        let kept_lines = drop_stale_bookmarks(kept_lines, seen_messages - removed);
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
@@ -1433,6 +1453,16 @@ impl Session {
         if removed == 0 {
             return Ok(0);
         }
+        let kept_messages = kept_lines
+            .iter()
+            .filter(|line| {
+                matches!(
+                    serde_json::from_str::<RawLine>(line),
+                    Ok(RawLine::Message { .. })
+                )
+            })
+            .count();
+        let kept_lines = drop_stale_bookmarks(kept_lines, kept_messages);
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
@@ -1510,7 +1540,7 @@ impl Session {
                 cutoff_ts: None,
             });
         }
-        let mut rewritten = kept.join("\n");
+        let mut rewritten = drop_stale_bookmarks(kept, message_index - removed_messages).join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
         self.append_event(&SessionEvent::custom(
@@ -2630,5 +2660,38 @@ mod fork_tests {
                 assert!(complete_lines <= message_count + 8);
             }
         }
+    }
+
+    #[test]
+    fn rewind_drops_bookmarks_for_removed_messages() {
+        let dir = TestDir::new("bookmark-rewind");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/a", "model-a").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        session
+            .append_message(&Message::assistant("first reply"))
+            .unwrap();
+        session.append_message(&Message::user("second")).unwrap();
+        session
+            .append_message(&Message::assistant("second reply"))
+            .unwrap();
+        session.add_bookmark(1, "keep").unwrap();
+        session.add_bookmark(3, "drop").unwrap();
+
+        let outcome = session.rewind_to_turn(1).unwrap();
+        assert_eq!(outcome.kept_turns, 1);
+
+        let state = store.load(session.id()).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        let labels: Vec<String> = state
+            .bookmarks
+            .iter()
+            .map(|bookmark| bookmark.label.clone())
+            .collect();
+        assert_eq!(labels, vec!["keep".to_string()]);
+        assert!(state
+            .bookmarks
+            .iter()
+            .all(|bookmark| bookmark.message_index < state.messages.len()));
     }
 }
