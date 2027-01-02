@@ -173,6 +173,11 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+fn set_header(headers: &mut BTreeMap<String, String>, name: &str, value: String) {
+    headers.retain(|key, _| !key.eq_ignore_ascii_case(name));
+    headers.insert(name.to_string(), value);
+}
+
 fn apply_auth(
     spec: &HttpRequestSpec,
     config: &Config,
@@ -187,13 +192,13 @@ fn apply_auth(
     let secret = resolve_secret(&auth.secret, config)?;
     match kind.as_str() {
         "bearer" => {
-            headers.insert("Authorization".to_string(), format!("Bearer {secret}"));
+            set_header(headers, "Authorization", format!("Bearer {secret}"));
             secrets.push(secret);
         }
         "basic" => {
             let username = auth.username.clone().unwrap_or_default();
             let token = basic_token(&username, &secret);
-            headers.insert("Authorization".to_string(), format!("Basic {token}"));
+            set_header(headers, "Authorization", format!("Basic {token}"));
             secrets.push(secret);
             secrets.push(token);
         }
@@ -203,7 +208,7 @@ fn apply_auth(
                 .clone()
                 .filter(|name| !name.trim().is_empty())
                 .ok_or_else(|| "auth kind `header` needs a header name".to_string())?;
-            headers.insert(name, secret.clone());
+            set_header(headers, name.trim(), secret.clone());
             secrets.push(secret);
         }
         other => {
@@ -742,6 +747,82 @@ mod tests {
             }
         });
         port
+    }
+
+    fn echo_head() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 8192];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let body = String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn auth_header_replaces_a_differently_cased_authorization_header() {
+        let port = echo_head();
+        std::env::set_var("TIPPLETREE_DUPLICATE_TOKEN", "fresh-token-value");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([(
+                "authorization".to_string(),
+                "Bearer stale-token".to_string(),
+            )]),
+            auth: Some(HttpAuth {
+                kind: "bearer".to_string(),
+                secret: "env:TIPPLETREE_DUPLICATE_TOKEN".to_string(),
+                username: None,
+                header: None,
+            }),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            response.body.matches("authorization:").count(),
+            1,
+            "{}",
+            response.body
+        );
+        assert!(response.body.contains("authorization: bearer ***"));
+        assert!(!response.body.contains("stale-token"));
+    }
+
+    #[tokio::test]
+    async fn custom_auth_header_replaces_a_differently_cased_header() {
+        let port = echo_head();
+        std::env::set_var("TIPPLETREE_CUSTOM_TOKEN", "custom-token-value");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([("x-api-key".to_string(), "stale-key".to_string())]),
+            auth: Some(HttpAuth {
+                kind: "header".to_string(),
+                secret: "env:TIPPLETREE_CUSTOM_TOKEN".to_string(),
+                username: None,
+                header: Some("X-API-Key".to_string()),
+            }),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            response.body.matches("x-api-key:").count(),
+            1,
+            "{}",
+            response.body
+        );
+        assert!(response.body.contains("x-api-key: ***"));
+        assert!(!response.body.contains("stale-key"));
     }
 
     #[test]

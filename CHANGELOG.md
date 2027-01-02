@@ -101,6 +101,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- HTTP auth headers replace case-variant duplicates: when a request sets both a
+  header in `headers` and `auth` for the same name with different casing (for
+  example `authorization` plus bearer auth, or `x-api-key` plus header auth),
+  the auth value replaces the header instead of sending two of them.
 - Saved HTTP requests are found from subdirectories: the project directory
   `.tippletree/http-requests/` is now located by walking up from the working
   directory, so `tipple http list|show|run` and the `http_request` tool see
