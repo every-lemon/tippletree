@@ -171,6 +171,8 @@ pub(crate) enum RawLine {
         origin_id: Option<String>,
         #[serde(default)]
         label: Option<String>,
+        #[serde(default)]
+        version: Option<u32>,
     },
     Message {
         ts: u64,
@@ -226,8 +228,11 @@ struct SummaryLine<'a> {
     message: serde::de::IgnoredAny,
 }
 
+pub const SESSION_SCHEMA_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionState {
+    pub schema_version: u32,
     pub id: String,
     pub created_at: u64,
     pub updated_at: u64,
@@ -330,6 +335,8 @@ pub struct SessionExport {
     pub messages: Vec<Message>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub agent_mode: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -415,6 +422,7 @@ impl SessionStore {
             title: None,
             origin_id: None,
             label: None,
+            version: Some(SESSION_SCHEMA_VERSION),
         };
         let mut line =
             serde_json::to_string(&header).map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -490,6 +498,7 @@ impl SessionStore {
             title: Some(label_text.clone()),
             origin_id: Some(id.to_string()),
             label: Some(label_text.clone()),
+            version: Some(SESSION_SCHEMA_VERSION),
         };
         let mut line =
             serde_json::to_string(&header).map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -560,7 +569,14 @@ impl SessionStore {
             }
             Err(err) => return Err(SessionError::Io(err.to_string())),
         };
-        parse_state(id, &contents)
+        let mut state = parse_state(id, &contents)?;
+        if state.schema_version < SESSION_SCHEMA_VERSION {
+            let migrated = migrate_contents(&contents);
+            if replace_contents(&path, &migrated).is_ok() {
+                state.schema_version = SESSION_SCHEMA_VERSION;
+            }
+        }
+        Ok(state)
     }
 
     pub fn resume(&self, id: &str) -> Result<SessionState, SessionError> {
@@ -690,6 +706,7 @@ impl SessionStore {
             messages: state.messages,
             usage: state.usage,
             cost_usd: state.cost_usd,
+            agent_mode: state.agent_mode,
         };
         serde_json::to_string_pretty(&export).map_err(|err| SessionError::Parse(err.to_string()))
     }
@@ -747,6 +764,9 @@ impl SessionStore {
         }
         if let Some(title) = export.title.as_deref() {
             session.set_title(title)?;
+        }
+        if let Some(mode) = export.agent_mode.as_deref() {
+            session.set_agent_mode(mode)?;
         }
         Ok(session)
     }
@@ -880,16 +900,29 @@ fn render_markdown(state: &SessionState) -> String {
             Role::System => "System",
             Role::Tool => "Tool",
         };
-        output.push_str(&format!("## {heading}\n\n"));
+        let mut body = String::new();
         for block in &message.content {
             match block {
                 tipple_provider::Content::Text { text } => {
-                    output.push_str(text.trim());
-                    output.push_str("\n\n");
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        body.push_str(trimmed);
+                        body.push_str("\n\n");
+                    }
                 }
-                tipple_provider::Content::Thinking { .. } => {}
+                tipple_provider::Content::Thinking { thinking, .. } => {
+                    let trimmed = thinking.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    body.push_str("> Thinking:\n");
+                    for line in trimmed.lines() {
+                        body.push_str(&format!("> {}\n", line.trim_end()));
+                    }
+                    body.push('\n');
+                }
                 tipple_provider::Content::ToolUse { name, input, .. } => {
-                    output.push_str(&format!(
+                    body.push_str(&format!(
                         "- Tool call `{name}`: {}\n",
                         summarize_input(input, 120)
                     ));
@@ -900,17 +933,21 @@ fn render_markdown(state: &SessionState) -> String {
                     let preview: String = content.lines().take(4).collect::<Vec<_>>().join(" ");
                     let preview: String = preview.chars().take(200).collect();
                     let marker = if *is_error { "error" } else { "result" };
-                    output.push_str(&format!("- Tool {marker}: {preview}\n"));
+                    body.push_str(&format!("- Tool {marker}: {preview}\n"));
                 }
                 tipple_provider::Content::Image(image) => {
-                    output.push_str(&format!("- Image: {}\n", image.media_type));
+                    body.push_str(&format!("- Image: {}\n", image.media_type));
                 }
             }
         }
-        if output.ends_with("\n\n") {
+        if body.is_empty() {
             continue;
         }
-        output.push('\n');
+        output.push_str(&format!("## {heading}\n\n"));
+        output.push_str(&body);
+        if !body.ends_with("\n\n") {
+            output.push('\n');
+        }
     }
     output
 }
@@ -1073,6 +1110,33 @@ fn parse_summary(id: &str, contents: &str) -> Result<SessionSummary, SessionErro
     })
 }
 
+fn migrate_contents(contents: &str) -> String {
+    let mut out = String::with_capacity(contents.len() + 16);
+    let mut migrated_header = false;
+    for line in contents.lines() {
+        let trimmed = line.trim();
+        if !migrated_header && !trimmed.is_empty() {
+            if let Ok(mut value) = serde_json::from_str::<Value>(trimmed) {
+                if value.get("type").and_then(Value::as_str) == Some("meta") {
+                    if let Some(map) = value.as_object_mut() {
+                        map.insert("version".to_string(), Value::from(SESSION_SCHEMA_VERSION));
+                        if let Ok(rewritten) = serde_json::to_string(&value) {
+                            out.push_str(&rewritten);
+                            out.push('\n');
+                            migrated_header = true;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    let _ = migrated_header;
+    out
+}
+
 fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let lines: Vec<&str> = contents
         .lines()
@@ -1090,6 +1154,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let mut bookmarks: Vec<SessionBookmark> = Vec::new();
     let mut todos: Vec<SessionTodo> = Vec::new();
     let mut updated_at = 0u64;
+    let mut schema_version = 1u32;
     for line in lines.iter() {
         match serde_json::from_str::<RawLine>(line) {
             Ok(RawLine::Meta {
@@ -1101,8 +1166,10 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                 title: header_title,
                 origin_id: header_origin,
                 label: header_label,
+                version: header_version,
             }) => {
                 if meta.is_none() {
+                    schema_version = header_version.unwrap_or(1);
                     meta = Some(SessionMeta {
                         id: line_id,
                         created_at,
@@ -1222,6 +1289,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let meta =
         meta.ok_or_else(|| SessionError::Parse(format!("session {id} is missing metadata")))?;
     Ok(SessionState {
+        schema_version,
         id: id.to_string(),
         created_at: meta.created_at,
         updated_at,
@@ -1290,6 +1358,25 @@ fn replace_contents(path: &Path, contents: &str) -> Result<(), SessionError> {
         }
     }
     Ok(())
+}
+
+fn drop_stale_bookmarks(lines: Vec<String>, message_count: usize) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| {
+            let Ok(RawLine::Custom { name, data, .. }) = serde_json::from_str::<RawLine>(line)
+            else {
+                return true;
+            };
+            if name != "bookmark" {
+                return true;
+            }
+            match data.get("message_index").and_then(Value::as_u64) {
+                Some(index) => (index as usize) < message_count,
+                None => true,
+            }
+        })
+        .collect()
 }
 
 fn append_line(path: &Path, value: &impl Serialize) -> Result<(), SessionError> {
@@ -1376,6 +1463,7 @@ impl Session {
         if removed == 0 {
             return Ok(0);
         }
+        let kept_lines = drop_stale_bookmarks(kept_lines, seen_messages - removed);
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
@@ -1416,6 +1504,16 @@ impl Session {
         if removed == 0 {
             return Ok(0);
         }
+        let kept_messages = kept_lines
+            .iter()
+            .filter(|line| {
+                matches!(
+                    serde_json::from_str::<RawLine>(line),
+                    Ok(RawLine::Message { .. })
+                )
+            })
+            .count();
+        let kept_lines = drop_stale_bookmarks(kept_lines, kept_messages);
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
@@ -1493,7 +1591,7 @@ impl Session {
                 cutoff_ts: None,
             });
         }
-        let mut rewritten = kept.join("\n");
+        let mut rewritten = drop_stale_bookmarks(kept, message_index - removed_messages).join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
         self.append_event(&SessionEvent::custom(
@@ -1976,6 +2074,7 @@ mod tests {
             )
             .unwrap();
         session.set_title("Inspect main").unwrap();
+        session.set_agent_mode("plan").unwrap();
         let json = store.export_json(session.id()).unwrap();
         assert!(json.contains("inspect main"));
         let exported_path = dir.path.join("export.json");
@@ -1990,6 +2089,15 @@ mod tests {
         assert_eq!(state.messages[0].text(), "inspect main");
         assert_eq!(state.usage.input_tokens, 10);
         assert_eq!(state.cost_usd, Some(0.001));
+        assert_eq!(state.agent_mode.as_deref(), Some("plan"));
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy.as_object_mut().unwrap().remove("agent_mode");
+        let legacy_import = store.import_json(&legacy.to_string()).unwrap();
+        assert_eq!(
+            store.load(legacy_import.id()).unwrap().agent_mode,
+            None,
+            "an export without agent_mode should still import"
+        );
         let markdown = store.export_markdown(session.id()).unwrap();
         assert!(markdown.contains("# Inspect main"));
         assert!(markdown.contains("## User"));
@@ -2001,6 +2109,32 @@ mod tests {
         assert!(std::fs::read_to_string(md_path)
             .unwrap()
             .contains("## User"));
+    }
+
+    #[test]
+    fn markdown_export_keeps_thinking_blocks_and_skips_empty_messages() {
+        let dir = TestDir::new("markdown-thinking");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/project", "model-x").unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![
+                    Content::thinking("checking the tests first\nsecond line"),
+                    Content::text("running the suite"),
+                ],
+            ))
+            .unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![Content::thinking("   ")],
+            ))
+            .unwrap();
+        let markdown = store.export_markdown(session.id()).unwrap();
+        assert!(markdown.contains("> Thinking:\n> checking the tests first\n> second line\n"));
+        assert!(markdown.contains("running the suite"));
+        assert_eq!(markdown.matches("## Assistant").count(), 1, "{markdown}");
     }
 
     #[test]
@@ -2487,6 +2621,39 @@ mod fork_tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn new_sessions_write_the_schema_version() {
+        let dir = TestDir::new("schema-version");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "mock-model").unwrap();
+        let contents = fs::read_to_string(store.session_path(session.id())).unwrap();
+        let header: serde_json::Value =
+            serde_json::from_str(contents.lines().next().unwrap()).unwrap();
+        assert_eq!(header["version"], SESSION_SCHEMA_VERSION);
+        let state = store.load(session.id()).unwrap();
+        assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn older_files_without_a_version_load_as_schema_v1() {
+        let dir = TestDir::new("schema-v1");
+        let store = SessionStore::new(&dir.path);
+        let id = "1a2cd91e9c3f34405";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let fixture = format!(
+            "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/old\",\"model\":\"old-model\"}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n",
+            serde_json::to_string(&Message::user("old prompt")).unwrap()
+        );
+        fs::write(&path, &fixture).unwrap();
+        let detected = parse_state(id, &fixture).unwrap();
+        assert_eq!(detected.schema_version, 1);
+        let state = store.load(id).unwrap();
+        assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION);
+        assert_eq!(state.model, "old-model");
+        assert_eq!(state.messages.len(), 1);
+    }
+
     struct JsonlRng(u64);
 
     impl JsonlRng {
@@ -2572,5 +2739,87 @@ mod fork_tests {
                 assert!(complete_lines <= message_count + 8);
             }
         }
+    }
+
+    #[test]
+    fn rewind_drops_bookmarks_for_removed_messages() {
+        let dir = TestDir::new("bookmark-rewind");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/a", "model-a").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        session
+            .append_message(&Message::assistant("first reply"))
+            .unwrap();
+        session.append_message(&Message::user("second")).unwrap();
+        session
+            .append_message(&Message::assistant("second reply"))
+            .unwrap();
+        session.add_bookmark(1, "keep").unwrap();
+        session.add_bookmark(3, "drop").unwrap();
+
+        let outcome = session.rewind_to_turn(1).unwrap();
+        assert_eq!(outcome.kept_turns, 1);
+
+        let state = store.load(session.id()).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        let labels: Vec<String> = state
+            .bookmarks
+            .iter()
+            .map(|bookmark| bookmark.label.clone())
+            .collect();
+        assert_eq!(labels, vec!["keep".to_string()]);
+        assert!(state
+            .bookmarks
+            .iter()
+            .all(|bookmark| bookmark.message_index < state.messages.len()));
+    }
+
+    #[test]
+    fn load_migrates_an_old_session_file_to_the_current_version() {
+        let dir = TestDir::new("schema-migrate");
+        let store = SessionStore::new(&dir.path);
+        let id = "2b3dc02f0c4a45516";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let fixture = format!(
+            "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/old\",\"model\":\"old-model\"}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n{{\"type\":\"custom\",\"ts\":3000,\"name\":\"title\",\"data\":{{\"title\":\"kept\"}}}}\n",
+            serde_json::to_string(&Message::user("old prompt")).unwrap()
+        );
+        fs::write(&path, fixture).unwrap();
+        let state = store.load(id).unwrap();
+        assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION);
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.title.as_deref(), Some("kept"));
+        let rewritten = fs::read_to_string(&path).unwrap();
+        let header: serde_json::Value =
+            serde_json::from_str(rewritten.lines().next().unwrap()).unwrap();
+        assert_eq!(header["version"], SESSION_SCHEMA_VERSION);
+        assert!(rewritten.contains("\"name\":\"title\""));
+        let reloaded = store.load(id).unwrap();
+        assert_eq!(reloaded.schema_version, SESSION_SCHEMA_VERSION);
+        assert_eq!(reloaded.messages.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_succeeds_when_an_old_file_cannot_be_rewritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("schema-readonly");
+        let store = SessionStore::new(&dir.path);
+        let id = "3c4ed1301d5b46627";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let fixture = format!(
+            "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/old\",\"model\":\"old-model\"}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n",
+            serde_json::to_string(&Message::user("old prompt")).unwrap()
+        );
+        fs::write(&path, fixture).unwrap();
+        let sessions = path.parent().unwrap().to_path_buf();
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o500)).unwrap();
+        let state = store.load(id);
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
+        let state = state.unwrap();
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.model, "old-model");
     }
 }

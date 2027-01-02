@@ -1096,7 +1096,13 @@ impl Tool for GitSyncTool {
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            args.push(safe_name("branch", Some(branch))?.to_string());
+            let branch = safe_name("branch", Some(branch))?;
+            if branch.starts_with('+') || branch.contains(':') {
+                return Err(ToolError::InvalidArgs(format!(
+                    "invalid branch `{branch}`: refspec syntax is not allowed"
+                )));
+            }
+            args.push(branch.to_string());
         }
         if action == "push"
             && input
@@ -1296,9 +1302,12 @@ impl Tool for GitWorktreeTool {
         let args: Vec<String> = match action {
             "list" => strings(&["worktree", "list", "--porcelain"]),
             "add" => {
-                let path = safe_name("path", input.get("path").and_then(Value::as_str))?;
+                let (path, _) = validate_path_arg(
+                    ctx,
+                    input.get("path").and_then(Value::as_str).unwrap_or(""),
+                )?;
                 let mut args = strings(&["worktree", "add"]);
-                args.push(path.to_string());
+                args.push(path);
                 if let Some(branch) = input
                     .get("branch")
                     .and_then(Value::as_str)
@@ -1310,8 +1319,11 @@ impl Tool for GitWorktreeTool {
                 args
             }
             "remove" => {
-                let path = safe_name("path", input.get("path").and_then(Value::as_str))?;
-                strings(&["worktree", "remove", path])
+                let (path, _) = validate_path_arg(
+                    ctx,
+                    input.get("path").and_then(Value::as_str).unwrap_or(""),
+                )?;
+                strings(&["worktree", "remove", &path])
             }
             other => {
                 return Err(ToolError::InvalidArgs(format!(
@@ -1485,6 +1497,49 @@ mod tests {
         git(&dir, &["add", "file.txt"]);
         git(&dir, &["commit", "-q", "-m", "Initial commit"]);
         dir
+    }
+
+    #[tokio::test]
+    async fn sync_rejects_refspec_branch_arguments() {
+        let dir = temp_repo("sync-refspec");
+        let ctx = ToolContext::new(&dir);
+        let error = GitSyncTool
+            .execute(
+                json!({"action": "push", "remote": "origin", "branch": ":main"}),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("refspec"), "{error}");
+        let error = GitSyncTool
+            .execute(json!({"action": "push", "branch": "+main"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("refspec"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn worktree_paths_must_stay_inside_the_workspace() {
+        let dir = temp_repo("worktree");
+        let ctx = ToolContext::new(&dir);
+        let error = GitWorktreeTool
+            .execute(json!({"action": "add", "path": "../escape"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("inside the workspace"),
+            "{error}"
+        );
+        let added = GitWorktreeTool
+            .execute(json!({"action": "add", "path": "wt-dir"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!added.is_error, "{}", added.content);
+        let removed = GitWorktreeTool
+            .execute(json!({"action": "remove", "path": "wt-dir"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!removed.is_error, "{}", removed.content);
     }
 
     #[tokio::test]

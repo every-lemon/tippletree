@@ -314,12 +314,10 @@ pub fn replace_capture(
             ));
         }
     }
+    ensure_disjoint(edits.iter().map(|edit| (edit.0, edit.1)), "captures")?;
     edits.sort_by(|left, right| right.0.cmp(&left.0));
     let mut updated = source.clone();
     for (start, end, rendered, _, _, _, _) in &edits {
-        if *start > updated.len() || *end > updated.len() || start > end {
-            continue;
-        }
         updated.replace_range(*start..*end, rendered);
     }
     if write && !edits.is_empty() {
@@ -344,6 +342,23 @@ pub fn replace_capture(
         "written": write && !edits.is_empty(),
         "changes": changes,
     }))
+}
+
+fn ensure_disjoint(
+    ranges: impl Iterator<Item = (usize, usize)>,
+    label: &str,
+) -> Result<(), String> {
+    let mut sorted: Vec<(usize, usize)> = ranges.collect();
+    sorted.sort();
+    for pair in sorted.windows(2) {
+        if pair[0].1 > pair[1].0 {
+            return Err(format!(
+                "overlapping {label}: byte ranges {}..{} and {}..{} cannot be edited together; narrow the query",
+                pair[0].0, pair[0].1, pair[1].0, pair[1].1
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn render_template(template: &str, captures: &[(String, String)]) -> String {
@@ -390,12 +405,10 @@ pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Resu
             }
         }
     }
+    ensure_disjoint(edits.iter().map(|edit| (edit.0, edit.1)), "identifiers")?;
     edits.sort_by(|left, right| right.0.cmp(&left.0));
     let mut updated = source.clone();
     for (start, end, _, _) in &edits {
-        if *start > updated.len() || *end > updated.len() || start > end {
-            continue;
-        }
         updated.replace_range(*start..*end, to);
     }
     if write && !edits.is_empty() {
@@ -453,6 +466,19 @@ mod tests {
         let updated = fs::read_to_string(&file).unwrap();
         assert!(updated.contains("function renamedFn()"));
         assert!(!updated.contains("oldName"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overlapping_captures_are_rejected_instead_of_silently_mangled() {
+        let dir = temp_dir("overlap");
+        let file = dir.join("lib.rs");
+        fs::write(&file, "fn alpha() {}\n").unwrap();
+        let query = "(function_item) @target (function_item name: (identifier) @target)";
+        let error =
+            replace_capture(&file, query, "target", "yyyyyyyyyyyyyyyyyyyy", false).unwrap_err();
+        assert!(error.contains("overlapping captures"), "{error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "fn alpha() {}\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

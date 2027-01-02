@@ -173,6 +173,11 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+fn set_header(headers: &mut BTreeMap<String, String>, name: &str, value: String) {
+    headers.retain(|key, _| !key.eq_ignore_ascii_case(name));
+    headers.insert(name.to_string(), value);
+}
+
 fn apply_auth(
     spec: &HttpRequestSpec,
     config: &Config,
@@ -187,13 +192,13 @@ fn apply_auth(
     let secret = resolve_secret(&auth.secret, config)?;
     match kind.as_str() {
         "bearer" => {
-            headers.insert("Authorization".to_string(), format!("Bearer {secret}"));
+            set_header(headers, "Authorization", format!("Bearer {secret}"));
             secrets.push(secret);
         }
         "basic" => {
             let username = auth.username.clone().unwrap_or_default();
             let token = basic_token(&username, &secret);
-            headers.insert("Authorization".to_string(), format!("Basic {token}"));
+            set_header(headers, "Authorization", format!("Basic {token}"));
             secrets.push(secret);
             secrets.push(token);
         }
@@ -203,7 +208,7 @@ fn apply_auth(
                 .clone()
                 .filter(|name| !name.trim().is_empty())
                 .ok_or_else(|| "auth kind `header` needs a header name".to_string())?;
-            headers.insert(name, secret.clone());
+            set_header(headers, name.trim(), secret.clone());
             secrets.push(secret);
         }
         other => {
@@ -253,7 +258,7 @@ pub fn check_redirect_target(policy: &WebPolicy, hops: usize, url: &str) -> Resu
 
 fn redirect_policy(
     policy: WebPolicy,
-    origin_host: String,
+    origin_url: String,
     guarded: bool,
 ) -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(move |attempt| {
@@ -262,10 +267,10 @@ fn redirect_policy(
             return attempt.error(message);
         }
         let target = attempt.url().as_str().to_string();
-        if guarded && !same_host(&origin_host, &target) {
-            let host = url_host(&target).unwrap_or_default();
+        if guarded && !same_origin(&origin_url, &target) {
+            let origin = origin_label(&target);
             return attempt.error(format!(
-                "refusing to follow a redirect to another host ({host}) with credentials attached"
+                "refusing to follow a redirect to another host ({origin}) with credentials attached"
             ));
         }
         attempt.follow()
@@ -290,12 +295,24 @@ pub fn url_host(url: &str) -> Option<String> {
     parsed.host_str().map(|host| host.to_ascii_lowercase())
 }
 
-pub fn same_host(left: &str, right: &str) -> bool {
-    let left = left.trim().to_ascii_lowercase();
-    let right = right.trim().to_ascii_lowercase();
-    match (url_host(&left), url_host(&right)) {
-        (Some(a), Some(b)) => a == b,
-        _ => left == right,
+fn origin_of(url: &str) -> Option<(String, u16)> {
+    let parsed = reqwest::Url::parse(url.trim()).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    Some((host, parsed.port_or_known_default().unwrap_or(0)))
+}
+
+fn origin_label(url: &str) -> String {
+    match origin_of(url) {
+        Some((host, port)) if port != 0 => format!("{host}:{port}"),
+        Some((host, _)) => host,
+        None => url.trim().to_string(),
+    }
+}
+
+pub fn same_origin(left: &str, right: &str) -> bool {
+    match (origin_of(left), origin_of(right)) {
+        (Some((host_a, port_a)), Some((host_b, port_b))) => host_a == host_b && port_a == port_b,
+        _ => left.trim().eq_ignore_ascii_case(right.trim()),
     }
 }
 
@@ -318,12 +335,12 @@ pub async fn send_with_policy(
         .unwrap_or(DEFAULT_MAX_BODY_BYTES)
         .clamp(256, MAX_MAX_BODY_BYTES);
     let follow = spec.follow_redirects.unwrap_or(false);
-    let origin_host = url_host(spec.url.trim()).unwrap_or_default();
-    let guarded = spec.auth.is_some();
+    let origin_url = spec.url.trim().to_string();
+    let guarded = spec.auth.is_some() || spec.headers.keys().any(|name| is_sensitive_header(name));
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout))
         .redirect(if follow {
-            redirect_policy(policy.clone(), origin_host, guarded)
+            redirect_policy(policy.clone(), origin_url, guarded)
         } else {
             reqwest::redirect::Policy::none()
         })
@@ -352,7 +369,7 @@ pub async fn send_with_policy(
         request = request.body(body.clone());
     }
 
-    let response = request.send().await.map_err(describe_request_error)?;
+    let mut response = request.send().await.map_err(describe_request_error)?;
     let status = response.status().as_u16();
     let final_url = response.url().to_string();
     let mut response_headers = BTreeMap::new();
@@ -367,12 +384,22 @@ pub async fn send_with_policy(
             response_headers.insert(key, redact_secrets(&text, &secrets));
         }
     }
-    let bytes = response
-        .bytes()
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|err| format!("cannot read response body: {err}"))?;
-    let truncated = bytes.len() > max_body;
-    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(max_body)]).to_string();
+        .map_err(|err| format!("cannot read response body: {err}"))?
+    {
+        if bytes.len() + chunk.len() > max_body {
+            let take = max_body.saturating_sub(bytes.len());
+            bytes.extend_from_slice(&chunk[..take]);
+            truncated = true;
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&bytes).to_string();
     let body = redact_secrets(&text, &secrets);
     redacted_headers.sort();
     redacted_headers.dedup();
@@ -488,6 +515,12 @@ impl SavedRequestLoader {
     }
 
     pub fn project_dir(&self) -> PathBuf {
+        for ancestor in self.cwd.ancestors() {
+            let candidate = ancestor.join(".tippletree").join("http-requests");
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
         self.cwd.join(".tippletree").join("http-requests")
     }
 
@@ -726,6 +759,82 @@ mod tests {
         port
     }
 
+    fn echo_head() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 8192];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let body = String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn auth_header_replaces_a_differently_cased_authorization_header() {
+        let port = echo_head();
+        std::env::set_var("TIPPLETREE_DUPLICATE_TOKEN", "fresh-token-value");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([(
+                "authorization".to_string(),
+                "Bearer stale-token".to_string(),
+            )]),
+            auth: Some(HttpAuth {
+                kind: "bearer".to_string(),
+                secret: "env:TIPPLETREE_DUPLICATE_TOKEN".to_string(),
+                username: None,
+                header: None,
+            }),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            response.body.matches("authorization:").count(),
+            1,
+            "{}",
+            response.body
+        );
+        assert!(response.body.contains("authorization: bearer ***"));
+        assert!(!response.body.contains("stale-token"));
+    }
+
+    #[tokio::test]
+    async fn custom_auth_header_replaces_a_differently_cased_header() {
+        let port = echo_head();
+        std::env::set_var("TIPPLETREE_CUSTOM_TOKEN", "custom-token-value");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([("x-api-key".to_string(), "stale-key".to_string())]),
+            auth: Some(HttpAuth {
+                kind: "header".to_string(),
+                secret: "env:TIPPLETREE_CUSTOM_TOKEN".to_string(),
+                username: None,
+                header: Some("X-API-Key".to_string()),
+            }),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            response.body.matches("x-api-key:").count(),
+            1,
+            "{}",
+            response.body
+        );
+        assert!(response.body.contains("x-api-key: ***"));
+        assert!(!response.body.contains("stale-key"));
+    }
+
     #[test]
     fn redirect_targets_are_checked_and_capped() {
         let policy = WebPolicy::default();
@@ -764,19 +873,78 @@ mod tests {
     }
 
     #[test]
-    fn host_comparison_ignores_port_and_scheme_but_not_host() {
-        assert!(same_host("http://127.0.0.1:8080/a", "https://127.0.0.1/b"));
-        assert!(same_host(
+    fn origin_comparison_checks_host_and_effective_port() {
+        assert!(same_origin(
             "https://Example.com/x",
             "https://example.com:443/y"
         ));
-        assert!(!same_host(
+        assert!(same_origin(
+            "http://example.com/a",
+            "http://example.com:80/b"
+        ));
+        assert!(!same_origin(
+            "http://127.0.0.1:8080/a",
+            "http://127.0.0.1:8081/b"
+        ));
+        assert!(!same_origin(
+            "http://127.0.0.1:8080/a",
+            "https://127.0.0.1/b"
+        ));
+        assert!(!same_origin("http://example.com", "https://example.com"));
+        assert!(!same_origin(
             "http://127.0.0.1:8080/a",
             "http://localhost:8080/b"
         ));
-        assert!(!same_host("https://example.com", "https://api.example.com"));
+        assert!(!same_origin(
+            "https://example.com",
+            "https://api.example.com"
+        ));
         assert_eq!(url_host("http://[::1]:9000/x").as_deref(), Some("[::1]"));
         assert_eq!(url_host("not a url"), None);
+    }
+
+    #[tokio::test]
+    async fn redirect_to_another_port_on_the_same_host_is_refused_with_credentials() {
+        let target_port = serve("final", "");
+        let policy = WebPolicy::new().allow_private(true);
+        let config = Config::default();
+        std::env::set_var("TIPPLETREE_ORIGIN_TOKEN", "origin-secret-value");
+        let port = redirect_to_other_host(format!("http://127.0.0.1:{target_port}/next"));
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/start"),
+            follow_redirects: Some(true),
+            auth: Some(HttpAuth {
+                kind: "bearer".to_string(),
+                secret: "env:TIPPLETREE_ORIGIN_TOKEN".to_string(),
+                username: None,
+                header: None,
+            }),
+            ..Default::default()
+        };
+        let error = send_with_policy(&spec, &config, &policy).await.unwrap_err();
+        assert!(error.contains("another host"), "{error}");
+        assert!(
+            error.contains(&format!("127.0.0.1:{target_port}")),
+            "{error}"
+        );
+        assert!(!error.contains("origin-secret-value"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn redirect_to_another_host_is_refused_for_header_credentials() {
+        let target_port = serve("final", "");
+        let policy = WebPolicy::new().allow_private(true);
+        let config = Config::default();
+        let port = redirect_to_other_host(format!("http://localhost:{target_port}/next"));
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/start"),
+            follow_redirects: Some(true),
+            headers: BTreeMap::from([("X-API-Key".to_string(), "header-secret-value".to_string())]),
+            ..Default::default()
+        };
+        let error = send_with_policy(&spec, &config, &policy).await.unwrap_err();
+        assert!(error.contains("another host"), "{error}");
+        assert!(!error.contains("header-secret-value"), "{error}");
     }
 
     fn redirect_to_other_host(target: String) -> u16 {
@@ -938,6 +1106,44 @@ mod tests {
         assert!(format_response(&response).contains("truncated to 256 bytes"));
     }
 
+    #[tokio::test]
+    async fn body_cap_stops_reading_before_the_whole_response_arrives() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000000\r\n\r\n";
+                if stream.write_all(head.as_bytes()).is_err() {
+                    return;
+                }
+                let chunk = vec![b'x'; 4096];
+                for _ in 0..64 {
+                    if stream.write_all(&chunk).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        });
+        let config = Config::default();
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            max_body_bytes: Some(1024),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let response = send(&spec, &config).await.unwrap();
+        let elapsed = started.elapsed();
+        assert!(response.truncated);
+        assert_eq!(response.body.len(), 1024);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the cap waited for the full body: {elapsed:?}"
+        );
+    }
+
     #[test]
     fn rejects_invalid_specs_and_unknown_secrets() {
         let config = Config::default();
@@ -1062,6 +1268,24 @@ mod tests {
         let overrides = BTreeMap::from([("id".to_string(), "9".to_string())]);
         let spec = resolve_saved_request(&report, "get_user", &overrides).unwrap();
         assert_eq!(spec.url, "https://api.example.test/users/9");
+    }
+
+    #[test]
+    fn loader_finds_project_requests_from_a_subdirectory() {
+        let home = temp_dir("nested-home");
+        let cwd = temp_dir("nested-cwd");
+        let project_dir = cwd.join(".tippletree").join("http-requests");
+        fs::create_dir_all(&project_dir).unwrap();
+        fs::write(
+            project_dir.join("api.toml"),
+            "[health]\nurl = \"https://api.example.test/health\"\n",
+        )
+        .unwrap();
+        let nested = cwd.join("src").join("deep");
+        fs::create_dir_all(&nested).unwrap();
+        let report = SavedRequestLoader::new(&home, &nested).load();
+        assert!(report.warnings.is_empty());
+        assert_eq!(report.names(), vec!["health"]);
     }
 
     #[test]

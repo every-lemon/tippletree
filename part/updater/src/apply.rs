@@ -205,6 +205,7 @@ pub fn replace_binary(
     if fs.exists(target) {
         let current = fs.read(target)?;
         fs.write(backup, &current)?;
+        fs.set_executable(backup)?;
     }
     let temp = temp_sibling(target);
     fs.write(&temp, &staged_bytes)?;
@@ -235,21 +236,23 @@ pub fn restore_backup(
     target: &Path,
     backup: &Path,
 ) -> Result<(), UpdateError> {
-    if fs.exists(backup) {
-        if let Err(err) = fs.rename(backup, target) {
-            if !fs.exists(target) {
-                return Err(err);
-            }
-            let old = old_sibling(target);
-            clear_old_sibling(fs, target);
-            fs.rename(target, &old)?;
-            if let Err(restore_err) = fs.rename(backup, target) {
-                let _ = fs.rename(&old, target);
-                return Err(restore_err);
-            }
-            let _ = fs.remove_file(&old);
-        }
+    if !fs.exists(backup) {
+        return Ok(());
     }
+    if let Err(err) = fs.rename(backup, target) {
+        if !fs.exists(target) {
+            return Err(err);
+        }
+        let old = old_sibling(target);
+        clear_old_sibling(fs, target);
+        fs.rename(target, &old)?;
+        if let Err(restore_err) = fs.rename(backup, target) {
+            let _ = fs.rename(&old, target);
+            return Err(restore_err);
+        }
+        let _ = fs.remove_file(&old);
+    }
+    fs.set_executable(target)?;
     Ok(())
 }
 
@@ -469,6 +472,29 @@ mod tests {
         fs.put(staged.to_path_buf(), b"new-binary");
         let _ = backup;
         fs
+    }
+
+    #[test]
+    fn replace_binary_marks_the_backup_executable() {
+        let target = PathBuf::from("/bin/tipple");
+        let staged = PathBuf::from("/state/updates/tipple.staged");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let fs = mem_fs(&target, &staged, &backup);
+        replace_binary(&fs, &target, &staged, &backup).unwrap();
+        assert_eq!(fs.get(&backup).unwrap(), b"old-binary");
+        assert!(fs.executable.borrow().contains(&backup));
+    }
+
+    #[test]
+    fn restore_backup_keeps_the_restored_binary_executable() {
+        let target = PathBuf::from("/bin/tipple");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let fs = MemoryFs::default();
+        fs.put(target.clone(), b"new-binary");
+        fs.put(backup.clone(), b"old-binary");
+        restore_backup(&fs, &target, &backup).unwrap();
+        assert_eq!(fs.get(&target).unwrap(), b"old-binary");
+        assert!(fs.executable.borrow().contains(&target));
     }
 
     #[test]

@@ -181,6 +181,9 @@ fn image_overlay_rects(state: &TuiState, area: Rect) -> Option<(Rect, Rect)> {
 }
 
 fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
+    if state.error_card.is_some() {
+        return;
+    }
     let Some(info) = &state.info else {
         return;
     };
@@ -621,7 +624,11 @@ fn message_lines(
                 };
                 lines.push(header);
                 if expanded {
-                    let body = wrap_maybe(text, width.saturating_sub(4).max(8), state.wrap);
+                    let body = wrap_maybe(
+                        text,
+                        width.saturating_sub(indent.chars().count() + 4).max(8),
+                        state.wrap,
+                    );
                     for text_line in body {
                         lines.push(Line::from(vec![
                             Span::raw(indent.clone()),
@@ -911,7 +918,11 @@ fn tool_lines(
                 }
                 crate::diagnostics::DiagnosticLineKind::Plain => Style::default().fg(theme.muted),
             };
-            for wrapped in wrap_maybe(&raw, width.saturating_sub(4).max(8), state.wrap) {
+            for wrapped in wrap_maybe(
+                &raw,
+                width.saturating_sub(indent.chars().count() + 4).max(8),
+                state.wrap,
+            ) {
                 out.push(Line::from(vec![
                     Span::raw(indent.to_string()),
                     Span::styled("  │ ", Style::default().fg(theme.muted)),
@@ -921,7 +932,11 @@ fn tool_lines(
         }
     } else if expanded && !call.output.is_empty() {
         for raw in call.output.lines() {
-            for wrapped in wrap_maybe(raw, width.saturating_sub(4).max(8), state.wrap) {
+            for wrapped in wrap_maybe(
+                raw,
+                width.saturating_sub(indent.chars().count() + 4).max(8),
+                state.wrap,
+            ) {
                 out.push(Line::from(vec![
                     Span::raw(indent.to_string()),
                     Span::styled("  │ ", Style::default().fg(theme.muted)),
@@ -2043,7 +2058,10 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     '@' => Style::default().fg(theme.accent),
                     _ => Style::default().fg(theme.foreground),
                 };
-                for (index, chunk) in wrap_text(&line.text, width.max(4)).into_iter().enumerate() {
+                for (index, chunk) in wrap_text(&line.text, width.saturating_sub(2).max(4))
+                    .into_iter()
+                    .enumerate()
+                {
                     if index == 0 {
                         lines.push(Line::from(Span::styled(
                             format!(" {}{chunk}", line.kind),
@@ -2237,8 +2255,9 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         '@' => Style::default().fg(theme.accent),
                         _ => Style::default().fg(theme.foreground),
                     };
-                    for (index, chunk) in
-                        wrap_text(&line.text, width.max(4)).into_iter().enumerate()
+                    for (index, chunk) in wrap_text(&line.text, width.saturating_sub(2).max(4))
+                        .into_iter()
+                        .enumerate()
                     {
                         if index == 0 {
                             lines.push(Line::from(Span::styled(
@@ -2917,6 +2936,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let item_rows = (height as usize).saturating_sub(5 + footer_rows);
     let width = area.width.saturating_sub(6).min(72);
+    let row_width = width.saturating_sub(2) as usize;
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
@@ -2981,15 +3001,18 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
                 None => result.session_id.clone(),
             };
             lines.push(Line::from(Span::styled(
-                format!(
-                    "{marker}{label}  turn #{}  {}",
-                    result.message_index + 1,
-                    format_timestamp(result.last_used)
+                truncate_display(
+                    &format!(
+                        "{marker}{label}  turn #{}  {}",
+                        result.message_index + 1,
+                        format_timestamp(result.last_used)
+                    ),
+                    row_width,
                 ),
                 style,
             )));
             lines.push(Line::from(Span::styled(
-                format!("    {}", result.snippet.trim()),
+                truncate_display(&format!("    {}", result.snippet.trim()), row_width),
                 Style::default().fg(theme.muted),
             )));
         }
@@ -3059,11 +3082,14 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             None => entry.id.clone(),
         };
         lines.push(Line::from(Span::styled(
-            format!(
-                "{marker}{pin}{label}  {} · {} msgs · {}",
-                entry.model,
-                entry.messages,
-                format_timestamp(entry.updated_at)
+            truncate_display(
+                &format!(
+                    "{marker}{pin}{label}  {} · {} msgs · {}",
+                    entry.model,
+                    entry.messages,
+                    format_timestamp(entry.updated_at)
+                ),
+                row_width,
             ),
             style,
         )));
@@ -3076,7 +3102,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         }
         if !meta.is_empty() {
             lines.push(Line::from(Span::styled(
-                format!("    {}", meta.join("  ")),
+                truncate_display(&format!("    {}", meta.join("  ")), row_width),
                 Style::default().fg(theme.muted),
             )));
         }
@@ -3745,18 +3771,56 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(88);
+    let hint_width = width.saturating_sub(4) as usize;
+    let hint_lines: Vec<Line> = if let Some(buffer) = &review.editing {
+        vec![
+            Line::from(Span::styled(
+                format!(
+                    "  Edit hunk {}/{} (Enter save · Esc cancel):",
+                    review.selected + 1,
+                    review.change.hunks.len()
+                ),
+                Style::default().fg(theme.accent),
+            )),
+            Line::from(Span::styled(
+                format!("  {buffer}"),
+                Style::default().fg(theme.foreground),
+            )),
+        ]
+    } else {
+        wrap_text(
+            "↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
+            hint_width,
+        )
+        .into_iter()
+        .map(|chunk| {
+            Line::from(Span::styled(
+                format!("  {chunk}"),
+                Style::default().fg(theme.muted),
+            ))
+        })
+        .collect()
+    };
+    let max_rows = 24usize.min(area.height.saturating_sub(2) as usize);
+    let reserved = hint_lines.len().min(max_rows);
+    let budget = max_rows.saturating_sub(reserved);
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::from(Span::styled(
-        format!("  {}", review.change.summary()),
-        Style::default()
-            .fg(theme.foreground)
-            .add_modifier(Modifier::BOLD),
-    )));
+    if budget > 0 {
+        lines.push(Line::from(Span::styled(
+            format!("  {}", review.change.summary()),
+            Style::default()
+                .fg(theme.foreground)
+                .add_modifier(Modifier::BOLD),
+        )));
+    }
     let hunk_count = review.change.hunks.len();
     let start = review.selected.saturating_sub(1);
     let mut shown = 0usize;
     for index in start..hunk_count {
         if shown >= 3 {
+            break;
+        }
+        if lines.len() >= budget {
             break;
         }
         let Some(hunk) = review.change.hunks.get(index) else {
@@ -3783,45 +3847,24 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             }),
         )));
         let max_lines = if index == review.selected { 10 } else { 2 };
-        for line in hunk.old_lines.iter().take(max_lines) {
+        let mut room = budget.saturating_sub(lines.len());
+        for line in hunk.old_lines.iter().take(max_lines.min(room)) {
             lines.push(Line::from(Span::styled(
                 format!("      -{line}"),
                 Style::default().fg(theme.error),
             )));
+            room -= 1;
         }
-        for line in hunk.new_lines.iter().take(max_lines) {
+        for line in hunk.new_lines.iter().take(max_lines.min(room)) {
             lines.push(Line::from(Span::styled(
                 format!("      +{line}"),
                 Style::default().fg(theme.success),
             )));
+            room -= 1;
         }
         shown += 1;
     }
-    if let Some(buffer) = &review.editing {
-        lines.push(Line::from(Span::styled(
-            format!(
-                "  Edit hunk {}/{} (Enter save · Esc cancel):",
-                review.selected + 1,
-                hunk_count
-            ),
-            Style::default().fg(theme.accent),
-        )));
-        lines.push(Line::from(Span::styled(
-            format!("  {buffer}"),
-            Style::default().fg(theme.foreground),
-        )));
-    } else {
-        let hint_width = width.saturating_sub(4) as usize;
-        for chunk in wrap_text(
-            "↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
-            hint_width,
-        ) {
-            lines.push(Line::from(Span::styled(
-                format!("  {chunk}"),
-                Style::default().fg(theme.muted),
-            )));
-        }
-    }
+    lines.extend(hint_lines);
     let height = (lines.len() as u16 + 2).clamp(6, 26).min(area.height);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
@@ -5164,6 +5207,32 @@ mod tests {
     }
 
     #[test]
+    fn expanded_tool_output_wraps_inside_the_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.wrap = true;
+        state.tools_expanded = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "bash".to_string(),
+            summary: "cargo test".to_string(),
+        }));
+        let output = "word ".repeat(40) + "TAILMARKER";
+        state.apply(Event::App(AppEvent::ToolCallProgress(output)));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        let text = render(&mut state, 80, 30);
+        let marker_lines: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("TAILMARKER"))
+            .collect();
+        assert!(!marker_lines.is_empty(), "tool output missing: {text}");
+        assert!(
+            marker_lines.iter().all(|line| !line.contains('…')),
+            "tool output truncated: {text}"
+        );
+    }
+
+    #[test]
     fn approval_prompt_states_deny_once() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::PermissionRequested {
@@ -5544,6 +5613,34 @@ mod tests {
         state.session_picker.as_mut().unwrap().confirm_delete = true;
         let text = render(&mut state, 120, 30);
         assert!(text.contains("Delete session abc?"));
+    }
+
+    #[test]
+    fn session_picker_truncates_long_session_titles() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![
+            crate::state::SessionEntry {
+                id: "abc".to_string(),
+                title: Some(
+                    "a very long session title that should not spill past the picker border "
+                        .repeat(3),
+                ),
+                model: "claude-sonnet".to_string(),
+                messages: 3,
+                updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
+            },
+        ])));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains('…'), "{text}");
+        assert!(text.contains("claude-sonnet"), "{text}");
     }
 
     #[test]
@@ -6400,6 +6497,29 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_diff_wraps_within_the_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.tab = SideTab::Diff;
+        state.diff = vec![DiffLine {
+            kind: '+',
+            text: "x".repeat(80),
+        }];
+        let text = render(&mut state, 100, 30);
+        let x_lines: Vec<&str> = text.lines().filter(|line| line.contains('x')).collect();
+        assert!(
+            x_lines.iter().all(|line| !line.contains('…')),
+            "diff row truncated: {text}"
+        );
+        let total: usize = x_lines
+            .iter()
+            .map(|line| line.chars().filter(|ch| *ch == 'x').count())
+            .sum();
+        assert_eq!(total, 80, "wrapped diff lost text: {text}");
+    }
+
+    #[test]
     fn sidebar_sessions_and_context_header_render() {
         let mut state = TuiState::new();
         state.had_user_message = true;
@@ -6441,6 +6561,23 @@ mod tests {
         }];
         let text = render(&mut state, 120, 30);
         assert_eq!(text.matches("tipple-demo.md").count(), 1);
+    }
+
+    #[test]
+    fn toast_does_not_cover_error_card() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.error_card = Some(crate::errors::classify_error(
+            "provider request failed: unauthorized",
+            Some("anthropic"),
+        ));
+        state.info = Some("copied 12 chars".to_string());
+        let text = render(&mut state, 100, 30);
+        assert!(!text.contains("copied 12 chars"), "{text}");
+        assert!(
+            text.contains("Authentication") || text.contains("auth"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -6848,5 +6985,38 @@ mod tests {
             text.contains("reject"),
             "review reject hint clipped: {text}"
         );
+    }
+
+    #[test]
+    fn review_overlay_keeps_hint_with_a_large_hunk() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.review = Some(crate::state::ReviewPrompt::new(
+            1,
+            tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: String::new(),
+                new_content: String::new(),
+                hunks: vec![
+                    tipple_tools::PendingHunk {
+                        old_start: 0,
+                        new_start: 0,
+                        old_lines: (0..12).map(|i| format!("old line {i}")).collect(),
+                        new_lines: (0..12).map(|i| format!("new line {i}")).collect(),
+                    },
+                    tipple_tools::PendingHunk {
+                        old_start: 20,
+                        new_start: 20,
+                        old_lines: (0..4).map(|i| format!("tail old {i}")).collect(),
+                        new_lines: (0..4).map(|i| format!("tail new {i}")).collect(),
+                    },
+                ],
+            },
+        ));
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("old line 0"), "diff body missing: {text}");
+        assert!(text.contains("Esc reject"), "review hint clipped: {text}");
     }
 }

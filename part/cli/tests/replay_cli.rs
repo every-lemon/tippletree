@@ -108,3 +108,44 @@ fn replay_cli_runs_committed_fixture_offline_and_deterministically() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn replay_cli_exits_nonzero_when_a_fixture_runs_out_of_responses() {
+    let root = temp_root();
+    if !command_available(&root, &["replay", "--help"]) {
+        eprintln!("skipping replay CLI test: `tipple replay` is not on main yet");
+        return;
+    }
+    let fixture = root.join("work").join("exhausted.json");
+    fs::write(
+        &fixture,
+        r#"{"version":1,"provider":"replay","model":"replay-model","prompt":"say something","responses":[],"tools":[]}"#,
+    )
+    .unwrap();
+    let fixture_arg = fixture.to_string_lossy().to_string();
+
+    let output = run_tipple(&root, &["replay", &fixture_arg]);
+    assert!(!output.status.success(), "stdout: {}", stdout(&output));
+    assert!(
+        stderr(&output).contains("replay stopped with an error"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(stderr(&output).contains("exhausted"), "{}", stderr(&output));
+
+    let json_output = run_tipple(&root, &["replay", &fixture_arg, "--json"]);
+    assert!(
+        !json_output.status.success(),
+        "stdout: {}",
+        stdout(&json_output)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout(&json_output)).expect("replay JSON");
+    assert!(parsed
+        .get("events")
+        .and_then(|value| value.as_array())
+        .map(|events| !events.is_empty())
+        .unwrap_or(false));
+
+    let _ = fs::remove_dir_all(&root);
+}

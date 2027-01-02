@@ -441,10 +441,12 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                 .get("name")
                 .and_then(Value::as_str)
                 .map(|value| value.to_string());
-            let tests = match suite.get("assertionResults").and_then(Value::as_array) {
-                Some(tests) => tests,
-                None => continue,
-            };
+            let empty: Vec<Value> = Vec::new();
+            let tests = suite
+                .get("assertionResults")
+                .and_then(Value::as_array)
+                .unwrap_or(&empty);
+            let mut suite_failed = false;
             for test in tests {
                 let name = test
                     .get("fullName")
@@ -456,6 +458,7 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                     "passed" => passed += 1,
                     "failed" => {
                         failed += 1;
+                        suite_failed = true;
                         let messages = test
                             .get("failureMessages")
                             .and_then(Value::as_array)
@@ -478,6 +481,26 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                     "pending" | "skipped" | "todo" | "disabled" => ignored += 1,
                     _ => {}
                 }
+            }
+            if !suite_failed && suite.get("status").and_then(Value::as_str) == Some("failed") {
+                failed += 1;
+                let messages = suite
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let (line_file, line) = extract_location(messages, true);
+                failures.push(TestFailure {
+                    name: file
+                        .clone()
+                        .unwrap_or_else(|| "unnamed test suite".to_string()),
+                    file: line_file.or_else(|| file.clone()),
+                    line,
+                    message: if messages.trim().is_empty() {
+                        "test suite failed to run".to_string()
+                    } else {
+                        clip(messages.trim(), 600)
+                    },
+                });
             }
         }
     }
@@ -881,6 +904,23 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .ends_with("app.test.ts"));
+    }
+
+    #[test]
+    fn parses_jest_suite_level_failures() {
+        let output = "{\"numTotalTests\":3,\"numPassedTests\":1,\"numFailedTests\":2,\"testResults\":[{\"name\":\"/work/web/src/ok.test.ts\",\"status\":\"passed\",\"assertionResults\":[{\"fullName\":\"ok passes\",\"status\":\"passed\"}]},{\"name\":\"/work/web/src/broken.test.ts\",\"status\":\"failed\",\"message\":\"Test suite failed to run\\n\\n  SyntaxError: Unexpected token (3:9) at /work/web/src/broken.test.ts:14:5\",\"assertionResults\":[]},{\"name\":\"/work/web/src/setup.test.ts\",\"status\":\"failed\",\"message\":\"\"}],\"numPendingTests\":0}";
+        let parsed = parse_js_json(output);
+        assert_eq!(parsed.passed, Some(1));
+        assert_eq!(parsed.failed, 2);
+        assert_eq!(parsed.failures.len(), 2);
+        assert_eq!(parsed.failures[0].name, "/work/web/src/broken.test.ts");
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("/work/web/src/broken.test.ts")
+        );
+        assert_eq!(parsed.failures[0].line, Some(14));
+        assert!(parsed.failures[0].message.contains("SyntaxError"));
+        assert_eq!(parsed.failures[1].message, "test suite failed to run");
     }
 
     #[test]

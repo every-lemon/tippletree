@@ -157,3 +157,70 @@ fn log_level_flag_writes_scrubbed_log_file() {
     assert!(doctor_out.contains("last crash: none"));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn crash_report_command_shows_and_lists_reports() {
+    let root = temp_root("command");
+    let logs = root.join("state").join("tippletree").join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tipple"))
+            .args(args)
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .output()
+            .expect("run tipple")
+    };
+
+    let empty = run(&["crash-report"]);
+    assert_eq!(empty.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("no crash report found"));
+
+    fs::write(
+        logs.join("crash-1000.log"),
+        "TippleTree crash report\nmessage: first crash\n",
+    )
+    .unwrap();
+    fs::write(
+        logs.join("crash-2000.log"),
+        "TippleTree crash report\nmessage: second crash\n",
+    )
+    .unwrap();
+
+    let show = run(&["crash-report"]);
+    assert_eq!(show.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&show.stdout);
+    assert!(stdout.contains("message: second crash"), "{stdout}");
+    assert!(!stdout.contains("message: first crash"));
+
+    let path = run(&["crash-report", "--path"]);
+    assert_eq!(path.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&path.stdout)
+        .trim()
+        .ends_with("crash-2000.log"));
+
+    let list = run(&["crash-report", "--list"]);
+    assert_eq!(list.status.code(), Some(0));
+    let listed: Vec<String> = String::from_utf8_lossy(&list.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(listed.len(), 2);
+    assert!(listed[0].ends_with("crash-2000.log"));
+    assert!(listed[1].ends_with("crash-1000.log"));
+
+    let json = run(&["crash-report", "--json"]);
+    assert_eq!(json.status.code(), Some(0));
+    let parsed: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&json.stdout)).unwrap();
+    assert!(parsed["path"]
+        .as_str()
+        .unwrap_or_default()
+        .ends_with("crash-2000.log"));
+    assert!(parsed["report"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("message: second crash"));
+    let _ = fs::remove_dir_all(&root);
+}

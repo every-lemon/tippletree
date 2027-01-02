@@ -447,14 +447,20 @@ pub struct ReplayOutcome {
     pub events: Vec<AgentEvent>,
     pub transcript: String,
     pub text: String,
+    pub stop_reason: StopReason,
 }
 
 impl ReplayOutcome {
+    pub fn failed(&self) -> bool {
+        self.stop_reason == StopReason::Unknown
+    }
+
     pub fn to_json(&self) -> Value {
         serde_json::json!({
             "text": self.text,
             "transcript": self.transcript,
             "events": self.events,
+            "stop_reason": format!("{:?}", self.stop_reason).to_lowercase(),
         })
     }
 }
@@ -477,6 +483,9 @@ pub fn transcript_text(events: &[AgentEvent]) -> String {
             AgentEvent::ToolOutput { content, .. } => {
                 out.push_str(content);
                 out.push('\n');
+            }
+            AgentEvent::Error { message } => {
+                out.push_str(&format!("error: {message}\n"));
             }
             _ => {}
         }
@@ -547,7 +556,7 @@ pub async fn replay_fixture(
     let agent = replay_loop(fixture, cwd, provider, tools);
     let (sink, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     let cancel = Cancellation::new();
-    let _ = agent
+    let outcome = agent
         .run(vec![tipple_provider::Message::user(prompt)], &sink, &cancel)
         .await;
     drop(sink);
@@ -561,6 +570,7 @@ pub async fn replay_fixture(
         events,
         transcript,
         text,
+        stop_reason: outcome.stop_reason,
     })
 }
 
@@ -645,6 +655,32 @@ mod tests {
         assert_eq!(stop_reason_key(&StopReason::Unknown), "unknown");
         assert_eq!(stop_reason_from_key("not-a-reason"), StopReason::Unknown);
         assert_eq!(stop_reason_from_key(""), StopReason::Unknown);
+    }
+
+    #[test]
+    fn transcript_text_reports_error_events() {
+        let events = vec![
+            AgentEvent::TextDelta {
+                text: "partial ".to_string(),
+            },
+            AgentEvent::Error {
+                message: "replay fixture exhausted: no recorded provider response remains"
+                    .to_string(),
+            },
+            AgentEvent::ToolOutput {
+                id: "call_1".to_string(),
+                name: "glob".to_string(),
+                content: "alpha.txt".to_string(),
+                is_error: false,
+                display: ToolDisplay::new(ToolKind::Glob, "glob"),
+            },
+        ];
+        let text = transcript_text(&events);
+        assert!(
+            text.starts_with("partial error: replay fixture exhausted"),
+            "{text}"
+        );
+        assert!(text.ends_with("alpha.txt\n"), "{text}");
     }
 
     #[test]

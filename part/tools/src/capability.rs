@@ -105,4 +105,84 @@ mod tests {
         assert!(!unknown.supports_tools);
         assert!(!unknown.supports_images);
     }
+
+    #[test]
+    fn trims_and_lowercases_the_provider_while_probing() {
+        let report = probe_capabilities("  Anthropic  ", "  claude-sonnet-4-5  ");
+        assert_eq!(report.provider, "anthropic");
+        assert_eq!(report.model, "claude-sonnet-4-5");
+        assert!(report.supports_tools);
+    }
+
+    #[test]
+    fn recognizes_every_tool_capable_provider_and_rejects_the_rest() {
+        for provider in [
+            "anthropic",
+            "openai",
+            "openrouter",
+            "groq",
+            "deepseek",
+            "xai",
+            "mistral",
+            "together",
+            "gemini",
+            "azure",
+            "ollama",
+            "bedrock",
+            "copilot",
+            "vertex",
+            "OPENAI",
+            "  Gemini  ",
+        ] {
+            assert!(supports_tools(provider), "{provider}");
+        }
+        for provider in ["", "unknown-provider", "anthropic-proxy", "open ai"] {
+            assert!(!supports_tools(provider), "{provider}");
+        }
+    }
+
+    #[test]
+    fn formats_unknown_capabilities_without_inventing_pricing() {
+        let report = CapabilityReport {
+            provider: "custom".to_string(),
+            model: "mystery".to_string(),
+            context_window: 0,
+            max_output_tokens: None,
+            supports_tools: false,
+            supports_images: false,
+            input_cost_per_million: None,
+            output_cost_per_million: None,
+        };
+        let text = format_capabilities(&report);
+        assert!(text.contains("context window: unknown"), "{text}");
+        assert!(text.contains("max output tokens: unknown"), "{text}");
+        assert!(text.contains("tool calling: no"), "{text}");
+        assert!(text.contains("image input: no"), "{text}");
+        assert!(!text.contains("pricing:"), "{text}");
+    }
+
+    #[test]
+    fn formats_pricing_only_when_both_rates_are_known() {
+        let priced = CapabilityReport {
+            provider: "anthropic".to_string(),
+            model: "claude-sonnet-4-5".to_string(),
+            context_window: 200_000,
+            max_output_tokens: Some(64_000),
+            supports_tools: true,
+            supports_images: true,
+            input_cost_per_million: Some(3.0),
+            output_cost_per_million: Some(15.0),
+        };
+        let text = format_capabilities(&priced);
+        assert!(
+            text.contains("pricing: $3.00/M input · $15.00/M output"),
+            "{text}"
+        );
+        assert!(text.contains("context window: 200000 tokens"), "{text}");
+        let half_priced = CapabilityReport {
+            output_cost_per_million: None,
+            ..priced
+        };
+        assert!(!format_capabilities(&half_priced).contains("pricing:"));
+    }
 }

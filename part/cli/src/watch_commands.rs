@@ -155,7 +155,11 @@ fn failure_excerpt(output: &str) -> String {
 fn run_fix_command(cwd: &Path, fix: &str, timeout_secs: u64) -> Result<String, String> {
     let outcome = run_shell(cwd, fix, timeout_secs);
     if outcome.success {
-        return Ok(format!("fix command `{fix}` succeeded"));
+        let output = failure_excerpt(&outcome.output);
+        if output.trim().is_empty() {
+            return Ok(format!("fix command `{fix}` succeeded"));
+        }
+        return Ok(format!("fix command `{fix}` succeeded\n{output}"));
     }
     let detail = outcome
         .output
@@ -231,6 +235,13 @@ pub fn watch_command(args: WatchArgs) -> Output {
         let outcome = run_shell(&cwd, &command, timeout_secs);
         if outcome.success {
             transcript.push_str(&format!("watch: green after {attempt} attempt(s)\n"));
+            if args.notify {
+                transcript.push_str(&crate::notify::push_notification(
+                    "TippleTree watch",
+                    &format!("green after {attempt} attempt(s): {command}"),
+                    true,
+                ));
+            }
             return Output::ok(transcript);
         }
         let excerpt = failure_excerpt(&outcome.output);
@@ -249,6 +260,13 @@ pub fn watch_command(args: WatchArgs) -> Output {
             if !excerpt.trim().is_empty() && previous == &excerpt {
                 transcript
                     .push_str("watch: failure output unchanged after the last fix; stopping\n");
+                if args.notify {
+                    transcript.push_str(&crate::notify::push_notification(
+                        "TippleTree watch",
+                        &format!("still failing after {attempt} attempt(s): {command}"),
+                        true,
+                    ));
+                }
                 return Output {
                     stdout: transcript,
                     stderr: String::new(),
@@ -272,6 +290,13 @@ pub fn watch_command(args: WatchArgs) -> Output {
             Err(message) => {
                 transcript.push_str(&format!("watch: fix: {message}\n"));
                 if args.fix.is_some() || args.no_agent {
+                    if args.notify {
+                        transcript.push_str(&crate::notify::push_notification(
+                            "TippleTree watch",
+                            &format!("fix failed after {attempt} attempt(s): {command}"),
+                            true,
+                        ));
+                    }
                     return Output {
                         stdout: transcript,
                         stderr: String::new(),
@@ -284,6 +309,13 @@ pub fn watch_command(args: WatchArgs) -> Output {
     transcript.push_str(&format!(
         "watch: still failing after {max_attempts} attempt(s)\n"
     ));
+    if args.notify {
+        transcript.push_str(&crate::notify::push_notification(
+            "TippleTree watch",
+            &format!("still failing after {max_attempts} attempt(s): {command}"),
+            true,
+        ));
+    }
     Output {
         stdout: transcript,
         stderr: String::new(),
@@ -308,6 +340,7 @@ pub(crate) struct RerunOptions {
     pub poll_ms: u64,
     pub max_runs: usize,
     pub clear: bool,
+    pub notify: bool,
 }
 
 fn collect_tree(
@@ -396,10 +429,13 @@ pub(crate) fn rerun_watch(
         }
         let first = changed_paths(&snapshot, &current);
         let mut stable = current;
+        let window = debounce.saturating_mul(10).max(Duration::from_millis(200));
+        let coalescing = Instant::now();
         loop {
             std::thread::sleep(debounce);
             let again = snapshot_tree(&options.root);
-            if again == stable {
+            if again == stable || coalescing.elapsed() >= window {
+                stable = again;
                 break;
             }
             stable = again;
@@ -429,6 +465,13 @@ pub(crate) fn rerun_watch(
             }
         };
         emit(&format!("watch: run {runs} {status} in {elapsed}ms"));
+        if options.notify {
+            emit(&crate::notify::push_notification(
+                "TippleTree watch",
+                &format!("run {runs} {status} in {elapsed}ms: {}", options.command),
+                true,
+            ));
+        }
         let tail = failure_excerpt(&outcome.output);
         if !tail.trim().is_empty() {
             emit(&tail);
@@ -449,6 +492,7 @@ fn rerun_watch_command(args: &WatchArgs, command: &str) -> Output {
         poll_ms: args.poll_ms,
         max_runs: args.max_runs,
         clear: args.clear,
+        notify: args.notify,
     };
     let mut lines: Vec<String> = Vec::new();
     let mut run = |command: &str| run_shell(&cwd, command, args.timeout_secs.max(1));
@@ -500,6 +544,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 0,
             clear: false,
+            notify: false,
         };
         let output = watch_command(args);
         assert_eq!(output.code, 2);
@@ -601,6 +646,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 1,
             clear: false,
+            notify: false,
         };
         let (runs, green) =
             rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
@@ -654,6 +700,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 2,
             clear: false,
+            notify: false,
         };
         let (runs, _green) =
             rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
@@ -673,6 +720,54 @@ mod tests {
             !changes[1].contains("build-output.txt"),
             "the command's own output retriggered a run: {lines:?}"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rerun_watch_runs_after_the_debounce_window_while_files_keep_changing() {
+        let root = temp_root("debounce-window");
+        fs::write(root.join("a.txt"), "0").unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer_stop = stop.clone();
+        let writer_root = root.clone();
+        let writer = std::thread::spawn(move || {
+            let mut index = 1usize;
+            while !writer_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                fs::write(writer_root.join("noisy.log"), format!("write {index}")).unwrap();
+                index += 1;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let watch_root = root.clone();
+        let watcher = std::thread::spawn(move || {
+            let mut run = |_command: &str| CommandOutcome {
+                success: true,
+                code: Some(0),
+                output: String::new(),
+                timed_out: false,
+            };
+            let options = RerunOptions {
+                command: "cargo test".to_string(),
+                root: watch_root,
+                debounce_ms: 25,
+                poll_ms: 10,
+                max_runs: 1,
+                clear: false,
+                notify: false,
+            };
+            let result = rerun_watch(&options, &mut run, &mut |_line| {});
+            let _ = sender.send(result);
+        });
+        let result = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the watch never ran while the tree kept changing");
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        watcher.join().unwrap();
+        writer.join().unwrap();
+        let (runs, green) = result.expect("rerun watch");
+        assert_eq!(runs, 1);
+        assert!(green);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -699,6 +794,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 1,
             clear: true,
+            notify: false,
         };
         let (_runs, green) =
             rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
@@ -747,6 +843,7 @@ mod tests {
             poll_ms: 10,
             max_runs: 1,
             clear: false,
+            notify: false,
         };
         let (runs, green) =
             rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))

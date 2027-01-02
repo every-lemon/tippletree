@@ -255,9 +255,11 @@ async fn run_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut command);
     let child = command
         .spawn()
         .map_err(|err| ContainerError::Io(err.to_string()))?;
+    let pid = child.id();
     match tokio::time::timeout(
         Duration::from_millis(timeout_ms.max(100)),
         child.wait_with_output(),
@@ -271,12 +273,17 @@ async fn run_command(
             timed_out: false,
         }),
         Ok(Err(err)) => Err(ContainerError::Io(err.to_string())),
-        Err(_) => Ok(ContainerRun {
-            container: label.to_string(),
-            output: format!("command timed out after {timeout_ms} ms in container {label}"),
-            exit_code: 124,
-            timed_out: true,
-        }),
+        Err(_) => {
+            if let Some(pid) = pid {
+                tipple_sandbox::kill_process_group(pid);
+            }
+            Ok(ContainerRun {
+                container: label.to_string(),
+                output: format!("command timed out after {timeout_ms} ms in container {label}"),
+                exit_code: 124,
+                timed_out: true,
+            })
+        }
     }
 }
 
@@ -577,6 +584,55 @@ mod tests {
             fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         }
         (script, log)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timed_out_command_kills_child_processes() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("timeout-children");
+        let pid_file = root.join("child.pid");
+        let script = root.join("docker");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nsleep 30\n",
+                pid_file.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let program = script.display().to_string();
+        let run = run_command(
+            &program,
+            &["exec".to_string()],
+            &root,
+            300,
+            "fake-container",
+        )
+        .await
+        .unwrap();
+        assert!(run.timed_out);
+        let pid: i32 = fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut alive = true;
+        for _ in 0..50 {
+            let status = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("kill -0 {pid} 2>/dev/null"))
+                .status()
+                .unwrap();
+            if !status.success() {
+                alive = false;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive, "child process {pid} survived the timeout");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

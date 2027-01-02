@@ -4,6 +4,44 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+- Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
+- A model-supplied `command` override passed to `lint`, `coverage`,
+  `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
+  command: `[policy]` `exec` rules and safe mode's network and install denial
+  apply to it, so those tools can no longer run an arbitrary command past the
+  approval gate.
+
+- Dashboard HTML escapes everything it renders from a report: a dependency
+  lockfile path or a coverage tool name containing `<`, `>` or `&` is written
+  as escaped text instead of markup, so a repository path can no longer inject
+  HTML into `tipple dashboard serve` or `tipple health --html`.
+The tool-call audit log is now hash-chained: each entry carries the previous
+entry's hash and its own SHA-256 over the entry fields, so a rewritten or
+deleted line is detected. `tipple audit-log` reports the first broken line and
+marks the chain broken in its `--json` output; `--verify` checks the chain and
+exits non-zero when it is broken, and `--export <path>` writes the chained log
+as JSONL (`-` for stdout). Entries written before the chain existed are read as
+legacy records.
+
+A model-supplied `command` override passed to `lint`, `coverage`,
+`dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
+command: `[policy]` `exec` rules and safe mode's network and install denial
+apply to it, so those tools can no longer run an arbitrary command past the
+approval gate.
+- `tipple dashboard serve` gained an editor action: `POST /api/actions/report`
+  renders the dashboard HTML and writes it to `dashboard-report.html` in the
+  workspace folder (or the served directory), answering the written path and
+  byte count; viewers get 403 `requires editor` and the page only shows the
+  Export button when `/api/whoami` reports `can_act`.
+- Knowledge store writes are locked and atomic: `KnowledgeStore::add`,
+  `remove`, and `ingest_docs` take a per-file lock and replace `knowledge.json`
+  through a temp-file rename, so concurrent writers no longer drop entries and
+  a reader never sees a half-written file.
+- Memory writes keep hand-written content: lines in `memory.md` that are not
+  `- ` bullets (headings, notes) are preserved on the next add or remove
+  instead of being dropped by the rewrite.
+- Patch policy rules no longer skip an `ask` decision when a patch touches one allowed path and one path with an `ask` rule; the tool now requires confirmation as expected.
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved
   per request (`/api/whoami` reports user, role and whether they can act),
@@ -11,7 +49,7 @@ First release of TippleTree, a terminal coding agent.
   refused with 403 `requires editor` for viewers while editors and owners
   pass; non-members are refused with 403 and workspaces without
   `members.toml` keep the owner-level local behaviour.
-- Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
+- Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket. It runs the same mock engine as `tipple http mock`; `[[route]]` and `[[routes]]` tables both work.
 - `tipple audit-log` reads the log as bytes line by line: a malformed or non-UTF-8 line is skipped on its own instead of making the whole audit log look empty.
 - Policy presets no longer overwrite an explicit `[tools] default`: a
   `strict` preset leaves a user-set `allow` or `deny` default intact, and a
@@ -22,11 +60,6 @@ First release of TippleTree, a terminal coding agent.
   redirect from the requested host to another host now fails with the target
   host named instead of forwarding the bearer token, basic credential, or auth
   header; anonymous requests still follow up to five hops.
-- A model-supplied `command` override passed to `lint`, `coverage`,
-  `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
-  command: `[policy]` `exec` rules and safe mode's network and install denial
-  apply to it, so those tools can no longer run an arbitrary command past the
-  approval gate.
 
 - Layered policy documents: an org policy file, a project `.tippletree/policy.toml`, and the user's `[policy]` now merge as one policy set with org < project < user precedence, where a stronger layer overrides a rule with the same name (or action and pattern) and scalar settings take the strongest layer that sets them.
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
@@ -80,7 +113,28 @@ First release of TippleTree, a terminal coding agent.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- HTTP auth headers replace case-variant duplicates: when a request sets both a
+  header in `headers` and `auth` for the same name with different casing (for
+  example `authorization` plus bearer auth, or `x-api-key` plus header auth),
+  the auth value replaces the header instead of sending two of them.
+- Saved HTTP requests are found from subdirectories: the project directory
+  `.tippletree/http-requests/` is now located by walking up from the working
+  directory, so `tipple http list|show|run` and the `http_request` tool see
+  requests defined at the repository root from anywhere in the tree.
+- HTTP redirect guard now compares origins, not just host names: a credentialed
+  request refuses redirects to another port or scheme on the same host
+  (default ports normalised, so `https://example.test:443` and
+  `https://example.test` match), and credentials sent as `Authorization`,
+  `Cookie`, `Proxy-Authorization`, `X-API-Key`, or `API-Key` headers are guarded
+  the same way `auth` already was.
+- Mock route validation: `tipple http mock` and `MockRouteTable::parse` now
+  reject an empty route path, a path without a leading `/`, a path containing a
+  query string, or an invalid glob pattern instead of accepting a route that can
+  never match a request.
 
+- Crash report log tail is read bounded: the panic hook seeks to the last 8 KB of the log file instead of reading the whole file into memory, so a large log (for example a `[general] log_file` pointing at a multi-gigabyte file) can no longer stall or exhaust memory while a crash report is being written.
+- Crash report retention: writing a new panic report prunes older `crash-*.log` files so only the newest 20 are kept; `tipple crash-report --list` shows the newest first.
+- `tipple crash-report`: prints the last panic report written under `<state dir>/logs/crash-*.log`, with `--path` for just the file path, `--list [--limit N]` for recent reports newest first, and `--json` for the report with its path and size; it exits 1 with `no crash report found` when there is none.
 - Crash reports carry a redacted backtrace: the panic hook captures a backtrace into the `crash-<timestamp>.log` report, and the report is scrubbed before writing — known provider keys and `Bearer` tokens, `ghp_`/`sk-`/`AKIA`/`xoxb-`-shaped tokens, `NAME=value` environment assignments (value replaced with `[REDACTED]`), and absolute paths outside the current workspace (replaced with `[path]`), including the message printed on stderr.
 - Background job restart recovery: a job record keeps the wrapper's process start time (`/proc/<pid>/stat` on Linux), so after a restart a recycled pid is no longer mistaken for the job — `tipple jobs list` and `get` reconcile it to `lost` instead of reporting it `running` forever; records without the field keep the old pid-only check.
 - Usage ledger appends are crash-safe: `UsageLedger::record` starts the file on a fresh line when a crash left a partial trailing record, so the new usage entry parses instead of being glued to the broken line and dropped, and malformed or partial lines are still skipped when reading.
@@ -108,6 +162,10 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Container sandbox command timeouts kill the whole process group: docker build/run/exec commands are isolated in their own process group and a timed-out command kills that group, so child processes spawned by a timed-out container command no longer survive the timeout.
+- Session files migrate on open: loading a session written before the schema `version` field (or at an older version) rewrites its header to the current version atomically, keeping every message and event line; if the file cannot be rewritten the session still loads.
+- Persistent shell `cwd` overrides fail cleanly: a `cwd` that does not exist now exits with status 2 and skips the command instead of warning and running it in the previous directory, and the session stays usable afterward.
+- Session file schema version: the session header line now records a `version` (current 2), and files written before the field existed load as version 1, exposed as `SessionState.schema_version`; documented in docs/configuration.md.
 - `grep` with an explicit file `path` now reports the file relative to the working directory and applies the `glob` filter to it, so `path: "src/main.rs", glob: "*.rs"` matches as expected instead of comparing the filter against an absolute path.
 - Anthropic export keeps thinking signatures: `tipple sessions export --format anthropic` now writes the `signature` of each thinking block, so re-importing the export restores the block the Anthropic API expects instead of a signature-less copy.
 - `grep` and `glob` honor the workspace `.gitignore`: ignored files and directories are skipped, with `!` negation rules re-including earlier matches, so search tools no longer return build output and generated directories outside the fixed skip list.
@@ -583,6 +641,10 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
+- Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.
+- Session picker rows truncate long session titles and metadata with an ellipsis inside the overlay border instead of overflowing or clipping.
+- Up/Down composer cursor movement across multi-line input now targets display columns, so wide glyphs land on the matching visual column.
 - Composer history recall preserves and restores the in-progress draft when navigating back past the newest history entry.
 - Starting a new user turn clears the transient toast/notification banner so an old status message no longer outlives its turn.
 - Long lines inside transcript code blocks now wrap within the transcript width (accounting for wide glyphs and the code gutter) instead of clipping at the right edge.
@@ -671,6 +733,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Multi-repo workspace manifest: `.tippletree/repos.toml` lists the repositories of one workspace (`[[repo]]` with a unique `name`, a `path` relative to the workspace root, an optional `branch`, and an optional `role`) plus `[workspace]` defaults (`name`, `base`, `branch`); `tipple multi --list [--manifest <file>] [--json]` resolves each entry, reports the configured branch, the checkout's actual branch from `.git/HEAD`, and marks missing directories, and the loader rejects empty, duplicate, or invalid manifests with the manifest path in the error.
 - Windows build: the eval process-group test and its `/proc` liveness helper in `part/cli/src/eval_commands.rs` are gated with `#[cfg(unix)]`, so the test that spawns `bash` no longer runs (and fails) on Windows now that the command builders compile there.
 - Docs truth sweep for the tooling guides: `docs/packages.md`, `docs/testing.md`, `docs/fix-build.md`, `docs/runtimes.md`, and `docs/bootstrap.md` were checked line by line against `part/tools/src/{packages,test_runner,fix_loop,runtimes,bootstrap}.rs` and matched (constants, option names, detection markers, error strings, default permissions); `docs/smoke.md` was missing the `tipple completions <shell>` step that `scripts/smoke.sh` runs for bash, zsh, fish, powershell, and elvish, and now lists it.
 - Tool argument validation: every tool call is checked against the tool's JSON schema before permissions are resolved or the tool runs, rejecting missing required arguments, wrong types, values outside an enum, unknown arguments, strings over 1 MiB, and over-deep nesting with an `invalid arguments for <tool>` error; covered by a table-driven test over every built-in tool in `part/tools/tests/input_validation.rs`.

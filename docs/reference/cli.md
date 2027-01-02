@@ -1339,6 +1339,16 @@ Search the plugin marketplace index
 | `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
 | `--json` | Print the matching entries as JSON |  |
 
+### `tipple plugins verify`
+
+Verify marketplace index signatures
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
+| `--public-key <PUBLIC_KEY>` | Ed25519 public key in hex (overrides [marketplace] public_key) |  |
+| `--json` | Print the verification result as JSON |  |
+
 ### `tipple plugins update`
 
 Update installed plugins from the marketplace index
@@ -1649,6 +1659,8 @@ Read the tool-call audit log
 | `--tail <TAIL>` | Maximum entries to show | `20` |
 | `--json` | Emit raw entries as JSON |  |
 | `--tool <TOOL>` | Only show entries for one tool |  |
+| `--verify` | Check the hash chain and report broken records |  |
+| `--export <EXPORT>` | Write the chained log as JSONL to a file, or - for stdout |  |
 
 ## `tipple watch`
 
@@ -1666,6 +1678,7 @@ Re-run a failing command and auto-fix until it passes
 | `--poll-ms <POLL_MS>` | Filesystem poll interval in milliseconds | `250` |
 | `--max-runs <MAX_RUNS>` | Stop after this many runs (0 = unlimited) | `0` |
 | `--clear` | Clear the screen before each run |  |
+| `--notify` | Send a terminal notification when a run or the watch finishes |  |
 
 ## `tipple swarm`
 
@@ -1785,6 +1798,17 @@ Map a stack trace or CI log back to source files and likely culprits
 | `--context <CONTEXT>` | Lines of source context around each frame | `3` |
 | `--top <TOP>` | Maximum culprits to rank | `3` |
 | `--json` | Emit the report as JSON |  |
+
+## `tipple crash-report`
+
+Show, locate, or list the local crash reports written on panic
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--path` | Print the path of the last crash report instead of its contents |  |
+| `--list` | List recent crash reports newest first instead of printing one |  |
+| `--limit <LIMIT>` | How many reports --list shows | `5` |
+| `--json` | Emit the report or the listing as JSON |  |
 
 ## `tipple safeguard`
 
@@ -2416,6 +2440,8 @@ Run one prompt across several repositories with linked pull requests
 | `--repo <REPOS>` | Repository directory (repeatable; defaults to [multi_repo] repos) |  |
 | `--no-pr` | Do not open pull requests after each run |  |
 | `--json` | Emit the summary as JSON |  |
+| `--list` | List the repositories in the workspace manifest without running a prompt |  |
+| `--manifest <FILE>` | Repository manifest (defaults to .tippletree/repos.toml in the workspace) |  |
 
 ## `tipple completions`
 

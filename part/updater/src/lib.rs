@@ -161,6 +161,7 @@ pub async fn prepare_update_for_channel<C: ReleaseClient + ?Sized + Sync>(
     let release = client
         .latest_release_for(channel)
         .await?
+        .filter(|release| channel.accepts(release))
         .ok_or_else(|| UpdateError::MissingAsset(format!("no {channel} release published")))?;
     let candidate = match evaluate_release(&release, current_version)? {
         Some(candidate) => candidate,
@@ -337,6 +338,52 @@ mod tests {
         ))
         .unwrap();
         assert!(matches!(beta, PrepareOutcome::Available(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct UnfilteredClient {
+        release: Release,
+    }
+
+    #[async_trait::async_trait]
+    impl ReleaseClient for UnfilteredClient {
+        async fn latest_release(&self) -> Result<Release, UpdateError> {
+            Ok(self.release.clone())
+        }
+
+        async fn latest_release_for(
+            &self,
+            _channel: UpdateChannel,
+        ) -> Result<Option<Release>, UpdateError> {
+            Ok(Some(self.release.clone()))
+        }
+
+        async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
+            Err(UpdateError::Network(format!("unexpected download {url}")))
+        }
+    }
+
+    #[test]
+    fn stable_channel_rejects_a_prerelease_the_client_returns() {
+        let client = UnfilteredClient {
+            release: release_fixture("v0.9.0-rc.1"),
+        };
+        let mut out: Vec<u8> = Vec::new();
+        let dir = temp_dir("stable-guard");
+        let error = block_on(prepare_update_for_channel(
+            &client,
+            "0.0.1",
+            UpdateChannel::Stable,
+            true,
+            Path::new("/bin/tipple"),
+            &dir,
+            &mut out,
+        ))
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("no stable release published"),
+            "{error}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

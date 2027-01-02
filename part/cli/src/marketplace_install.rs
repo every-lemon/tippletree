@@ -283,7 +283,7 @@ pub async fn marketplace_install(
     force: bool,
     json: bool,
 ) -> Output {
-    let entry = match crate::marketplace_commands::configured_index(index).await {
+    let entry = match crate::marketplace_commands::configured_index_verified(index, None).await {
         Ok(index) => match find_entry(&index, name) {
             Some(entry) => entry.clone(),
             None => {
@@ -415,6 +415,7 @@ mod tests {
             source: source.to_string(),
             sha256: sha256.to_string(),
             tags: vec!["rust".to_string()],
+            signature: None,
         }
     }
 
@@ -564,6 +565,7 @@ mod tests {
             version: 1,
             updated: "2027-01-02".to_string(),
             plugins: vec![entry],
+            signature: None,
         };
 
         let same = update_plugin(&config_dir, &index_with(first.clone()), "rust-review").await;
@@ -588,6 +590,7 @@ mod tests {
                 version: 1,
                 updated: String::new(),
                 plugins: vec![sample_entry("other", "1.0.0", "x", &hash)],
+                signature: None,
             },
             "rust-review",
         )
@@ -812,7 +815,7 @@ pub fn format_update_outcomes(outcomes: &[UpdateOutcome]) -> String {
 }
 
 pub async fn marketplace_update(name: Option<&str>, index: Option<&str>, json: bool) -> Output {
-    let index = match crate::marketplace_commands::configured_index(index).await {
+    let index = match crate::marketplace_commands::configured_index_verified(index, None).await {
         Ok(index) => index,
         Err(err) => return Output::error(format!("tipple plugins: {err}")),
     };

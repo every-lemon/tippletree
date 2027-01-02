@@ -566,6 +566,7 @@ mod tests {
         };
         let theme = theme_by_name("dark");
         let state = SessionState {
+            schema_version: tipple_session::SESSION_SCHEMA_VERSION,
             id: "abc".to_string(),
             created_at: 1,
             updated_at: 2,

@@ -17,7 +17,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_CONFIG_HOME/tippletree/profiles/<name>.toml` | named config profiles (TOML overlays merged onto `config.toml`) |
 | `$XDG_CONFIG_HOME/tippletree/secrets.toml` | fallback secret store for API keys (mode `0600`, used when no OS keychain is available) |
 | `.tippletree/profile` in the workspace | the profile selected for that project (one profile name per file) |
-| `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts |
+| `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts: a JSONL header line carrying the schema `version` (current 2; a header without the field reads as version 1; opening an older file rewrites its header to the current version in place, and a read-only file still loads) followed by message, usage, and custom event lines |
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |
 | `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
@@ -32,7 +32,8 @@ every section has defaults, so an empty file behaves like no file at all.
 Writes to a `memory.md` file are serialized with a `memory.md.lock` sidecar
 (reclaimed when a lock is older than 30 seconds) and land through a temp-file
 rename, so two processes adding facts at once keep both entries and a reader
-never sees a half-written file.
+never sees a half-written file. Lines the store does not parse as `- ` entries (headings, plain
+notes) are kept above the entry list on every write.
 | `$XDG_CONFIG_HOME/tippletree/knowledge.json` | global knowledge entries |
 | `.tippletree/knowledge.json` in the workspace | project knowledge entries and ingested doc chunks |
 | `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
@@ -450,7 +451,8 @@ platform, a backtrace, and the tail of the log is written to
 printed. The report is redacted before it is written: known secrets and
 `Bearer` tokens, credential-shaped tokens (`ghp_`, `sk-`, `AKIA`, `xoxb-`),
 `NAME=value` environment assignments, and absolute paths outside the
-workspace never reach the file. The TUI restores the terminal through its existing cleanup path.
+workspace never reach the file. The newest 20 reports are kept and older
+files under `logs/` are pruned when a new report is written. The TUI restores the terminal through its existing cleanup path.
 `tipple doctor` lists the log directory and the most recent crash file when
 one exists.
 
