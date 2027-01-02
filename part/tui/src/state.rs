@@ -3694,9 +3694,11 @@ impl TuiState {
                 self.skills = skills;
                 if self.skills.is_empty() {
                     self.skill_picker = None;
-                } else if let Some(picker) = self.skill_picker.as_mut() {
+                } else {
                     let max = self.filtered_skills().len().saturating_sub(1);
-                    picker.selected = picker.selected.min(max);
+                    if let Some(picker) = self.skill_picker.as_mut() {
+                        picker.selected = picker.selected.min(max);
+                    }
                 }
             }
             AppEvent::SessionSearchResults(results) => {
