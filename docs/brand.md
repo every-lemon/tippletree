@@ -70,9 +70,10 @@ folder.
 "tipple" is a custom geometric lowercase drawn as paths: 20-unit strokes with
 round caps and joins on a x-height of 56–108, ascender top at 20 and descender
 bottom at 140, on a 420×176 canvas. The "i" is a stem and dot, both "p"s are a
-stem plus an r-26 circle. The "e" is an r-28 bowl with a 16-unit crossbar so
-its upper and lower counters stay open, and an arc that stops 30° below the
-bar on the right to leave a clear mouth at the lower right. The wordmark is Ink
+stem plus an r-26 circle. The "e" is an r-28 bowl with a 16-unit crossbar; the
+bowl arc is open, running from the right end of the bar around to 70° below
+the bar, so a wide aperture at the lower right leaves the top and bottom
+counters visibly open at 16–24 px. The wordmark is Ink
 on light surfaces and Snow on dark surfaces; keep it on one line and never
 re-typeset, stretch, or add a drop shadow.
 
