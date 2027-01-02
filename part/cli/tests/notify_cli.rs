@@ -15,7 +15,7 @@ fn notify_succeeds_without_a_configured_command() {
     let output = run_notify(&["--no-bell", "all done"], None);
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("TippleTree: all done"), "{stdout}");
+    assert!(stdout.contains("Tipple: all done"), "{stdout}");
 }
 
 #[test]
@@ -26,7 +26,7 @@ fn notify_reports_a_failing_notify_command() {
     assert!(stderr.contains("tipple notify:"), "{stderr}");
     assert!(stderr.contains("exited with 3"), "{stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("TippleTree: hello"), "{stdout}");
+    assert!(stdout.contains("Tipple: hello"), "{stdout}");
 }
 
 #[test]
@@ -34,12 +34,12 @@ fn notify_sends_with_an_empty_title_and_body() {
     let output = run_notify(&["--no-bell", "--title", ""], None);
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("TippleTree: TippleTree"), "{stdout}");
+    assert!(stdout.contains("Tipple: Tipple"), "{stdout}");
 
     let blank = run_notify(&["--no-bell", "   "], None);
     assert!(blank.status.success());
     let stdout = String::from_utf8_lossy(&blank.stdout);
-    assert!(stdout.contains("TippleTree: TippleTree"), "{stdout}");
+    assert!(stdout.contains("Tipple: Tipple"), "{stdout}");
 }
 
 #[test]

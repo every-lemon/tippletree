@@ -61,7 +61,7 @@ Resolve a conflicted file and print every choice made
 
 ## `tipple init`
 
-Initialize project or global TippleTree files
+Initialize project or global Tipple files
 
 | Flag | Description | Default |
 | --- | --- | --- |
@@ -2340,7 +2340,7 @@ Send a desktop terminal notification with an optional bell
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--title <TITLE>` | Notification title (default TippleTree) |  |
+| `--title <TITLE>` | Notification title (default Tipple) |  |
 | `<MESSAGE>` | Notification body |  |
 | `--no-bell` | Skip the terminal bell |  |
 

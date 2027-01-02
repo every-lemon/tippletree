@@ -798,6 +798,20 @@ pub fn validate_config(
             "container working directory must not be empty",
         ));
     }
+    if config.remote.ssh.port == Some(0) {
+        issues.push(ConfigIssue::error(
+            "remote.ssh.port",
+            "ssh port must be between 1 and 65535, got 0",
+        ));
+    }
+    for (name, profile) in &config.remote.ssh_profiles {
+        if profile.port == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("remote.ssh_profiles.{name}.port"),
+                "ssh port must be between 1 and 65535, got 0",
+            ));
+        }
+    }
 
     let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
     if !matches!(backend.as_str(), "auto" | "fallback" | "ollama" | "openai") {
@@ -950,6 +964,7 @@ pub fn redacted_config(config: &Config) -> Config {
 }
 
 pub fn format_config_list(config: &Config) -> String {
+    let config = &redacted_config(config);
     let value = match toml::Value::try_from(config) {
         Ok(value) => value,
         Err(err) => return format!("tipple config: {err}\n"),
@@ -969,6 +984,7 @@ pub fn format_config_list(config: &Config) -> String {
 }
 
 pub fn format_config_list_json(config: &Config) -> String {
+    let config = &redacted_config(config);
     let value = match toml::Value::try_from(config) {
         Ok(value) => value,
         Err(err) => {
@@ -2587,6 +2603,49 @@ mod tests {
     }
 
     #[test]
+    fn validation_checks_ssh_ports() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key.contains(".port") && issue.key.contains("ssh"))
+        );
+
+        config.remote.ssh.port = Some(0);
+        config.remote.ssh_profiles.insert(
+            "prod".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(0),
+                ..Default::default()
+            },
+        );
+        config.remote.ssh_profiles.insert(
+            "good".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(2222),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: remote.ssh.port: ssh port must be between 1 and 65535, got 0"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: remote.ssh_profiles.prod.port: ssh port must be between 1 and 65535, got 0"
+            ),
+            "{joined}"
+        );
+        assert!(!joined.contains("remote.ssh_profiles.good"), "{joined}");
+    }
+
+    #[test]
     fn validation_checks_subagent_limits() {
         let mut config = Config::default();
         assert!(
@@ -3075,6 +3134,45 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn config_list_hides_mcp_env_headers_and_database_passwords() {
+        let mut config = Config::default();
+        let server = config.mcp.servers.entry("docs".to_string()).or_default();
+        server.env.insert(
+            "DATABASE_URL".to_string(),
+            "postgres://u:envpass@host/db".to_string(),
+        );
+        server.headers.insert(
+            "Authorization".to_string(),
+            "Bearer header-secret".to_string(),
+        );
+        config.databases.insert(
+            "prod".to_string(),
+            tipple_config::DatabaseConfig {
+                url: "postgres://user:dbpass@host/app".to_string(),
+                ..tipple_config::DatabaseConfig::default()
+            },
+        );
+
+        let listed = format_config_list(&config);
+        assert!(
+            listed.contains("mcp.docs.env.DATABASE_URL = <redacted>"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("mcp.docs.headers.Authorization = <redacted>"),
+            "{listed}"
+        );
+        assert!(!listed.contains("envpass"), "{listed}");
+        assert!(!listed.contains("header-secret"), "{listed}");
+        assert!(!listed.contains("dbpass"), "{listed}");
+
+        let listed = format_config_list_json(&config);
+        assert!(!listed.contains("envpass"), "{listed}");
+        assert!(!listed.contains("header-secret"), "{listed}");
+        assert!(!listed.contains("dbpass"), "{listed}");
+    }
+
     fn list_and_validation_json_are_machine_readable_and_masked() {
         let mut config = Config::default();
         config

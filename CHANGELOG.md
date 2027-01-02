@@ -2,8 +2,10 @@
 
 ## 0.0.1
 
-First release of TippleTree, a terminal coding agent.
+First release of Tipple, a terminal coding agent.
 
+- Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
+- `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
   command being skipped now exits 2 instead of `checked 0 commands, 0
@@ -54,7 +56,8 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - `tipple replay <fixture>` and `tipple notify` for offline fixture replay and terminal notifications.
 - `tipple remote run|sync|copy --json` failures emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON shape.
 - Changelog sections group entries by area with a first-release summary in [docs/whats-new.md](docs/whats-new.md).
-- Project home moved to `https://github.com/TippleTree/tippleagent`: install URLs, updater release endpoints, package metadata, release/PR links, and docs examples point at the new organization.
+- Project home moved to `https://github.com/tipplelabs/tippleagent`: install URLs, updater release endpoints, package metadata, release/PR links, and docs examples point at the new organization.
+- Product brand renamed to **Tipple** across README, docs, and brand assets.
 - Partial text from a provider stream that fails mid-way is no longer left on
   screen next to the retried answer: the agent emits `StreamReset` carrying
   the text already committed by earlier auto-continued requests of the same
@@ -106,7 +109,7 @@ exits non-zero when it is broken, and `--export <path>` writes the chained log
 as JSONL (`-` for stdout). Entries written before the chain existed are read as
 legacy records.
 
-- TippleTree Safeguard blocks offensive-security work at the prompt and every tool call, with normalization, named-rule explanations, `[safeguard]` config, audit log, and `tipple safeguard status|check|log`.
+- Tipple Safeguard blocks offensive-security work at the prompt and every tool call, with normalization, named-rule explanations, `[safeguard]` config, audit log, and `tipple safeguard status|check|log`.
 - Safeguard network egress checks every shell command, background job, and URL fetch against `[safeguard.egress]`, with allow/deny hosts, secret patterns, payload thresholds, and confirmation prompts.
 - Safe mode (`--safe`, `TIPPLE_SAFE_MODE=1`, `[safe_mode]`, or `.tippletree/safe-mode`) denies network commands and package installs and confines writes to the workspace; subagents inherit it.
 - Policy layers merge org, project, and user policy with precedence, rule action mapping for git tools, symlink resolution, `tipple policy layers|diff|check`, and policy presets (`strict`, `balanced`, `yolo`).
@@ -582,7 +585,7 @@ legacy records.
   logs directory, and doctor reporting of the log dir and last crash.
 - `tipple themes list` showing built-in and custom themes with their source,
   plus the `themes` starter template written on first use.
-- TippleTree Safeguard: a built-in, deterministic safety layer that blocks
+- Tipple Safeguard: a built-in, deterministic safety layer that blocks
   offensive security work (password/hash cracking, exploitation tooling,
   third-party network scanning, malware/ransomware, credential theft and
   phishing, DDoS) at the user prompt and every tool call; rule-named
@@ -961,7 +964,7 @@ legacy records.
 - Workspace manifest repo names, paths, roles and branches are trimmed on load, so a padded name like  api  now matches --repo api instead of failing to resolve and slipping past the duplicate-name check.
 - The AST file walker (`part/tools/src/ast.rs`) skips symlinks the way the glob, grep and repo walkers already do, so `ast_search` and `ast_edit` no longer read or rewrite files reached through a symlinked directory or file link inside the workspace.
 - tipple multi prints a combined per-repository report table (repository, branch, base, commit, run state, pull request, error) and writes it to the state dir as multi/multi-report.md; --json carries the same branch, base, and commit fields per repository.
-- `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
+- `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tipple process.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - tipple multi exits non-zero when any repository run or pull request failed, instead of reporting success for the whole workspace, and still prints and writes the combined report.
 - The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
@@ -982,3 +985,4 @@ legacy records.
 - `is_test_path` in the test-impact mapper compares path segments and file names byte-wise
   instead of allocating a lowercased copy of the path and a segment vector, which is about
   2.5x faster on the `test_path_classification` workload.
+- `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tipple process.

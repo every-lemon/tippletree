@@ -39,10 +39,7 @@ fn init_scaffolds_project_and_preserves_files_without_force() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains("initialized TippleTree project"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("initialized Tipple project"), "{stdout}");
     assert!(stdout.contains("templates: see examples/"), "{stdout}");
     assert!(work.join(".tippletree").join("agents").is_dir());
     assert!(work.join(".tippletree").join("commands").is_dir());

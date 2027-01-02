@@ -71,6 +71,25 @@ for doc_name, text in docs.items():
                 f"{doc_name}: names `{name}`, which release.yml does not build"
             )
 
+brand = {
+    "packaging/nfpm.yaml": read("packaging/nfpm.yaml"),
+    "packaging/windows/tipple.iss": iss,
+    "scripts/install.sh": installer_script,
+}
+for path, text in brand.items():
+    for stale in ("every-lemon", "TippleTree", "Every Lemon"):
+        if stale in text:
+            failures.append(f"{path}: still mentions `{stale}`")
+
+for path, needles in (
+    ("packaging/nfpm.yaml", ("name: tipple", "homepage: https://github.com/tipplelabs/tippleagent", "dst: /usr/bin/tipple")),
+    ("packaging/windows/tipple.iss", ('AppName "Tipple"', 'AppExe "tipple.exe"', "AppPublisher \"Tipple Labs\"")),
+    ("scripts/install.sh", ('REPO="tipplelabs/tippleagent"', 'install -m 0755 "${WORK}/tipple" "${PREFIX}/tipple"', 'ln -sf tipple "${PREFIX}/tt"')),
+):
+    for needle in needles:
+        if needle not in brand[path]:
+            failures.append(f"{path}: missing `{needle}`")
+
 if failures:
     for failure in failures:
         print(f"install docs: {failure}", file=sys.stderr)
