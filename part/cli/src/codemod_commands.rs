@@ -71,7 +71,7 @@ const RECIPES: &[Recipe] = &[
         args: &["from", "to"],
         query: |language| {
             (language == "rust").then_some(
-                "(macro_invocation macro: [(identifier) @target (scoped_identifier name: (identifier) @target)])",
+                "(macro_invocation macro: [(identifier) @target (scoped_identifier name: (identifier) @target)])\n(token_tree (identifier) @target . \"!\")",
             )
         },
     },
