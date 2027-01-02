@@ -59,7 +59,7 @@ use tipple_provider::{known_providers, static_catalog, ProviderCatalog};
 
 use crate::run::{
     apply_agent_instructions, apply_agent_tools, loop_config, resolve_agent, select_model,
-    select_provider, stream_agent_with_history_images, tool_registry_in,
+    select_provider, stream_agent_with_history_images, tool_registry_in, with_read_only,
 };
 
 #[derive(Parser, Debug)]
@@ -138,6 +138,11 @@ pub struct ChatArgs {
     pub provider: Option<String>,
     #[arg(long, help = "Maximum agent turns per message")]
     pub max_turns: Option<usize>,
+    #[arg(
+        long = "read-only",
+        help = "Expose only read-only tools (read, glob, grep) for this session"
+    )]
+    pub read_only: bool,
 }
 
 #[derive(Args, Debug)]
@@ -152,6 +157,11 @@ pub struct RunArgs {
     pub cwd: Option<PathBuf>,
     #[arg(long, help = "Maximum agent turns")]
     pub max_turns: Option<usize>,
+    #[arg(
+        long = "read-only",
+        help = "Expose only read-only tools (read, glob, grep) for this session"
+    )]
+    pub read_only: bool,
     #[arg(
         long,
         value_name = "AGENT",
@@ -3919,6 +3929,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         Ok(selection) => selection,
         Err(err) => return Output::error(format!("tipple: {err}")),
     };
+    let selection = with_read_only(selection, args.read_only);
     let (provider_name, provider, model) = if demo {
         (
             tipple_tui::demo::DEMO_PROVIDER.to_string(),
@@ -4001,6 +4012,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         provider,
         model,
         max_turns,
+        read_only: args.read_only,
         agent: selection,
         commands,
         store,
@@ -5656,6 +5668,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         Ok(selection) => selection,
         Err(err) => return Output::error(format!("tipple: {err}")),
     };
+    let selection = with_read_only(selection, args.read_only);
     let (provider_name, provider, model) = if demo {
         (
             tipple_tui::demo::DEMO_PROVIDER.to_string(),
@@ -10450,6 +10463,25 @@ mod tests {
                 assert!(!args.json);
                 assert!(args.path.is_none());
             }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_only_session_flag_parses() {
+        let cli = Cli::try_parse_from(["tipple", "run", "--read-only", "inspect"]).unwrap();
+        match cli.command {
+            Some(Command::Run(args)) => assert!(args.read_only),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "chat", "--read-only"]).unwrap();
+        match cli.command {
+            Some(Command::Chat(args)) => assert!(args.read_only),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "run", "inspect"]).unwrap();
+        match cli.command {
+            Some(Command::Run(args)) => assert!(!args.read_only),
             other => panic!("unexpected command: {other:?}"),
         }
     }

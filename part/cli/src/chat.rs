@@ -286,6 +286,7 @@ pub struct ChatRuntime {
     pub provider: Arc<dyn Provider>,
     pub model: String,
     pub max_turns: usize,
+    pub read_only: bool,
     pub agent: AgentSelection,
     pub commands: CommandResolver,
     pub store: SessionStore,
@@ -303,7 +304,8 @@ impl ChatRuntime {
     }
 
     fn build_loop(&self) -> (tipple_loop::LoopConfig, Arc<tipple_tools::ToolRegistry>) {
-        let tools = apply_agent_tools(tool_registry_in(&self.config, &self.cwd), &self.agent);
+        let agent = crate::run::with_read_only(self.agent.clone(), self.read_only);
+        let tools = apply_agent_tools(tool_registry_in(&self.config, &self.cwd), &agent);
         if self.config.review.enabled && !self.config.review.auto_approve {
             tools.wrap_review_tools(Arc::new(ChatReviewer));
         }
@@ -411,7 +413,7 @@ impl ChatRuntime {
         if let Some(model) = &selection.model {
             self.model = model.clone();
         }
-        self.agent = selection;
+        self.agent = crate::run::with_read_only(selection, self.read_only);
         if let (Some(session), Some(mode)) = (&self.session, Some(self.agent.name.clone())) {
             let _ = session.set_agent_mode(&mode);
         }
@@ -1524,6 +1526,7 @@ mod tests {
             provider: Arc::new(MockProvider::new(reply)),
             model: "mock-1".to_string(),
             max_turns: DEFAULT_MAX_TURNS,
+            read_only: false,
             agent,
             commands: CommandResolver::default(),
             store,
@@ -1841,6 +1844,7 @@ mod tests {
             provider: Arc::new(MockProvider::new("unused")),
             model: "mock-1".to_string(),
             max_turns: DEFAULT_MAX_TURNS,
+            read_only: false,
             agent: resolve_agent(std::path::Path::new("."), None).unwrap(),
             commands: CommandResolver::default(),
             store: second_store,

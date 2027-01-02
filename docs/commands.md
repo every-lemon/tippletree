@@ -431,6 +431,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--provider <provider>` | provider to use |
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
+| `--read-only` | expose only the read-only tools (`read`, `glob`, `grep`) for the whole session |
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
 | `--team <team>` | run as the orchestrator of a configured agent team (see [teams.md](teams.md)) |
 | `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
@@ -449,7 +450,13 @@ tipple run --cwd /tmp/playground --json "write hello.txt"
 tipple run --agent plan "map out the refactor"
 tipple run --subagent explore "find where config is loaded"
 tipple run --demo "show me the offline demo"
+tipple run --read-only "summarise this repo"
 ```
+
+`--read-only` puts the session in read-only filesystem mode: the tool list the
+model sees is cut to `read`, `glob`, and `grep`, so no write, edit, patch, shell,
+or git tool is exposed. A chat started with `tt chat --read-only` keeps the
+restriction when `/agent` switches agents.
 
 Every run persists a session in the state dir; find it with `tipple sessions`.
 
@@ -470,6 +477,7 @@ TUI. `tipple -i` is an alias for `tipple chat`.
 | `-m`, `--model <model>` | initial model (switch with `/model`) |
 | `--provider <provider>` | provider to use |
 | `--max-turns <n>` | maximum agent turns per message |
+| `--read-only` | expose only the read-only tools (`read`, `glob`, `grep`) for the whole session |
 
 Slash commands:
 
