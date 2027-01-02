@@ -321,7 +321,7 @@ fn pytest_failure_regex() -> Option<&'static Regex> {
 fn pytest_count_regex() -> Option<&'static Regex> {
     use std::sync::OnceLock;
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?)").ok())
+    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?|xfailed|xpassed)").ok())
         .as_ref()
 }
 
@@ -565,16 +565,16 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
                     .and_then(|value| value.as_str().parse::<usize>().ok())
                     .unwrap_or(0);
                 match captures.get(2).map(|value| value.as_str()).unwrap_or("") {
-                    "passed" => {
-                        passed = Some(count);
+                    "passed" | "xpassed" => {
+                        passed = Some(passed.unwrap_or(0) + count);
                         counts_here = true;
                     }
                     "failed" | "error" | "errors" => {
                         failed = count;
                         counts_here = true;
                     }
-                    "skipped" => {
-                        ignored = count;
+                    "skipped" | "xfailed" => {
+                        ignored = ignored + count;
                         counts_here = true;
                     }
                     _ => {}
@@ -643,7 +643,10 @@ fn looks_like_summary_line(line: &str) -> bool {
 }
 
 fn contains_summary(line: &str) -> bool {
-    (line.contains("passed") || line.contains("failed") || line.contains("error"))
+    (line.contains("passed")
+        || line.contains("failed")
+        || line.contains("skipped")
+        || line.contains("error"))
         && (line.starts_with('=') || line.contains(" in "))
 }
 
@@ -1084,6 +1087,29 @@ mod tests {
         assert_eq!(parsed.failed, 0);
         assert_eq!(parsed.passed, Some(5));
         assert!(parsed.failures.is_empty());
+    }
+
+    #[test]
+    fn counts_skipped_and_xfail_pytest_summaries() {
+        let skipped = parse_pytest(
+            "sss                                          [100%]\n3 skipped in 0.05s\n",
+        );
+        assert_eq!(skipped.passed, Some(0));
+        assert_eq!(skipped.failed, 0);
+        assert_eq!(skipped.ignored, Some(3));
+        assert!(skipped.failures.is_empty());
+
+        let mixed = parse_pytest("1 failed, 2 xfailed, 3 passed, 1 xpassed, 4 skipped in 0.44s\n");
+        assert_eq!(mixed.failed, 1);
+        assert_eq!(mixed.passed, Some(4));
+        assert_eq!(mixed.ignored, Some(6));
+
+        let xfailed_only = parse_pytest(
+            "xx                                           [100%]\n2 xfailed in 0.12s\n",
+        );
+        assert_eq!(xfailed_only.failed, 0);
+        assert_eq!(xfailed_only.passed, Some(0));
+        assert_eq!(xfailed_only.ignored, Some(2));
     }
 
     #[test]
