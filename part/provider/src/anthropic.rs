@@ -456,7 +456,27 @@ impl StreamDecoder for AnthropicDecoder {
         if self.error_sent {
             return out;
         }
-        self.tool_calls.clear();
+        let calls = std::mem::take(&mut self.tool_calls);
+        for (_, accumulator) in calls {
+            let arguments = if accumulator.input_json.trim().is_empty() {
+                json!({})
+            } else {
+                match serde_json::from_str(&accumulator.input_json) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        out.push(Err(ProviderError::Parse(format!(
+                            "anthropic tool input json: {err}"
+                        ))));
+                        continue;
+                    }
+                }
+            };
+            out.push(Ok(StreamEvent::ToolCallDone {
+                id: accumulator.id,
+                name: accumulator.name,
+                arguments,
+            }));
+        }
         self.emit_done(&mut out);
         out
     }
@@ -716,6 +736,42 @@ mod tests {
             Some(StreamEvent::Done {
                 stop_reason: StopReason::ToolUse
             })
+        ));
+    }
+
+    #[test]
+    fn finish_flushes_tool_call_without_block_stop() {
+        let mut decoder = AnthropicDecoder::new();
+        let _ = collect(
+            &mut decoder,
+            &[
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"shell","input":{}}}"#,
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"cmd\":\"ls\"}"}}"#,
+            ],
+        );
+        let tail = decoder.finish();
+        assert!(matches!(
+            &tail[0],
+            Ok(StreamEvent::ToolCallDone { id, name, arguments })
+                if id == "toolu_1" && name == "shell" && arguments == &json!({"cmd": "ls"})
+        ));
+        assert!(matches!(
+            tail.last(),
+            Some(Ok(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn
+            }))
+        ));
+        let mut decoder = AnthropicDecoder::new();
+        let _ = collect(
+            &mut decoder,
+            &[
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_2","name":"shell","input":{}}}"#,
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"cmd\":"}}"#,
+            ],
+        );
+        assert!(matches!(
+            decoder.finish().first(),
+            Some(Err(ProviderError::Parse(_)))
         ));
     }
 
