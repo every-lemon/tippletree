@@ -424,11 +424,18 @@ impl UndoTree {
         if report.has_conflicts() {
             return Ok(report);
         }
+        let mut prepared: Vec<(String, Option<Vec<u8>>)> = Vec::new();
         for (candidate, desired) in writes {
+            let bytes = match desired {
+                Some(key) => Some(self.load_blob(&key)?),
+                None => None,
+            };
+            prepared.push((candidate, bytes));
+        }
+        for (candidate, bytes) in prepared {
             let full = workspace.join(&candidate);
-            match desired {
-                Some(key) => {
-                    let bytes = self.load_blob(&key)?;
+            match bytes {
+                Some(bytes) => {
                     if let Some(parent) = full.parent() {
                         fs::create_dir_all(parent)
                             .map_err(|err| UndoTreeError::Io(err.to_string()))?;
@@ -816,6 +823,34 @@ mod tests {
             UndoTreeError::NotFound(_)
         ));
         assert!(store.list("session-unknown").unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_leaves_the_workspace_untouched_when_a_blob_is_missing() {
+        let dir = temp_dir("missing-blob");
+        let workspace = dir.join("ws");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("a.txt"), "a-first\n").unwrap();
+        fs::write(workspace.join("z.txt"), "z-first\n").unwrap();
+        tree(&dir, &workspace, "session-g");
+        let store = UndoTree::new(dir.join("state"));
+        let target = store.snapshot("session-g", 1).unwrap();
+        let z_key = target.key_for("z.txt").unwrap().to_string();
+        fs::write(workspace.join("a.txt"), "a-later\n").unwrap();
+        fs::write(workspace.join("z.txt"), "z-later\n").unwrap();
+        store.capture("session-g", &workspace, "later").unwrap();
+        fs::remove_file(store.blob_path(&z_key)).unwrap();
+        let error = store.restore("session-g", &workspace, 1, None, false).err();
+        assert!(error.is_some(), "a missing blob should fail the restore");
+        assert_eq!(
+            fs::read_to_string(workspace.join("a.txt")).unwrap(),
+            "a-later\n"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.join("z.txt")).unwrap(),
+            "z-later\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
