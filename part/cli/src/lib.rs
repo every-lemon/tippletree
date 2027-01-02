@@ -1542,6 +1542,11 @@ pub enum HttpAction {
             help = "Override a saved request parameter"
         )]
         params: Vec<String>,
+        #[arg(
+            long,
+            help = "Allow loopback, private, and link-local targets such as a local mock server"
+        )]
+        allow_private: bool,
     },
     #[command(about = "Serve canned responses from a route table for offline runs")]
     Mock {
@@ -10335,6 +10340,25 @@ mod tests {
         assert!(output.stdout.contains("protocol v"));
         assert!(output.stdout.contains("tipple --help"));
         assert!(!output.stdout.contains("placeholder"));
+    }
+
+    #[test]
+    fn readme_lists_every_subcommand() {
+        let readme =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"))
+                .unwrap();
+        let command = Cli::command();
+        let missing: Vec<&str> = command
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
+            .map(|sub| sub.get_name())
+            .filter(|name| !readme.contains(&format!("tipple {name}")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "README command table is missing: {}",
+            missing.join(", ")
+        );
     }
 
     #[test]
