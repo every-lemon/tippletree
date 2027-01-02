@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Knowledge store writes are locked and atomic: `KnowledgeStore::add`,
+  `remove`, and `ingest_docs` take a per-file lock and replace `knowledge.json`
+  through a temp-file rename, so concurrent writers no longer drop entries and
+  a reader never sees a half-written file.
+
 - Memory writes keep hand-written content: lines in `memory.md` that are not
   `- ` bullets (headings, notes) are preserved on the next add or remove
   instead of being dropped by the rewrite.
