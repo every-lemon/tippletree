@@ -182,7 +182,8 @@ mod tests {
         assert!(output.content.contains("    2\tshort line"));
         let first = output.content.lines().next().unwrap();
         assert!(first.chars().count() < 2100);
-        assert!(output.display.preview.chars().count() <= 201);
+        let preview = output.display.preview.clone().unwrap_or_default();
+        assert!(preview.chars().count() <= 201);
         let _ = fs::remove_dir_all(&dir);
     }
 
