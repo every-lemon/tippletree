@@ -1005,3 +1005,4 @@ legacy records.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tipple process.
 - tipple multi --list now reports the current branch of a repository checked out as a git worktree: the branch reader follows the .git pointer file to its worktree HEAD instead of only reading a .git directory.
 - ast_edit rename rejects replacements that are not identifiers (for example a name with a space or a leading digit) instead of writing broken source, and both from and to must be identifier-shaped.
+- tipple multi opens its pull request on a new branch when a repository has no manifest branch: the PR step now allows creating the branch instead of refusing with "refusing to commit or push on default branch".
