@@ -130,18 +130,32 @@ impl Tool for ToolOutputTool {
         let text = self.store.load(id).map_err(ToolError::NotFound)?;
         match action {
             "read" => {
-                let offset = input
-                    .get("offset")
-                    .and_then(Value::as_u64)
-                    .map(|value| value as usize)
-                    .unwrap_or(1)
-                    .max(1);
-                let limit = input
-                    .get("limit")
-                    .and_then(Value::as_u64)
-                    .map(|value| value as usize)
-                    .unwrap_or(DEFAULT_LIMIT)
-                    .max(1);
+                let offset = match input.get("offset") {
+                    None | Some(Value::Null) => 1,
+                    Some(value) => match value.as_u64() {
+                        Some(number) => (number as usize).max(1),
+                        None => {
+                            return Ok(ToolOutput::error(
+                                ToolKind::Read,
+                                format!("tool_output {action}"),
+                                "offset must be a non-negative integer".to_string(),
+                            ));
+                        }
+                    },
+                };
+                let limit = match input.get("limit") {
+                    None | Some(Value::Null) => DEFAULT_LIMIT,
+                    Some(value) => match value.as_u64() {
+                        Some(number) => (number as usize).max(1),
+                        None => {
+                            return Ok(ToolOutput::error(
+                                ToolKind::Read,
+                                format!("tool_output {action}"),
+                                "limit must be a non-negative integer".to_string(),
+                            ));
+                        }
+                    },
+                };
                 Ok(ToolOutput::new(read_page(&text, offset, limit), display))
             }
             "grep" => {
@@ -150,12 +164,19 @@ impl Tool for ToolOutputTool {
                     .or_else(|| input.get("grep"))
                     .and_then(Value::as_str)
                     .ok_or_else(|| ToolError::InvalidArgs("missing pattern".to_string()))?;
-                let max_matches = input
-                    .get("max_matches")
-                    .and_then(Value::as_u64)
-                    .map(|value| value as usize)
-                    .unwrap_or(DEFAULT_MAX_MATCHES)
-                    .max(1);
+                let max_matches = match input.get("max_matches") {
+                    None | Some(Value::Null) => DEFAULT_MAX_MATCHES,
+                    Some(value) => match value.as_u64() {
+                        Some(number) => (number as usize).max(1),
+                        None => {
+                            return Ok(ToolOutput::error(
+                                ToolKind::Read,
+                                format!("tool_output {action}"),
+                                "max_matches must be a non-negative integer".to_string(),
+                            ));
+                        }
+                    },
+                };
                 Ok(ToolOutput::new(
                     grep_page(&text, pattern, max_matches)?,
                     display,
@@ -227,6 +248,43 @@ mod tests {
         assert!(listed.content.contains(&saved.id));
         let missing = tool.execute(json!({"id": "out-missing"}), &ctx).await;
         assert!(missing.is_err());
+        let _ = std::fs::remove_dir_all(store.root());
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_line_bounds() {
+        let store = temp_store("bounds");
+        let text: String = (1..=5)
+            .map(|line| format!("line {line} needle"))
+            .collect::<Vec<String>>()
+            .join("\n");
+        let saved = store.save(&text).unwrap();
+        let tool = ToolOutputTool::new(store.clone());
+        let ctx = ToolContext::new(std::env::temp_dir());
+        for (field, value) in [("offset", json!(-1)), ("limit", json!("5"))] {
+            let output = tool
+                .execute(
+                    json!({"id": saved.id, "action": "read", field.clone(): value}),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            assert!(output.is_error);
+            assert!(output
+                .content
+                .contains(&format!("{field} must be a non-negative integer")));
+        }
+        let grep = tool
+            .execute(
+                json!({"id": saved.id, "action": "grep", "pattern": "needle", "max_matches": 1.5}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(grep.is_error);
+        assert!(grep
+            .content
+            .contains("max_matches must be a non-negative integer"));
         let _ = std::fs::remove_dir_all(store.root());
     }
 
