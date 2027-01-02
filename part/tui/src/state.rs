@@ -7888,7 +7888,7 @@ mod tests {
         let elapsed = started.elapsed();
         assert_eq!(state.input.chars().count(), 9 + 120_000);
         assert!(state.input.starts_with("head xxxxxxxxxx"));
-        assert!(state.input.ends_with("xxxx tail"));
+        assert!(state.input.ends_with("tail"));
         assert_eq!(state.cursor, 5 + 120_000);
         assert!(elapsed.as_secs() < 2, "paste took {elapsed:?}");
     }
