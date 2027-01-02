@@ -93,6 +93,10 @@ First release of TippleTree, a terminal coding agent.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Saved HTTP requests are found from subdirectories: the project directory
+  `.tippletree/http-requests/` is now located by walking up from the working
+  directory, so `tipple http list|show|run` and the `http_request` tool see
+  requests defined at the repository root from anywhere in the tree.
 - HTTP redirect guard now compares origins, not just host names: a credentialed
   request refuses redirects to another port or scheme on the same host
   (default ports normalised, so `https://example.test:443` and
