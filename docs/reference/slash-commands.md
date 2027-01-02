@@ -44,7 +44,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/clear` | Clear the transcript |
 | `/status` | Show session id, model, tokens, cwd, and queued approvals |
 | `/help` | Show keys and commands |
-| `/quit` | Exit TippleTree |
+| `/quit` | Exit Tipple |
 | `/stack` | Stacked branches: create, restack, submit, list |
 | `/cherry-pick` | Cherry-pick commits onto the current branch |
 | `/bisect` | Bisect history with a test command to find the culprit |
