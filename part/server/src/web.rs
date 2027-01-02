@@ -2456,7 +2456,17 @@ mod tests {
         )
         .await;
         assert_eq!(init.0, 200);
-        let workspace = dir.join("workspace");
+        let workspace = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!(
+                "tipple-web-batch-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
         std::fs::create_dir_all(&workspace).unwrap();
         let create = http_request(
             handle.addr,
@@ -2546,6 +2556,7 @@ mod tests {
             "beta"
         );
         handle.task.abort();
+        let _ = std::fs::remove_dir_all(&workspace);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
