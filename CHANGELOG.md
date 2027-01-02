@@ -2,6 +2,7 @@
 
 ## 0.0.1
 
+- Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
 - `tipple http run --allow-private` now also permits redirects to local and private hosts; the opt-in reached the first URL but not the redirect policy, so a local saved request that bounced to another local path failed with a blocked-host error.
