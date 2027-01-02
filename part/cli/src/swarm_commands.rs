@@ -385,3 +385,95 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tipple_swarm::QueueStatus;
+
+    fn task(id: &str, status: TaskStatus) -> BoardTask {
+        BoardTask {
+            id: id.to_string(),
+            title: "Add merge queue".to_string(),
+            description: String::new(),
+            status,
+            owner: None,
+            branch: None,
+            notes: String::new(),
+            created_at_ms: 10,
+            updated_at_ms: 20,
+        }
+    }
+
+    fn item(id: &str, status: QueueStatus) -> QueueItem {
+        QueueItem {
+            id: id.to_string(),
+            branch: "feature/queue".to_string(),
+            task_id: None,
+            owner: None,
+            status,
+            error: None,
+            enqueued_at_ms: 100,
+            updated_at_ms: 200,
+        }
+    }
+
+    #[test]
+    fn format_task_renders_optional_fields() {
+        let mut rich = task("T-1", TaskStatus::Claimed);
+        rich.description = "Port the queue".to_string();
+        rich.owner = Some("agent-1".to_string());
+        rich.branch = Some("feature/queue".to_string());
+        rich.notes = "waiting on CI".to_string();
+        let text = format_task(&rich);
+        assert_eq!(
+            text,
+            "T-1 [claimed] Add merge queue — owner: agent-1 — branch: feature/queue\n  Port the queue\n  notes: waiting on CI"
+        );
+        let plain = format_task(&task("T-2", TaskStatus::Open));
+        assert_eq!(plain, "T-2 [open] Add merge queue");
+    }
+
+    #[test]
+    fn task_json_contains_all_board_fields() {
+        let mut value = task("T-3", TaskStatus::Blocked);
+        value.owner = Some("agent-2".to_string());
+        let json = task_json(&value);
+        assert_eq!(json["id"], "T-3");
+        assert_eq!(json["status"], "blocked");
+        assert_eq!(json["owner"], "agent-2");
+        assert_eq!(json["branch"], serde_json::Value::Null);
+        assert_eq!(json["created_at_ms"], 10);
+        assert_eq!(json["updated_at_ms"], 20);
+    }
+
+    #[test]
+    fn format_item_renders_optional_fields() {
+        let mut rich = item("Q-1", QueueStatus::Failed);
+        rich.task_id = Some("T-1".to_string());
+        rich.owner = Some("agent-1".to_string());
+        rich.error = Some("merge conflict".to_string());
+        let text = format_item(&rich);
+        assert_eq!(
+            text,
+            "Q-1 [failed] feature/queue — task: T-1 — owner: agent-1\n  error: merge conflict"
+        );
+        let plain = format_item(&item("Q-2", QueueStatus::Queued));
+        assert_eq!(plain, "Q-2 [queued] feature/queue");
+    }
+
+    #[test]
+    fn item_json_contains_all_queue_fields() {
+        let mut value = item("Q-3", QueueStatus::Merged);
+        value.task_id = Some("T-9".to_string());
+        value.error = Some("stale".to_string());
+        let json = item_json(&value);
+        assert_eq!(json["id"], "Q-3");
+        assert_eq!(json["branch"], "feature/queue");
+        assert_eq!(json["status"], "merged");
+        assert_eq!(json["task_id"], "T-9");
+        assert_eq!(json["error"], "stale");
+        assert_eq!(json["enqueued_at_ms"], 100);
+        assert_eq!(json["updated_at_ms"], 200);
+    }
+}
