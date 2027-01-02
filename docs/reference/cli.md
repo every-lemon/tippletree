@@ -2264,6 +2264,35 @@ List or apply a keybinding preset (vim, emacs, chrome, default)
 | --- | --- | --- |
 | `<NAME>` | Preset name, or `list` (default) |  |
 
+## `tipple alias`
+
+List, set, or remove command aliases
+
+### `tipple alias list`
+
+List aliases defined in config
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit JSON |  |
+
+### `tipple alias set`
+
+Define or replace an alias
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Alias name |  |
+| `<COMMAND>` | Command line the alias expands to |  |
+
+### `tipple alias rm`
+
+Remove an alias
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Alias name |  |
+
 ## `tipple artifacts`
 
 Write brand-styled diagram, report, changelog, and PDF artifacts
