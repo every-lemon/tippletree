@@ -1542,6 +1542,11 @@ pub enum HttpAction {
             help = "Override a saved request parameter"
         )]
         params: Vec<String>,
+        #[arg(
+            long,
+            help = "Allow loopback, private, and link-local targets such as a local mock server"
+        )]
+        allow_private: bool,
     },
     #[command(about = "Serve canned responses from a route table for offline runs")]
     Mock {

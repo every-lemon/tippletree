@@ -163,6 +163,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- `tipple http run` guards private targets: loopback, private, and link-local
+  addresses (including the `169.254.169.254` metadata address) are refused with
+  a message naming the host, and `--allow-private` opts back in for local mock
+  runs.
 - Zero HTTP timeouts are rejected: `timeout_secs = 0` now fails with
   `timeout_secs must be at least 1 second` instead of being clamped to a
   one-second timeout.

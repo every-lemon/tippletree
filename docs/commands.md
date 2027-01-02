@@ -532,6 +532,8 @@ tipple http run get_user --param id=42
 tipple http mock routes.toml --port 8080
 ```
 
+`tipple http run` refuses loopback, private, and link-local targets unless
+`--allow-private` is passed, which a run against the local mock server needs.
 `tipple http mock <routes.toml>` serves canned responses from `[[route]]`
 entries (`method`, `path`, `status`, `headers`, `body`) on `127.0.0.1` for
 offline runs.
