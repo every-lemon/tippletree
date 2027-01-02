@@ -2305,6 +2305,29 @@ mod tests {
     }
 
     #[test]
+    fn delete_removes_the_session_file_and_its_index_entry() {
+        let dir = TestDir::new("delete-sidecars");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/project", "model-x").unwrap();
+        session
+            .append_message(&Message::user("needle in the haystack"))
+            .unwrap();
+        store.reindex().unwrap();
+        assert_eq!(store.search("needle").unwrap().len(), 1);
+
+        store.delete(session.id()).unwrap();
+        assert!(!store.session_path(session.id()).exists());
+        assert!(store.list().unwrap().is_empty());
+        assert!(store.search("needle").unwrap().is_empty());
+
+        let err = store.delete(session.id()).unwrap_err();
+        assert!(
+            err.to_string().contains(session.id()),
+            "the error names the missing session: {err}"
+        );
+    }
+
+    #[test]
     fn prune_removes_old_sessions_and_respects_auto_prune_config() {
         let dir = TestDir::new("prune");
         let store = SessionStore::new(&dir.path);
