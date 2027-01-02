@@ -788,26 +788,6 @@ pub fn validate_config(
     if config.remote.ssh.port == Some(0) {
         issues.push(ConfigIssue::error(
             "remote.ssh.port",
-            "ssh port must be between 1 and 65535",
-        ));
-    }
-    for (name, profile) in &config.remote.ssh_profiles {
-        if profile.port == Some(0) {
-            issues.push(ConfigIssue::error(
-                format!("remote.ssh_profiles.{name}.port"),
-                "ssh port must be between 1 and 65535",
-            ));
-        }
-    }
-    if config.remote.docker.workdir.trim().is_empty() {
-        issues.push(ConfigIssue::error(
-            "remote.docker.workdir",
-            "container working directory must not be empty",
-        ));
-    }
-    if config.remote.ssh.port == Some(0) {
-        issues.push(ConfigIssue::error(
-            "remote.ssh.port",
             "ssh port must be between 1 and 65535, got 0",
         ));
     }
@@ -818,6 +798,18 @@ pub fn validate_config(
                 "ssh port must be between 1 and 65535, got 0",
             ));
         }
+    }
+    if config.remote.docker.workdir.trim().is_empty() {
+        issues.push(ConfigIssue::error(
+            "remote.docker.workdir",
+            "container working directory must not be empty",
+        ));
+    }
+    if config.release.version_file.trim().is_empty() {
+        issues.push(ConfigIssue::error(
+            "release.version_file",
+            "release version file must not be empty",
+        ));
     }
 
     let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
@@ -2623,6 +2615,35 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_release_version_file() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key == "release.version_file")
+        );
+
+        config.release.version_file = "  ".to_string();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: release.version_file: release version file must not be empty"),
+            "{joined}"
+        );
+
+        config.release.version_file = "Cargo.toml".to_string();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key == "release.version_file")
+        );
     }
 
     #[test]
