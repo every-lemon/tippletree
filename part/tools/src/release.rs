@@ -884,7 +884,7 @@ mod tests {
         );
         let doc = std::fs::read_to_string(dir.join("docs/releases/0.0.2.md")).unwrap();
         assert!(doc.contains("## Tipple 0.0.2 (2027-01-01)"), "{doc}");
-        assert!(doc.contains("changelog generation"), "{doc}");
+        assert!(doc.contains("Changelog generation"), "{doc}");
         let committed =
             git_ops::run_git(&dir, &["show", "--name-only", "--pretty=format:", "HEAD"]).unwrap();
         assert!(committed.contains("docs/releases/0.0.2.md"), "{committed}");
