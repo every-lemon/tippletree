@@ -1777,10 +1777,20 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn max_concurrent_for(&self, provider: &str) -> usize {
+    pub fn provider_config(&self, provider: &str) -> Option<&ProviderConfig> {
         self.providers
             .get(provider)
             .or_else(|| self.providers.get(&provider.to_lowercase()))
+            .or_else(|| {
+                self.providers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(provider))
+                    .map(|(_, entry)| entry)
+            })
+    }
+
+    pub fn max_concurrent_for(&self, provider: &str) -> usize {
+        self.provider_config(provider)
             .and_then(|entry| entry.max_concurrent)
             .unwrap_or(self.general.max_concurrent)
             .max(1)
@@ -2089,11 +2099,8 @@ pub fn resolve_api_key_with(
             return Some(trimmed.to_string());
         }
     }
-    let lowered = provider.to_lowercase();
     config
-        .providers
-        .get(provider)
-        .or_else(|| config.providers.get(&lowered))
+        .provider_config(provider)
         .and_then(|entry| entry.api_key.as_deref())
         .map(str::trim)
         .filter(|key| !key.is_empty())
