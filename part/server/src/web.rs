@@ -126,7 +126,7 @@ pub async fn bind_web(
         token: Some(token.clone()),
     };
     let status = json!({
-        "name": "TippleTree",
+        "name": "Tipple",
         "version": env!("CARGO_PKG_VERSION"),
         "provider": options.config.general.default_provider,
         "model": options.config.general.default_model,
@@ -2472,7 +2472,7 @@ mod tests {
         let asset = http_request(handle.addr, "GET", "/ui", None, None).await;
         assert_eq!(asset.0, 200);
         assert!(asset.2.get("content-type").unwrap().contains("text/html"));
-        assert!(asset.1.contains("TippleTree"));
+        assert!(asset.1.contains("Tipple"));
         assert!(!asset.1.contains("cdn."));
         let rpc = http_request(
             handle.addr,
@@ -2575,7 +2575,7 @@ mod tests {
         )
         .await;
         assert_eq!(list.0, 200);
-        assert!(list.1.contains("TippleTree"));
+        assert!(list.1.contains("Tipple"));
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
