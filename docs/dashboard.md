@@ -30,6 +30,16 @@ prints the URL and exits without serving. See [health.md](health.md) for the
 per-repository health report and [commands.md](commands.md#tipple-dashboard)
 for every flag.
 
+## Cost and usage chart
+
+The served dashboard's **Cost analytics** panel charts spend and token usage per
+day from the usage ledger. A **Window** selector switches the chart between the
+last 7, 14, and 30 days; changing it re-reads `/api/stats?days=<n>` for that
+window, so the bars, the per-day token counts, and the window summary
+(days shown, total spend, tokens, requests) all follow the selection. Hovering
+a bar shows that day's spend, tokens, and request count. The default window is
+14 days.
+
 ## Team workspaces and roles
 
 The server is loopback-only and every request needs the access token (query
@@ -53,6 +63,16 @@ single-user dashboard is unchanged.
 `GET /api/whoami` returns the resolved user, role, and `can_act` flag, and
 the page appends the role to its header and hides the Export button for
 viewers.
+
+### Live task stream
+
+The page opens a WebSocket to `GET /ws/tasks` with the dashboard cookie. The
+upgrade goes through the same Host, Origin, token, and workspace-role checks
+as the JSON routes, answers `101 Switching Protocols`, and then pushes the
+`/api/tasks` snapshot (pending todos and live sessions, `?days=<n>` window
+included) whenever it changes, checked once a second. While the socket is
+open the page stops polling `/api/tasks`; if it closes, the page reconnects
+every 5 seconds and falls back to the 30-second poll meanwhile.
 
 ### Actions
 

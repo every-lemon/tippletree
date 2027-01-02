@@ -116,7 +116,7 @@ impl MockFeed {
                 self.index = 0;
                 self.waited_ms = 0;
             }
-            Effect::Compact | Effect::CompactPreview => {
+            Effect::Compact | Effect::CompactPreview | Effect::CompactWithSummary(_) => {
                 self.steps = vec![Step::Emit(AppEvent::Info("nothing to compact".to_string()))];
                 self.index = 0;
                 self.waited_ms = 0;

@@ -23,6 +23,8 @@ is the `0.0.1-beta.N` series described under [Beta cuts](#beta-cuts).
 - `scripts/install.sh` and `.github/workflows/release.yml` agree: the script's
   `detect_archive` names must match the workflow's `archive` matrix entries
   (`tipple-<platform>-<arch>.tar.gz`, plus `tipple-windows-x86_64.zip`).
+- The publish job has an `id-token: write` permission so Sigstore keyless
+  signing can issue a workflow identity.
 
 ### 2. Draft the notes with the release assistant
 
@@ -52,6 +54,12 @@ passed, and rewrites the manifest version whenever it differs from the one
 requested. Without `--no-changelog` it writes the generated section into
 `CHANGELOG.md` (inserted under `# Changelog`, replacing an existing section
 for the same version).
+
+Every applied release also writes the generated notes to
+`docs/releases/<version>.md` (for example `docs/releases/0.0.1.md`), created
+with its directory, and commits the file with the manifest and changelog.
+`--notes-file <path>` writes the notes somewhere else instead; a path outside
+the repository is written but left out of the commit.
 
 ### 3. Tag and push
 
@@ -104,10 +112,18 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
    (`scripts/check-release-version.sh`, so a `v0.2.0` tag on a `0.0.1`
    manifest fails the run before anything is published), then merges the
    artifacts, combines every `.sha256` into
-   `SHA256SUMS` with LF line endings, checks it with `sha256sum -c`, creates the GitHub release if it does not exist yet with the
-   `## <version>` section of `CHANGELOG.md` as its body (falling back to
-   GitHub's generated notes when there is no such section), and uploads all
-   archives, checksum files, and `SHA256SUMS` to the tag.
+   `SHA256SUMS` with LF line endings, checks it with `sha256sum -c`, signs
+   `SHA256SUMS` keylessly with Sigstore via the release workflow's OIDC
+   identity to produce `SHA256SUMS.sigstore`, creates the GitHub release if
+   it does not exist yet with the `## <version>` section of `CHANGELOG.md`
+   as its body (falling back to GitHub's generated notes when there is no
+   such section), generates the Homebrew formula (`scripts/homebrew-formula.sh`)
+   and Scoop manifest (`scripts/scoop-manifest.sh`) from the checksums it just
+   validated, and uploads all archives, checksum files, `SHA256SUMS`,
+   `SHA256SUMS.sigstore`, `tipple.rb`, and `tipple.json` to the tag. The formula
+   points at the Linux and macOS archives, the manifest at the Windows archives;
+   both carry the published checksums, so a tap or bucket entry is a copy of the
+   uploaded file.
 
 Watch it with `gh run watch` (or the Actions tab) and confirm the publish
 job finished. A manual run from the Actions tab (`workflow_dispatch`) builds
@@ -132,7 +148,15 @@ gh release view v0.0.1 --json assets --jq '.assets[].name'
 # tipple-linux-x86_64-musl.tar.gz, tipple-macos-universal.tar.gz,
 # tipple-windows-x86_64.zip, tipple-windows-aarch64.zip,
 # tipple_0.0.1-beta.1_amd64.deb, tipple-0.0.1-beta.1.x86_64.rpm,
-# tipple-windows-x86_64-setup.exe, SHA256SUMS
+# tipple-windows-x86_64-setup.exe, tipple.rb, tipple.json, SHA256SUMS,
+# SHA256SUMS.sigstore
+
+curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/SHA256SUMS
+curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/SHA256SUMS.sigstore
+cosign verify-blob SHA256SUMS \
+  --bundle SHA256SUMS.sigstore \
+  --certificate-identity-regexp '^https://github\.com/tipplelabs/tippleagent/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz
 curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz.sha256

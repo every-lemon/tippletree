@@ -438,6 +438,7 @@ mod tests {
             session_usd: Some(5.0),
             daily_usd: Some(20.0),
             warn_at: vec![0.5, 0.9],
+            ask_at: None,
         };
         let mut teams = BTreeMap::new();
         teams.insert("core".to_string(), tipple_config::TeamConfig::default());

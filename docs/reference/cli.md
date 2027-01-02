@@ -68,6 +68,7 @@ Initialize project or global Tipple files
 | `<PATH>` | Project directory to initialize | `.` |
 | `--global` | Initialize global configuration instead of a project |  |
 | `--force` | Overwrite existing template files |  |
+| `--wizard` | Ask for provider, model, policy preset, and workspace, then write the config |  |
 
 ## `tipple migrate`
 
@@ -100,6 +101,7 @@ Run a prompt in one shot
 | `--provider <PROVIDER>` | Provider to use |  |
 | `--cwd <CWD>` | Working directory for tools |  |
 | `--max-turns <MAX_TURNS>` | Maximum agent turns |  |
+| `--read-only` | Expose only read-only tools (read, glob, grep) for this session |  |
 | `--subagent <AGENT>` | Run as a subagent agent type (built-in or custom) |  |
 | `--team <TEAM>` | Run as the orchestrator of a configured agent team |  |
 | `--json` | Emit agent events as JSON lines |  |
@@ -129,6 +131,7 @@ Start a line-based interactive chat without the full TUI
 | `-m, --model <MODEL>` | Model to use |  |
 | `--provider <PROVIDER>` | Provider to use |  |
 | `--max-turns <MAX_TURNS>` | Maximum agent turns per message |  |
+| `--read-only` | Expose only read-only tools (read, glob, grep) for this session |  |
 
 ## `tipple models`
 
@@ -182,6 +185,7 @@ List, search, export, import, or prune saved sessions
 | `--live` | Only show sessions currently hosted by a running server |  |
 | `--tag <TAGS>` | Only show sessions with this tag (repeatable) |  |
 | `--folder <FOLDER>` | Only show sessions in this folder |  |
+| `--unfiled` | Only show sessions that have no folder |  |
 | `--pinned` | Only show pinned sessions |  |
 
 ### `tipple sessions list`
@@ -193,7 +197,17 @@ List saved sessions, optionally only live ones
 | `--live` | Only show sessions currently hosted by a running server |  |
 | `--tag <TAGS>` | Only show sessions with this tag (repeatable) |  |
 | `--folder <FOLDER>` | Only show sessions in this folder |  |
+| `--unfiled` | Only show sessions that have no folder |  |
+| `--search <SEARCH>` | Only show sessions whose id, title, label, model, cwd, folder, or tags contain this text |  |
 | `--pinned` | Only show pinned sessions |  |
+
+### `tipple sessions folders`
+
+List the folders sessions are filed under, with session counts
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the folder counts as JSON |  |
 
 ### `tipple sessions export`
 
@@ -253,6 +267,7 @@ Fork a session into an independent branch
 | --- | --- | --- |
 | `<ID>` | Session id to fork |  |
 | `--at-turn <N>` | Fork after this user turn (defaults to the current end) |  |
+| `--at-message <N>` | Fork after this message index, counted from 1 |  |
 | `--name <LABEL>` | Label for the fork |  |
 
 ### `tipple sessions forks`
@@ -869,6 +884,14 @@ Print one effective config value
 
 Print the effective config as redacted TOML
 
+### `tipple config diff`
+
+Show effective config values against defaults with the layer that set each one
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit machine-readable JSON |  |
+
 ### `tipple config validate`
 
 Validate config values and print issues with key paths
@@ -1109,6 +1132,10 @@ Serve canned responses from a route table for offline runs
 
 Diagnose the installation and environment
 
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--fix` | Repair safe config values and create missing state directories |  |
+
 ## `tipple hooks`
 
 Inspect lifecycle hooks
@@ -1158,6 +1185,16 @@ Explain which policy rule or allowlist entry matches a shell command, or that it
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<COMMAND>` | Shell command line to explain |  |
+| `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy simulate`
+
+Simulate a shell command and show whether it is allowed and by which rule or allowlist entry
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Shell command line to simulate |  |
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
@@ -1236,6 +1273,17 @@ List session turns or rewind the workspace and conversation to an earlier turn
 | `--list` | List turns without rewinding anything |  |
 | `--turn <TURN>` | Turn to rewind to: keeps this turn and drops later ones (0 drops every turn) |  |
 | `--no-files` | Leave workspace files untouched and only rewind the conversation |  |
+
+## `tipple revert`
+
+List session messages or revert the conversation and workspace files to an earlier message
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--session <SESSION>` | Session id (defaults to the most recent session) |  |
+| `--list` | List messages without reverting anything |  |
+| `--message <MESSAGE>` | Message to revert to: keeps this message and drops later ones (0 drops every message) |  |
+| `--no-files` | Leave workspace files untouched and only revert the conversation |  |
 
 ## `tipple snapshot`
 
@@ -1677,7 +1725,7 @@ Run git commands in the workspace
 
 ## `tipple jobs`
 
-List, show, attach to, wait for, or kill background jobs
+List, show, follow, wait for, or kill background jobs
 
 ### `tipple jobs list`
 
@@ -1724,6 +1772,15 @@ Wait for a background job to finish
 | `--timeout <TIMEOUT>` | Seconds to wait before giving up | `60` |
 | `--json` | Emit the job as JSON |  |
 
+### `tipple jobs logs`
+
+Follow a job's log like tail -f, handling rotation
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Job id |  |
+| `--lines <LINES>` | Lines to print before following | `10` |
+
 ### `tipple jobs watch`
 
 Wait for running jobs to finish and report each completion
@@ -1756,6 +1813,18 @@ Read the tool-call audit log
 | `--tool <TOOL>` | Only show entries for one tool |  |
 | `--verify` | Check the hash chain and report broken records |  |
 | `--export <EXPORT>` | Write the chained log as JSONL to a file, or - for stdout |  |
+
+### `tipple audit-log search`
+
+Search audit entries by tool and time
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--tail <TAIL>` | Maximum entries to show | `20` |
+| `--json` | Emit matching entries as JSON |  |
+| `--tool <TOOL>` | Only show entries for one tool |  |
+| `--since <SINCE>` | Only show entries at or after this time (unix seconds, unix milliseconds, or a span like 30m, 2h, 7d) |  |
+| `--until <UNTIL>` | Only show entries at or before this time (unix seconds, unix milliseconds, or a span like 30m, 2h, 7d) |  |
 
 ## `tipple watch`
 

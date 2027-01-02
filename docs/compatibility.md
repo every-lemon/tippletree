@@ -115,7 +115,7 @@ selected by model id without a code change, and the offline demo provider
 | --- | --- | --- |
 | Workspace tests (Linux x86_64) | every pull request | — |
 | Cross-compile (Windows, macOS aarch64 per pull request; plus aarch64 Linux and macOS x86_64 nightly) | yes | — |
-| Release archives and checksums | release workflow | check the assets and `SHA256SUMS` after publishing (`docs/release.md`) |
+| Release archives, checksums, and signatures | release workflow | check the assets, `SHA256SUMS`, and `SHA256SUMS.sigstore` after publishing (`docs/release.md`) |
 | Installer script (`scripts/install.sh`) | fixture tests in the required job | one real install per platform from the published release |
 | Updater | unit tests over an in-memory filesystem | `tipple update --check` after a release |
 | Terminal raw mode and real terminals | unit tests only | smoke the TUI in a real terminal on each OS |

@@ -2614,6 +2614,23 @@ impl Server {
                     }),
                 );
             }
+            AgentEvent::BudgetAsk {
+                scope,
+                spent_usd,
+                cap_usd,
+                threshold_usd,
+            } => {
+                self.send_notification(
+                    "budget/ask",
+                    json!({
+                        "sessionId": session_id,
+                        "scope": scope,
+                        "spentUsd": spent_usd,
+                        "capUsd": cap_usd,
+                        "thresholdUsd": threshold_usd
+                    }),
+                );
+            }
             AgentEvent::Compacted { saved_tokens } => {
                 self.send_notification(
                     "context/compacted",

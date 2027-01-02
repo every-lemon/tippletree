@@ -1417,19 +1417,37 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
     let scroll = state.scroll_from_bottom.min(max_scroll);
     if state.find.is_some() && !state.find_matches.is_empty() {
         let selected = state.find_selected_line();
+        let query = state
+            .find
+            .as_ref()
+            .map(|find| find.query.to_ascii_lowercase())
+            .unwrap_or_default();
         for line_index in &state.find_matches {
-            if *line_index < body.len() {
-                let is_selected = selected == Some(*line_index);
-                let style = if is_selected {
-                    Style::default()
-                        .fg(theme.selected_fg)
-                        .bg(theme.selected_bg)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().bg(theme.warning).fg(theme.selected_fg)
-                };
-                body[*line_index] = Line::from(body[*line_index].spans.to_vec()).style(style);
-            }
+            let Some(index) = line_index.checked_sub(body_offset) else {
+                continue;
+            };
+            let Some(line) = body.get_mut(index) else {
+                continue;
+            };
+            let is_selected = selected == Some(*line_index);
+            let base = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.selected_bg)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            let highlight = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().bg(theme.warning).fg(theme.selected_fg)
+            };
+            let highlighted = highlight_match_line(line, &query, base, highlight);
+            *line = highlighted;
         }
     }
     lines.extend(body);
@@ -1487,6 +1505,33 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
 
     let _ = scroll;
     draw_scroll_hint(frame, state, inner);
+}
+
+fn highlight_match_line(line: &Line, query: &str, base: Style, highlight: Style) -> Line {
+    let text: String = line
+        .spans
+        .iter()
+        .map(|span| span.content.as_str())
+        .collect();
+    let lower = text.to_ascii_lowercase();
+    let mut spans: Vec<Span> = Vec::new();
+    let mut cursor = 0;
+    while !query.is_empty() {
+        let Some(offset) = lower[cursor..].find(query) else {
+            break;
+        };
+        let start = cursor + offset;
+        let end = start + query.len();
+        if start > cursor {
+            spans.push(Span::styled(text[cursor..start].to_string(), base));
+        }
+        spans.push(Span::styled(text[start..end].to_string(), highlight));
+        cursor = end;
+    }
+    if cursor < text.len() || spans.is_empty() {
+        spans.push(Span::styled(text[cursor..].to_string(), base));
+    }
+    Line::from(spans).style(base)
 }
 
 fn transcript_viewport(
@@ -1757,7 +1802,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         (
             40u8,
             Span::styled(
-                format!("{} tok{sep}", state.tokens()),
+                format!("{} tok{sep}", compact_token_count(state.tokens())),
                 Style::default().fg(theme.muted),
             ),
         ),
@@ -2084,27 +2129,54 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     "  no todos yet",
                     Style::default().fg(theme.muted),
                 )));
-            }
-            for item in &state.todos {
-                let marker = if item.done { "[x]" } else { "[ ]" };
-                let style = if item.done {
-                    Style::default()
-                        .fg(theme.muted)
-                        .add_modifier(Modifier::CROSSED_OUT)
-                } else {
-                    Style::default().fg(theme.foreground)
-                };
-                for (index, chunk) in wrap_text(&item.text, width.saturating_sub(5).max(4))
-                    .into_iter()
-                    .enumerate()
-                {
-                    if index == 0 {
-                        lines.push(Line::from(Span::styled(
-                            format!(" {marker} {chunk}"),
-                            style,
-                        )));
+            } else {
+                let total = state.todos.len();
+                let done = state.todos.iter().filter(|item| item.done).count();
+                let percent = done * 100 / total;
+                let bar_width = width.saturating_sub(20).clamp(4, 10);
+                let filled = done * bar_width / total;
+                let bar = format!(
+                    "{}{}",
+                    "█".repeat(filled),
+                    "░".repeat(bar_width.saturating_sub(filled))
+                );
+                lines.push(Line::from(Span::styled(
+                    format!(" Plan {done}/{total} · {percent}% {bar}"),
+                    Style::default().fg(theme.accent),
+                )));
+                let mut active_marked = false;
+                for item in &state.todos {
+                    let (prefix, marker) = if item.done {
+                        (" ", "[x]")
+                    } else if !active_marked {
+                        active_marked = true;
+                        ("▸ ", "[ ]")
                     } else {
-                        lines.push(Line::from(Span::styled(format!("       {chunk}"), style)));
+                        (" ", "[ ]")
+                    };
+                    let style = if item.done {
+                        Style::default()
+                            .fg(theme.muted)
+                            .add_modifier(Modifier::CROSSED_OUT)
+                    } else if prefix == "▸ " {
+                        Style::default()
+                            .fg(theme.accent)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(theme.foreground)
+                    };
+                    for (index, chunk) in wrap_text(&item.text, width.saturating_sub(5).max(4))
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if index == 0 {
+                            lines.push(Line::from(Span::styled(
+                                format!("{prefix}{marker} {chunk}"),
+                                style,
+                            )));
+                        } else {
+                            lines.push(Line::from(Span::styled(format!("     {chunk}"), style)));
+                        }
                     }
                 }
             }
@@ -3879,6 +3951,71 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
 }
 
+fn draw_diff_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let theme = state.theme;
+    let Some(review) = &state.diff_review else {
+        return;
+    };
+    let progress = state.overlay_progress();
+    let width = area.width.saturating_sub(6).min(92);
+    let max_rows = 24usize.min(area.height.saturating_sub(2) as usize);
+    let hint_lines: Vec<Line> = wrap_text(
+        "\u{2191}\u{2193} hunk \u{b7} a accept \u{b7} r revert \u{b7} A/R all \u{b7} Enter apply \u{b7} Esc close",
+        width.saturating_sub(4) as usize,
+    )
+    .into_iter()
+    .map(|chunk| {
+        Line::from(Span::styled(
+            format!("  {chunk}"),
+            Style::default().fg(theme.muted),
+        ))
+    })
+    .collect();
+    let budget = max_rows.saturating_sub(hint_lines.len());
+    let mut lines: Vec<Line> = Vec::new();
+    if let Some(hunk) = review.selected_hunk() {
+        if budget > 0 {
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  hunk {}/{} \u{b7} {} \u{b7} {} \u{b7} {}",
+                    review.selected + 1,
+                    review.hunks.len(),
+                    hunk.path,
+                    review.verdict_for(review.selected).label(),
+                    hunk.header,
+                ),
+                Style::default()
+                    .fg(theme.foreground)
+                    .add_modifier(Modifier::BOLD),
+            )));
+        }
+        for line in &hunk.lines {
+            if lines.len() >= budget {
+                break;
+            }
+            let style = if line.starts_with('+') {
+                Style::default().fg(theme.success)
+            } else if line.starts_with('-') {
+                Style::default().fg(theme.error)
+            } else {
+                Style::default().fg(theme.muted)
+            };
+            lines.push(Line::from(Span::styled(format!("    {line}"), style)));
+        }
+    }
+    lines.extend(hint_lines);
+    let height = (lines.len() as u16 + 2).clamp(6, 26).min(area.height);
+    let overlay = animated_rect(area, width, height, progress);
+    frame.render_widget(Clear, overlay);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+        .title(Span::styled(
+            " Diff review ",
+            overlay_title_style(progress, theme.accent),
+        ));
+    frame.render_widget(Paragraph::new(lines).block(block), overlay);
+}
+
 fn draw_second_opinion_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let Some(prompt) = &state.second_opinion else {
@@ -3949,6 +4086,7 @@ fn modal_active(state: &TuiState) -> bool {
         || state.approval.is_some()
         || state.review.is_some()
         || state.second_opinion.is_some()
+        || state.diff_review.is_some()
         || state.session_picker.is_some()
         || state.rewind_picker.is_some()
         || state.rewind_confirm.is_some()
@@ -3961,6 +4099,7 @@ fn modal_active(state: &TuiState) -> bool {
         || state.permissions_overlay.is_some()
         || state.memory_overlay.is_some()
         || state.theme_editor.is_some()
+        || state.theme_picker.is_some()
         || state.image_overlay.is_some()
         || state.workspace_picker.is_some()
         || state.command_palette.is_some()
@@ -3978,6 +4117,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     draw_approval_overlay(frame, state, area);
     draw_review_overlay(frame, state, area);
     draw_second_opinion_overlay(frame, state, area);
+    draw_diff_review_overlay(frame, state, area);
     draw_session_picker(frame, state, area);
     draw_rewind_overlay(frame, state, area);
     draw_search_overlay(frame, state, area);
@@ -4692,6 +4832,59 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
+    }
+
+    if let Some(picker) = &state.theme_picker {
+        let height = (picker.names.len().clamp(1, 12) as u16 + 5).min(area.height);
+        let width = area.width.saturating_sub(8).min(66);
+        let picker_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, picker_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Themes ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let visible = height.saturating_sub(5).max(1) as usize;
+        let offset = if picker.selected >= visible {
+            picker.selected + 1 - visible
+        } else {
+            0
+        };
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(Span::styled(
+            "  preview  user · assistant · tool · ok · warn · error",
+            Style::default().fg(theme.muted),
+        )));
+        for index in offset..picker.names.len().min(offset + visible) {
+            let name = picker.names[index];
+            let candidate = crate::theme::theme_by_name(name);
+            let is_selected = index == picker.selected;
+            let row_style = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            let swatch = |color: crate::canvas::Color| Style::default().fg(color).bg(color);
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {marker}{:<14} ", name), row_style),
+                Span::styled("   ", swatch(candidate.user)),
+                Span::styled("   ", swatch(candidate.accent)),
+                Span::styled("   ", swatch(candidate.tool)),
+                Span::styled("   ", swatch(candidate.success)),
+                Span::styled("   ", swatch(candidate.warning)),
+                Span::styled("   ", swatch(candidate.error)),
+            ]));
+        }
+        lines.push(Line::from(Span::styled(
+            "  ↑↓ preview · Enter apply · Esc cancel",
+            Style::default().fg(theme.muted),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), picker_area);
     }
 
     if let Some(overlay) = &state.image_overlay {
@@ -5429,6 +5622,32 @@ mod tests {
     }
 
     #[test]
+    fn todo_panel_shows_progress_and_active_task() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.tab = SideTab::Todo;
+        state.apply(Event::App(AppEvent::TodoUpdated(vec![
+            TodoItem {
+                text: "first".to_string(),
+                done: true,
+            },
+            TodoItem {
+                text: "second".to_string(),
+                done: true,
+            },
+            TodoItem {
+                text: "third".to_string(),
+                done: false,
+            },
+        ])));
+        let text = render(&mut state, 120, 40);
+        assert!(text.contains("Plan 2/3 · 66%"), "missing progress: {text}");
+        assert!(text.contains("▸ [ ] third"), "missing active task: {text}");
+        assert!(text.contains("[x] first"));
+    }
+
+    #[test]
     fn input_text_is_rendered_in_composer() {
         let mut state = TuiState::new();
         state.had_user_message = true;
@@ -5735,6 +5954,32 @@ mod tests {
         assert!(text.contains("Find: needle"));
         assert!(text.contains("1/2"));
         assert_eq!(state.find_matches.len(), 2);
+    }
+
+    #[test]
+    fn find_bar_highlights_only_the_matched_text() {
+        let base = Style::default();
+        let highlight = Style::default().bg(Color::Rgb(1, 2, 3));
+        let line = Line::from("plain needle tail");
+        let highlighted = highlight_match_line(&line, "needle", base, highlight);
+        let texts: Vec<&str> = highlighted
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(texts, vec!["plain ", "needle", " tail"]);
+        assert_eq!(highlighted.spans[0].style, base);
+        assert_eq!(highlighted.spans[1].style, highlight);
+        assert_eq!(highlighted.spans[2].style, base);
+        let case = highlight_match_line(&Line::from("Needle needle"), "needle", base, highlight);
+        let texts: Vec<&str> = case
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(texts, vec!["Needle", " ", "needle"]);
+        assert_eq!(case.spans[0].style, highlight);
+        assert_eq!(case.spans[2].style, highlight);
     }
 
     #[test]
@@ -6392,6 +6637,18 @@ mod tests {
         assert!(text.contains("update available: v0.0.2"));
         assert!(text.contains("run tipple update"));
     }
+    #[test]
+    fn status_bar_shows_session_token_and_cost_meter() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.input_tokens = 1200;
+        state.output_tokens = 300;
+        state.cost_micros = 3_000;
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("1.5k tok"), "{text}");
+        assert!(text.contains("$0.0030"), "{text}");
+    }
+
     #[test]
     fn status_bar_cost_uses_warning_and_error_colors() {
         let mut state = TuiState::new();

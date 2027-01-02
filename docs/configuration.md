@@ -85,6 +85,16 @@ replaced by `<redacted>`: provider API keys, the web search API key, issue
 tracker tokens, the sync hub token, MCP bearer tokens, and MCP server
 env/header values.
 
+`tipple config diff` prints every effective key next to its default and names
+the layer that set it: `default`, `user` (`config.toml`), `profile:<name>`
+(the active profile overlay), `safe-mode` (the marker file or
+`TIPPLE_SAFE_MODE`), or `policy:<preset>` (the user policy preset applied on
+top). Values that match the default omit the default and print only the
+source; secrets are redacted the same way `config show` redacts them.
+`tipple config diff --json` emits the same rows with `key`, `value`,
+`default`, `source`, and `changed` fields. Policy rules from the org and
+project layers are shown by `tipple policy diff`.
+
 `tipple config set <key> <value>` edits common scalar values in place and
 validates the value before saving:
 
@@ -324,6 +334,27 @@ providers are registered (`ollama` and providers whose `base_url` host is
 `localhost` or `127.0.0.1`). Remote providers fail with an offline-mode
 message naming the blocked provider.
 
+### `[web_search]`
+
+`web_search` queries a search provider and returns structured results
+(`title`, `url`, `snippet`). Successful results are cached in memory per
+provider, endpoint, query, and result limit so a repeated search is answered
+from the cache without another network call; cached entries keep their original
+titles, URLs, and snippets and are marked `"cached": true` in the tool output.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `web_search.provider` | string | `duckduckgo` | `brave`, `tavily`, `searxng`, or `duckduckgo` |
+| `web_search.api_key` | string | unset | API key for `brave` or `tavily` |
+| `web_search.base_url` | string | unset | provider endpoint override |
+| `web_search.max_results` | integer | `5` | default number of results |
+| `web_search.timeout_ms` | integer | `10000` | per-request timeout |
+| `web_search.cache_ttl_secs` | integer | `300` | how long a cached result set stays fresh; `0` turns the cache off |
+
+`TIPPLE_WEB_SEARCH_CACHE_TTL_SECS` overrides `cache_ttl_secs` for one run, and
+the tool's `fresh: true` input skips the cache for a single search and stores
+the new results. Failed and empty searches are never cached.
+
 ### `[roles]`
 
 Model routing lets different jobs use different models, providers, and
@@ -503,6 +534,9 @@ theme persists the name in `[general] theme`.
 
 ### Theme editor
 
+`/theme picker` (or the "Browse themes" command-palette entry) opens a list of every
+built-in and custom theme that previews each one live as you move with
+up/down: Enter applies and saves the choice, Esc restores the previous theme.
 `/theme editor` (or the "Edit theme" command-palette entry) opens an
 interactive overlay over the 16 colour tokens with live preview. `↑`/`↓`
 select a token, `←`/`→` darken or lighten it, `Enter` applies an exact
@@ -563,6 +597,7 @@ fallback chains.
 | `routing.tiers.<name>.require_images` | bool | `false` | require a model that accepts image input |
 | `routing.role_tiers` | table | `{}` | map role name (`planner`, `coder`, `summariser`, `subagent`, `reviewer`) to a tier |
 | `routing.tool_tiers` | table | `{}` | map tool name to a tier |
+| `routing.task_types` | table | `{}` | per-task route overrides keyed by `coding`, `planning`, `summarising`, `reviewing`, or `subagent`; each accepts `model`, `provider`, `reasoning_effort`, `tier`, and `fallback` like a role |
 
 ```toml
 [routing]
@@ -586,9 +621,25 @@ model = "claude-haiku-4-5"
 [routing.role_tiers]
 summariser = "budget"
 
+[routing.task_types.coding]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+reasoning_effort = "high"
+
+[routing.task_types.summarising]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+reasoning_effort = "low"
+
 [routing.tool_tiers]
 task = "quality"
 ```
+
+Task types are the workloads Tipple runs: `coding` for ordinary agent turns,
+`planning` for plan mode, `summarising` for compaction and history summaries,
+`reviewing` for second-opinion review, and `subagent` for delegated work. A
+configured task type overrides its role route (and works even when role routing
+is disabled); unconfigured task types keep using their role.
 
 `tipple models routes` prints the resolved route chain per role and tool with
 the reason each route was chosen, including skipped capability mismatches.
@@ -609,8 +660,32 @@ are local server runtimes and need no API key; see
 | `project` | string | `GOOGLE_CLOUD_PROJECT` | Vertex AI project id |
 | `location` | string | `us-central1` | Vertex AI location (`global` uses the global endpoint) |
 | `credentials` | string | Google ADC path | path to a Google service-account or authorized_user JSON credentials file |
+| `region` | string | `AWS_REGION` / `us-east-1` | AWS region for `bedrock` (the runtime and control endpoints are built from it) |
+
+Cloud back-ends read their credentials from the environment first, then from
+the provider table:
+
+- **AWS Bedrock** (`bedrock`): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+  optional `AWS_SESSION_TOKEN`, and `AWS_REGION` (or `AWS_DEFAULT_REGION`).
+  Instead of the environment, set `[providers.bedrock] api_key =
+  "ACCESS_KEY:SECRET_KEY"` (a third `:SESSION_TOKEN` part is optional) and
+  `region`. `base_url` overrides the `bedrock-runtime` endpoint (for example a
+  VPC endpoint or local gateway).
+- **Google Vertex AI** (`vertex`): `GOOGLE_ACCESS_TOKEN`, or a credentials file
+  set as `credentials` / `GOOGLE_APPLICATION_CREDENTIALS` (service-account or
+  authorized-user JSON; gcloud ADC is picked up when present), plus `project`
+  (`GOOGLE_CLOUD_PROJECT`) and `location` (`GOOGLE_CLOUD_LOCATION`,
+  `us-central1` by default).
 
 ```toml
+[providers.bedrock]
+api_key = "AKIA...:SECRET..."
+region = "eu-central-1"
+
+[providers.vertex]
+project = "my-gcp-project"
+location = "europe-west4"
+
 [providers.anthropic]
 api_key = "sk-ant-..."
 max_concurrent = 2
@@ -618,6 +693,23 @@ max_concurrent = 2
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"
 ```
+
+### Prompt caching
+
+Anthropic requests carry `cache_control: {"type": "ephemeral"}` markers on the
+system prompt, the last tool definition, and the final content block of the
+last message, so the stable prefix is a cache write on the first request and a
+cache read afterwards. The markers follow the provider catalog's `prompt_cache`
+flag, which is on by default; when it is off the request sends a plain
+`system` string and no tool mark.
+
+OpenAI (Chat Completions and Responses) and Gemini cache the prompt on their
+side, so nothing is added to their requests. Every provider records the cache
+numbers its response carries — `cache_creation_input_tokens` and
+`cache_read_input_tokens` from Anthropic and Bedrock, `cached_tokens` from
+OpenAI's `prompt_tokens_details` / `input_tokens_details` — in the usage
+ledger, so `tipple usage --json` reports `total.cache_creation_input_tokens`
+and `total.cache_read_input_tokens` next to the input and output counts.
 
 ### `[databases.<name>]`
 
@@ -1399,6 +1491,7 @@ commit_message = "Release {tag}"
 | `session_usd` | float | unset | per-session spend cap in USD; turns stop once the cap is reached |
 | `daily_usd` | float | unset | per-day spend cap in USD across all sessions |
 | `warn_at` | array of floats | `[0.8]` | cap fractions that trigger threshold alerts, each at most once per session (e.g. `[0.5, 0.8, 0.95]`) |
+| `ask_at` | float | unset | fraction of `session_usd` at which the turn stops and asks before continuing (between 0 and 1) |
 
 ```toml
 [budget]
@@ -1408,10 +1501,14 @@ warn_at = [0.5, 0.8, 0.95]
 ```
 
 Each time spend crosses a `warn_at` fraction of a configured cap the TUI
-prints a warning notice and tints the status-bar cost; at the cap the running
+prints a warning notice and tints the status-bar cost. When `ask_at` is set,
+the turn stops once spend crosses that fraction of `session_usd` and asks the
+user to confirm or raise the budget before continuing; at the cap the running
 turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 `daily_usd` in `config.toml` to lift it. `tipple config set budget.warn_at
-0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`).
+0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`), and
+`tipple config set budget.ask_at 0.85` sets the ask threshold (`none` clears
+it).
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 

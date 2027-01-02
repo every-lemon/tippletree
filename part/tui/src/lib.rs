@@ -4,6 +4,7 @@ pub mod canvas;
 pub mod core;
 pub mod demo;
 pub mod diagnostics;
+pub mod diff_review;
 pub mod errors;
 pub mod export_html;
 pub mod export_pdf;

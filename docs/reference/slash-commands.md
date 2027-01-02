@@ -18,13 +18,14 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/tool` | Expand the last tool output |
 | `/export` | Write the transcript as markdown or HTML (`/export html`) |
 | `/diff` | Open the diff panel for workspace changes |
+| `/diff-review` | Review applied edits hunk by hunk |
 | `/git` | Git actions: status, stage, branch, commit, stash |
 | `/pr` | Commit, push, and open a pull request |
 | `/ci` | Watch pull request CI checks and attempt fixes |
 | `/issue` | Load a tracker issue into context |
 | `/commit` | Scan staged changes for secrets and commit |
 | `/audit` | Audit dependencies for known vulnerabilities |
-| `/compact` | Compact the conversation now (`preview` shows the summary plan first) |
+| `/compact` | Compact the conversation now (`preview` shows the summary plan, or pass your own summary text to pin it) |
 | `/model` | Switch the active model |
 | `/sessions` | New fetch, resume, or delete sessions |
 | `/new` | Start a new session |
@@ -35,7 +36,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/open` | Open a workspace file in the editor |
 | `/search` | Search workspace file contents |
 | `/rewind` | Rewind to an earlier user message |
-| `/theme` | Pick a theme by name, edit one with `editor`, or cycle with no name |
+| `/theme` | Pick a theme by name, browse with `picker`, edit with `editor`, or cycle |
 | `/images` | Preview the attached PNG inline with kitty or sixel |
 | `/language` | Show or set the interface language (en, es, de, fr) |
 | `/screen-reader` | Toggle screen reader mode (high contrast, reduced motion, announcements) |

@@ -278,6 +278,7 @@ enum PlannedFile {
         resolved: PathBuf,
         label: String,
         content: String,
+        overwritten: Option<Vec<u8>>,
     },
     Delete {
         resolved: PathBuf,
@@ -298,11 +299,22 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<Planned
     match (&file.old_path, &file.new_path) {
         (None, Some(new_path)) => {
             let resolved = ctx.check_path(new_path, PathMode::Write)?;
+            if !force && resolved.is_file() {
+                return Err(ToolError::Other(format!(
+                    "{new_path}: file already exists (add target)"
+                )));
+            }
             let content = apply_hunks("", &file.hunks, true).map_err(ToolError::InvalidArgs)?;
+            let overwritten = if resolved.is_file() {
+                tipple_sandbox::read_file_no_follow(&resolved).ok()
+            } else {
+                None
+            };
             Ok(PlannedFile::Add {
                 resolved,
                 label: new_path.clone(),
                 content,
+                overwritten,
             })
         }
         (Some(old_path), None) => {
@@ -380,6 +392,32 @@ fn is_symlink_at(ctx: &ToolContext, raw: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn planned_action(item: &PlannedFile) -> &'static str {
+    match item {
+        PlannedFile::Add { .. } => "add",
+        PlannedFile::Delete { .. } => "delete",
+        PlannedFile::Update {
+            old_resolved,
+            new_resolved,
+            ..
+        } => {
+            if old_resolved == new_resolved {
+                "update"
+            } else {
+                "rename"
+            }
+        }
+    }
+}
+
+fn planned_label(item: &PlannedFile) -> &str {
+    match item {
+        PlannedFile::Add { label, .. }
+        | PlannedFile::Delete { label, .. }
+        | PlannedFile::Update { label, .. } => label,
+    }
+}
+
 fn create_parent_directory(parent: Option<&Path>) -> Result<(), ToolError> {
     let Some(parent) = parent else {
         return Ok(());
@@ -398,6 +436,7 @@ fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, St
             resolved,
             label,
             content,
+            ..
         } => {
             create_parent_directory(resolved.parent())?;
             tipple_sandbox::write_file_no_follow(resolved, content.as_bytes())
@@ -447,10 +486,23 @@ fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, St
 fn rollback_planned(applied: &[&PlannedFile], ctx: &ToolContext) {
     for item in applied.iter().rev() {
         match item {
-            PlannedFile::Add { resolved, .. } => {
-                let _ = fs::remove_file(resolved);
-                ctx.forget_content(resolved);
-            }
+            PlannedFile::Add {
+                resolved,
+                overwritten,
+                ..
+            } => match overwritten {
+                Some(previous) => {
+                    let _ = tipple_sandbox::write_file_no_follow(resolved, previous.as_slice());
+                    match std::str::from_utf8(previous) {
+                        Ok(text) => ctx.record_content(resolved, text),
+                        Err(_) => ctx.forget_content(resolved),
+                    }
+                }
+                None => {
+                    let _ = fs::remove_file(resolved);
+                    ctx.forget_content(resolved);
+                }
+            },
             PlannedFile::Delete {
                 resolved, original, ..
             } => {
@@ -507,6 +559,10 @@ impl Tool for ApplyPatchTool {
             "type": "object",
             "properties": {
                 "patch": {"type": "string", "description": "Unified diff text"},
+                "dry_run": {
+                    "type": "boolean",
+                    "description": "Compute and report the changes without writing anything"
+                },
                 "force": {"type": "boolean", "description": "Bypass stale-read protection"}
             },
             "required": ["patch"]
@@ -522,6 +578,10 @@ impl Tool for ApplyPatchTool {
             .get("patch")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing patch".to_string()))?;
+        let dry_run = input
+            .get("dry_run")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let force = input.get("force").and_then(Value::as_bool).unwrap_or(false);
         let files = parse_patch(patch).map_err(ToolError::InvalidArgs)?;
         if !force {
@@ -540,6 +600,23 @@ impl Tool for ApplyPatchTool {
         let mut planned = Vec::new();
         for file in &files {
             planned.push(plan_file(file, ctx, force)?);
+        }
+        if dry_run {
+            let lines: Vec<String> = planned
+                .iter()
+                .map(|item| format!("would {} {}", planned_action(item), planned_label(item)))
+                .collect();
+            let content = lines.join("\n");
+            let display = ToolDisplay::new(ToolKind::Edit, "apply_patch")
+                .with_preview(first_lines(&content, 20))
+                .with_diff(patch.to_string());
+            return Ok(ToolOutput::new(
+                format!(
+                    "dry run: {} file(s) would change; nothing written\n{content}",
+                    planned.len()
+                ),
+                display,
+            ));
         }
         let mut summary = Vec::new();
         let mut applied: Vec<&PlannedFile> = Vec::new();
@@ -578,6 +655,43 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn dry_run_reports_the_planned_changes_without_writing() {
+        let dir = temp_dir("dry-run");
+        fs::write(dir.join("one.txt"), "alpha\nbeta\n").unwrap();
+        let patch = "--- a/one.txt\n+++ b/one.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+fresh\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let output = tool
+            .execute(json!({"patch": patch, "dry_run": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        assert!(
+            output
+                .content
+                .contains("dry run: 2 file(s) would change; nothing written"),
+            "{}",
+            output.content
+        );
+        assert!(
+            output.content.contains("would update one.txt"),
+            "{}",
+            output.content
+        );
+        assert!(
+            output.content.contains("would add new.txt"),
+            "{}",
+            output.content
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("one.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        assert!(!dir.join("new.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1017,6 +1131,34 @@ mod tests {
             fs::read_to_string(dir.join("old.txt")).unwrap(),
             "alpha\nbeta\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn adding_onto_an_existing_file_is_refused_without_force() {
+        let dir = temp_dir("add-existing");
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        let patch = "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hello\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool.execute(json!({"patch": patch}), &ctx).await;
+        match error {
+            Err(ToolError::Other(message)) => {
+                assert!(message.contains("new.txt"), "{message}");
+                assert!(message.contains("already exists"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        let forced = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!forced.is_error, "{}", forced.content);
+        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "hello\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

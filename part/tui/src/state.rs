@@ -59,6 +59,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Write the transcript as markdown or HTML (`/export html`)",
     ),
     ("/diff", "Open the diff panel for workspace changes"),
+    ("/diff-review", "Review applied edits hunk by hunk"),
     ("/git", "Git actions: status, stage, branch, commit, stash"),
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
@@ -67,7 +68,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/audit", "Audit dependencies for known vulnerabilities"),
     (
         "/compact",
-        "Compact the conversation now (`preview` shows the summary plan first)",
+        "Compact the conversation now (`preview` shows the summary plan, or pass your own summary text to pin it)",
     ),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -81,7 +82,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/rewind", "Rewind to an earlier user message"),
     (
         "/theme",
-        "Pick a theme by name, edit one with `editor`, or cycle with no name",
+        "Pick a theme by name, browse with `picker`, edit with `editor`, or cycle",
     ),
     (
         "/images",
@@ -281,6 +282,14 @@ pub struct PermissionsOverlay {
 pub enum ThemeEditorInput {
     Name(String),
     Hex(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemePicker {
+    pub names: Vec<&'static str>,
+    pub selected: usize,
+    pub original: Theme,
+    pub original_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1224,6 +1233,12 @@ pub enum AppEvent {
         spent_micros: u64,
         cap_micros: u64,
     },
+    BudgetAsk {
+        scope: String,
+        spent_micros: u64,
+        cap_micros: u64,
+        threshold_micros: u64,
+    },
     UsageLedger(crate::usage::UsageView),
     PermissionsLoaded(Vec<PermissionEntry>),
     McpStatus(usize),
@@ -1264,6 +1279,7 @@ pub enum Effect {
     SetAgent(String),
     Compact,
     CompactPreview,
+    CompactWithSummary(String),
     RefreshWorkspace,
     GitCommand(String),
     GitWorkflowCommand(String),
@@ -1416,6 +1432,7 @@ pub struct TuiState {
     pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
     pub second_opinion: Option<SecondOpinionPrompt>,
+    pub diff_review: Option<crate::diff_review::DiffReview>,
     pub long_session: Option<LongSessionView>,
     pub mcp_configured: usize,
     pub session_id: String,
@@ -1517,6 +1534,7 @@ pub struct TuiState {
     pub permissions_overlay: Option<PermissionsOverlay>,
     pub permissions: Vec<PermissionEntry>,
     pub theme_editor: Option<ThemeEditor>,
+    pub theme_picker: Option<ThemePicker>,
     pub image_protocol: crate::canvas::ImageProtocol,
     pub image_overlay: Option<ImageOverlay>,
     pub image_placement: Option<ImagePlacement>,
@@ -1595,6 +1613,7 @@ impl TuiState {
             approval_queue: Vec::new(),
             review: None,
             second_opinion: None,
+            diff_review: None,
             long_session: None,
             mcp_configured: 0,
             session_id: String::new(),
@@ -1699,6 +1718,7 @@ impl TuiState {
             permissions_overlay: None,
             permissions: Vec::new(),
             theme_editor: None,
+            theme_picker: None,
             image_protocol: crate::canvas::ImageProtocol::detect(),
             image_overlay: None,
             image_placement: None,
@@ -2061,6 +2081,13 @@ impl TuiState {
                 &["diff", "changes", "panel"],
             ),
             PaletteItem::new(
+                "cmd:/diff-review",
+                "Review applied edits",
+                "Step through the hunks of tool edits and revert them one by one",
+                "/diff-review",
+                &["review", "diff", "hunks", "revert"],
+            ),
+            PaletteItem::new(
                 "cmd:/git",
                 "Git actions",
                 "Stage, unstage, branch, commit, stash, fetch and pull",
@@ -2142,6 +2169,13 @@ impl TuiState {
                 "Cycle the colour theme",
                 "/theme",
                 &["theme", "colour", "color"],
+            ),
+            PaletteItem::new(
+                "cmd:/theme picker",
+                "Browse themes",
+                "Preview themes live and switch with Enter",
+                "/theme picker",
+                &["theme", "picker", "preview", "colour", "color", "palette"],
             ),
             PaletteItem::new(
                 "cmd:/theme editor",
@@ -3149,6 +3183,7 @@ impl TuiState {
             || self.memory_overlay.is_some()
             || self.permissions_overlay.is_some()
             || self.theme_editor.is_some()
+            || self.theme_picker.is_some()
             || self.image_overlay.is_some()
             || self.model_picker.is_some()
             || self.help_open
@@ -3883,6 +3918,32 @@ impl TuiState {
                 ));
                 self.scroll_from_bottom = 0;
             }
+            AppEvent::BudgetAsk {
+                scope,
+                spent_micros,
+                cap_micros,
+                threshold_micros,
+            } => {
+                self.budget_warning = true;
+                self.status = Status::Idle;
+                self.approval = None;
+                self.approval_queue.clear();
+                let percent = if cap_micros > 0 {
+                    (spent_micros as f64 / cap_micros as f64) * 100.0
+                } else {
+                    100.0
+                };
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "budget ask: {scope} threshold {} reached ({} of {} cap, {percent:.0}% used) · turn paused · raise [budget] session_usd or ask_at in config.toml to continue",
+                        crate::usage::cost_text(threshold_micros),
+                        crate::usage::cost_text(spent_micros),
+                        crate::usage::cost_text(cap_micros)
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+            }
             AppEvent::UsageLedger(view) => {
                 self.usage = Some(view);
             }
@@ -4267,6 +4328,7 @@ impl TuiState {
         self.second_opinion = tab.second_opinion;
         self.touched_files = tab.touched_files;
         self.touched_selected = tab.touched_selected;
+        self.diff_review = None;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4305,6 +4367,7 @@ impl TuiState {
         self.bookmark_cursor = 0;
         self.review = None;
         self.second_opinion = None;
+        self.diff_review = None;
         self.touched_files.clear();
         self.touched_selected = 0;
         self.find = None;
@@ -4377,6 +4440,7 @@ impl TuiState {
             self.bookmark_cursor = 0;
             self.review = None;
             self.second_opinion = None;
+            self.diff_review = None;
             self.touched_files.clear();
             self.touched_selected = 0;
             self.status = Status::Idle;
@@ -4574,6 +4638,9 @@ impl TuiState {
         if self.theme_editor.is_some() {
             return self.handle_theme_editor_key(key);
         }
+        if self.theme_picker.is_some() {
+            return self.handle_theme_picker_key(key);
+        }
         if self.image_overlay.is_some() {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
                 self.image_overlay = None;
@@ -4611,6 +4678,9 @@ impl TuiState {
         }
         if self.review.is_some() {
             return self.handle_review_key(key);
+        }
+        if self.diff_review.is_some() {
+            return self.handle_diff_review_key(key);
         }
         if self.approval.is_some() {
             return self.handle_approval_key(key);
@@ -5244,6 +5314,58 @@ impl TuiState {
         }
     }
 
+    pub fn open_theme_picker(&mut self) {
+        let names = crate::theme::theme_names();
+        if names.is_empty() {
+            return;
+        }
+        let selected = crate::theme::theme_index(&self.theme_name).min(names.len() - 1);
+        self.theme_picker = Some(ThemePicker {
+            names,
+            selected,
+            original: self.theme,
+            original_name: self.theme_name.clone(),
+        });
+    }
+
+    fn handle_theme_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut picker) = self.theme_picker.clone() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.theme = picker.original;
+                self.theme_name = picker.original_name.clone();
+                self.theme_picker = None;
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                picker.selected = picker.selected.saturating_sub(1);
+                if let Some(name) = picker.names.get(picker.selected).copied() {
+                    self.set_theme(name);
+                }
+                self.theme_picker = Some(picker);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                picker.selected = (picker.selected + 1).min(picker.names.len() - 1);
+                if let Some(name) = picker.names.get(picker.selected).copied() {
+                    self.set_theme(name);
+                }
+                self.theme_picker = Some(picker);
+            }
+            KeyCode::Enter => {
+                if let Some(name) = picker.names.get(picker.selected).copied() {
+                    self.set_theme(name);
+                }
+                self.theme_picker = None;
+                return vec![Effect::SaveTheme {
+                    theme: self.theme_name.clone(),
+                }];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
     pub fn open_theme_editor(&mut self) {
         let is_builtin = crate::theme::THEMES
             .iter()
@@ -5791,6 +5913,51 @@ impl TuiState {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn handle_diff_review_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(review) = self.diff_review.as_mut() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                self.diff_review = None;
+                return Vec::new();
+            }
+            KeyCode::Up | KeyCode::Char('k') => review.move_prev(),
+            KeyCode::Down | KeyCode::Char('j') => review.move_next(),
+            KeyCode::Char('a') => review.set_verdict(crate::diff_review::HunkVerdict::Accept),
+            KeyCode::Char('A') => review.set_all(crate::diff_review::HunkVerdict::Accept),
+            KeyCode::Char('r') => review.set_verdict(crate::diff_review::HunkVerdict::Revert),
+            KeyCode::Char('R') => review.set_all(crate::diff_review::HunkVerdict::Revert),
+            KeyCode::Enter => {
+                let targets = review.revert_targets();
+                self.diff_review = None;
+                if targets.is_empty() {
+                    self.info = Some("kept every hunk".to_string());
+                    return Vec::new();
+                }
+                let cwd = std::path::PathBuf::from(&self.cwd);
+                let mut reverted = 0usize;
+                for (path, index) in targets {
+                    let action = crate::git_panel::GitAction::RevertHunk { path, hunk: index };
+                    match crate::git_panel::execute_git_action(&cwd, &action) {
+                        Ok(_) => reverted += 1,
+                        Err(err) => {
+                            self.info = Some(format!("revert failed: {err}"));
+                            return vec![Effect::RefreshWorkspace];
+                        }
+                    }
+                }
+                self.info = Some(format!(
+                    "reverted {reverted} hunk{}",
+                    if reverted == 1 { "" } else { "s" }
+                ));
+                return vec![Effect::RefreshWorkspace];
+            }
+            _ => {}
+        }
+        Vec::new()
     }
 
     fn handle_review_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -6528,8 +6695,12 @@ impl TuiState {
                 return vec![Effect::RefreshPermissions];
             }
             "/compact" => {
-                if argument.trim().eq_ignore_ascii_case("preview") {
+                let trimmed = argument.trim();
+                if trimmed.eq_ignore_ascii_case("preview") {
                     return vec![Effect::CompactPreview];
+                }
+                if !trimmed.is_empty() {
+                    return vec![Effect::CompactWithSummary(trimmed.to_string())];
                 }
                 return vec![Effect::Compact];
             }
@@ -6537,6 +6708,15 @@ impl TuiState {
                 self.tab = SideTab::Diff;
                 self.sidebar_open = true;
                 return vec![Effect::RefreshWorkspace];
+            }
+            "/diff-review" => {
+                let cwd = std::path::PathBuf::from(&self.cwd);
+                let hunks = crate::diff_review::collect_hunks(&cwd, &self.touched_files);
+                match crate::diff_review::DiffReview::new(hunks) {
+                    Some(review) => self.diff_review = Some(review),
+                    None => self.info = Some("no hunks to review".to_string()),
+                }
+                return Vec::new();
             }
             "/git" => {
                 self.tab = SideTab::Git;
@@ -6779,6 +6959,10 @@ impl TuiState {
                     .to_ascii_lowercase();
                 if wanted == "editor" || wanted == "edit" {
                     self.open_theme_editor();
+                    return Vec::new();
+                }
+                if wanted == "picker" || wanted == "pick" || wanted == "list" {
+                    self.open_theme_picker();
                     return Vec::new();
                 }
                 if crate::theme::theme_names().contains(&wanted.as_str()) {
@@ -8791,6 +8975,36 @@ mod tests {
     }
 
     #[test]
+    fn theme_picker_previews_live_and_commits_or_cancels() {
+        let mut state = TuiState::new();
+        state.set_theme("forest");
+        typed(&mut state, "/theme picker");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        let picker = state.theme_picker.as_ref().expect("theme picker");
+        assert_eq!(picker.names[picker.selected], "forest");
+        assert_eq!(state.theme_name, "forest");
+        state.apply(key(KeyCode::Down));
+        let preview = state.theme_name.clone();
+        assert_ne!(preview, "forest");
+        assert_eq!(state.theme, crate::theme::theme_by_name(&preview));
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(state.theme_picker.is_none());
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::SaveTheme { theme }] if *theme == preview
+        ));
+        typed(&mut state, "/theme picker");
+        state.apply(key(KeyCode::Enter));
+        let committed = state.theme;
+        state.apply(key(KeyCode::Up));
+        assert_ne!(state.theme, committed);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.theme_picker.is_none());
+        assert_eq!(state.theme, committed);
+    }
+
+    #[test]
     fn theme_editor_edits_tokens_with_live_preview_and_cancel_restores() {
         let mut state = TuiState::new();
         state.set_theme("forest");
@@ -9602,6 +9816,16 @@ mod tests {
         typed(&mut state, "/compact preview");
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::CompactPreview]);
+        assert_eq!(state.input, "");
+
+        typed(&mut state, "/compact goal: ship the rename");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::CompactWithSummary(
+                "goal: ship the rename".to_string()
+            )]
+        );
         assert_eq!(state.input, "");
     }
 
@@ -11009,6 +11233,45 @@ mod tests {
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());
+    }
+
+    #[test]
+    fn diff_review_overlay_marks_hunks_and_closes_on_enter() {
+        let mut state = TuiState::new();
+        state.diff_review = crate::diff_review::DiffReview::new(vec![
+            crate::diff_review::ReviewHunk {
+                path: "src/lib.rs".to_string(),
+                index: 0,
+                header: "@@ -1,1 +1,1 @@".to_string(),
+                lines: vec!["-a".to_string(), "+b".to_string()],
+            },
+            crate::diff_review::ReviewHunk {
+                path: "src/lib.rs".to_string(),
+                index: 1,
+                header: "@@ -5,1 +5,1 @@".to_string(),
+                lines: vec!["-c".to_string(), "+d".to_string()],
+            },
+        ]);
+        state.apply(key(KeyCode::Char('r')));
+        state.apply(key(KeyCode::Char('j')));
+        state.apply(key(KeyCode::Char('a')));
+        let review = state.diff_review.as_ref().expect("review stays open");
+        assert_eq!(
+            review.verdicts,
+            vec![
+                crate::diff_review::HunkVerdict::Revert,
+                crate::diff_review::HunkVerdict::Accept
+            ]
+        );
+        state.apply(key(KeyCode::Char('A')));
+        let review = state.diff_review.as_ref().expect("review stays open");
+        assert!(review
+            .verdicts
+            .iter()
+            .all(|verdict| *verdict == crate::diff_review::HunkVerdict::Accept));
+        state.apply(key(KeyCode::Enter));
+        assert!(state.diff_review.is_none());
+        assert_eq!(state.info.as_deref(), Some("kept every hunk"));
     }
 
     #[test]

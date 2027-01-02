@@ -60,6 +60,7 @@ pub enum ChatCommand {
     Agent(Option<String>),
     Compact,
     CompactPreview,
+    CompactWithSummary(String),
     Git(Option<String>),
     Pr(Option<String>),
     Ci(Option<String>),
@@ -103,7 +104,8 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "agent" => ChatCommand::Agent(arg),
         "compact" => match arg.as_deref() {
             Some("preview") => ChatCommand::CompactPreview,
-            _ => ChatCommand::Compact,
+            Some(text) => ChatCommand::CompactWithSummary(text.to_string()),
+            None => ChatCommand::Compact,
         },
         "git" => ChatCommand::Git(arg),
         "pr" => ChatCommand::Pr(arg),
@@ -284,6 +286,7 @@ pub struct ChatRuntime {
     pub provider: Arc<dyn Provider>,
     pub model: String,
     pub max_turns: usize,
+    pub read_only: bool,
     pub agent: AgentSelection,
     pub commands: CommandResolver,
     pub store: SessionStore,
@@ -301,7 +304,8 @@ impl ChatRuntime {
     }
 
     fn build_loop(&self) -> (tipple_loop::LoopConfig, Arc<tipple_tools::ToolRegistry>) {
-        let tools = apply_agent_tools(tool_registry_in(&self.config, &self.cwd), &self.agent);
+        let agent = crate::run::with_read_only(self.agent.clone(), self.read_only);
+        let tools = apply_agent_tools(tool_registry_in(&self.config, &self.cwd), &agent);
         if self.config.review.enabled && !self.config.review.auto_approve {
             tools.wrap_review_tools(Arc::new(ChatReviewer));
         }
@@ -409,7 +413,7 @@ impl ChatRuntime {
         if let Some(model) = &selection.model {
             self.model = model.clone();
         }
-        self.agent = selection;
+        self.agent = crate::run::with_read_only(selection, self.read_only);
         if let (Some(session), Some(mode)) = (&self.session, Some(self.agent.name.clone())) {
             let _ = session.set_agent_mode(&mode);
         }
@@ -455,6 +459,15 @@ impl ChatRuntime {
     }
 
     async fn compact(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
+        self.compact_with_summary(out, err, None).await;
+    }
+
+    async fn compact_with_summary(
+        &mut self,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+        summary: Option<&str>,
+    ) {
         let (loop_config, tools) = self.build_loop();
         let mut agent = AgentLoop::new(self.provider.clone(), tools, loop_config, self.cwd.clone())
             .with_mcp_config(self.config.clone());
@@ -462,7 +475,15 @@ impl ChatRuntime {
             agent = agent.with_session(session.clone());
         }
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
-        match agent.compact_now(&mut self.history, &sink).await {
+        let outcome = match summary {
+            Some(text) => {
+                agent
+                    .compact_now_with_summary(&mut self.history, &sink, text)
+                    .await
+            }
+            None => agent.compact_now(&mut self.history, &sink).await,
+        };
+        match outcome {
             Ok(outcome) if outcome.compacted => {
                 let _ = writeln!(
                     out,
@@ -821,6 +842,10 @@ impl ChatRuntime {
             }
             ChatCommand::Compact => {
                 self.compact(out, err).await;
+                true
+            }
+            ChatCommand::CompactWithSummary(summary) => {
+                self.compact_with_summary(out, err, Some(&summary)).await;
                 true
             }
             ChatCommand::Pr(title) => {
@@ -1501,6 +1526,7 @@ mod tests {
             provider: Arc::new(MockProvider::new(reply)),
             model: "mock-1".to_string(),
             max_turns: DEFAULT_MAX_TURNS,
+            read_only: false,
             agent,
             commands: CommandResolver::default(),
             store,
@@ -1558,6 +1584,10 @@ mod tests {
         assert_eq!(
             parse_chat_input("/agent plan"),
             ChatCommand::Agent(Some("plan".to_string()))
+        );
+        assert_eq!(
+            parse_chat_input("/compact edited summary"),
+            ChatCommand::CompactWithSummary("edited summary".to_string())
         );
         assert_eq!(parse_chat_input("/compact"), ChatCommand::Compact);
         assert_eq!(
@@ -1814,6 +1844,7 @@ mod tests {
             provider: Arc::new(MockProvider::new("unused")),
             model: "mock-1".to_string(),
             max_turns: DEFAULT_MAX_TURNS,
+            read_only: false,
             agent: resolve_agent(std::path::Path::new("."), None).unwrap(),
             commands: CommandResolver::default(),
             store: second_store,

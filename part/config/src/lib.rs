@@ -195,6 +195,7 @@ pub struct ProviderConfig {
     pub project: Option<String>,
     pub location: Option<String>,
     pub credentials: Option<String>,
+    pub region: Option<String>,
     pub max_concurrent: Option<usize>,
 }
 
@@ -210,6 +211,7 @@ impl Default for ProviderConfig {
             project: None,
             location: None,
             credentials: None,
+            region: None,
             max_concurrent: None,
         }
     }
@@ -260,6 +262,7 @@ pub struct WebSearchConfig {
     pub base_url: Option<String>,
     pub max_results: usize,
     pub timeout_ms: u64,
+    pub cache_ttl_secs: u64,
 }
 
 impl Default for WebSearchConfig {
@@ -270,6 +273,7 @@ impl Default for WebSearchConfig {
             base_url: None,
             max_results: 5,
             timeout_ms: 10_000,
+            cache_ttl_secs: 300,
         }
     }
 }
@@ -863,6 +867,7 @@ pub struct BudgetConfig {
     pub session_usd: Option<f64>,
     pub daily_usd: Option<f64>,
     pub warn_at: Vec<f64>,
+    pub ask_at: Option<f64>,
 }
 
 impl Default for BudgetConfig {
@@ -871,6 +876,7 @@ impl Default for BudgetConfig {
             session_usd: None,
             daily_usd: None,
             warn_at: vec![0.8],
+            ask_at: None,
         }
     }
 }
@@ -1431,6 +1437,7 @@ pub struct RoutingConfig {
     pub tiers: BTreeMap<String, RoutingTierConfig>,
     pub role_tiers: BTreeMap<String, String>,
     pub tool_tiers: BTreeMap<String, String>,
+    pub task_types: BTreeMap<String, ModelRoleConfig>,
 }
 
 impl Default for RoutingConfig {
@@ -1441,6 +1448,7 @@ impl Default for RoutingConfig {
             tiers: BTreeMap::new(),
             role_tiers: BTreeMap::new(),
             tool_tiers: BTreeMap::new(),
+            task_types: BTreeMap::new(),
         }
     }
 }
@@ -2401,6 +2409,21 @@ mod tests {
     }
 
     #[test]
+    fn bedrock_provider_config_parses_region_and_credentials() {
+        let dir = TempDir::new("bedrock-config");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[providers.bedrock]\napi_key = \"AKIA:SECRET:TOKEN\"\nregion = \"eu-central-1\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let bedrock = loaded.providers.get("bedrock").unwrap();
+        assert_eq!(bedrock.api_key.as_deref(), Some("AKIA:SECRET:TOKEN"));
+        assert_eq!(bedrock.region.as_deref(), Some("eu-central-1"));
+    }
+
+    #[test]
     fn mcp_servers_parse() {
         let dir = TempDir::new("mcp");
         let path = dir.path.join("config.toml");
@@ -2630,6 +2653,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -2730,6 +2754,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -2761,6 +2786,7 @@ mod tests {
         config.providers.insert(
             "openai".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -2790,6 +2816,7 @@ mod tests {
         config.providers.insert(
             "gemini".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -2868,6 +2895,9 @@ model = "gpt-5"
 [routing.role_tiers]
 summariser = "budget"
 
+[routing.task_types.coding]
+model = "gpt-5"
+
 [routing.tool_tiers]
 task = "quality"
 
@@ -2887,6 +2917,10 @@ tier = "quality"
         assert_eq!(tier.max_input_cost_per_million, Some(5.0));
         assert_eq!(tier.fallback.len(), 1);
         assert_eq!(config.routing.role_tiers["summariser"], "budget");
+        assert_eq!(
+            config.routing.task_types["coding"].model.as_deref(),
+            Some("gpt-5")
+        );
         assert_eq!(config.routing.tool_tiers["task"], "quality");
         assert_eq!(config.roles.coder.tier.as_deref(), Some("quality"));
         let defaults = Config::default().routing;

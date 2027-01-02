@@ -23,7 +23,7 @@ The installer picks the release archive for the machine it runs on, verifies
 it against the published SHA256 file, installs `tipple` into `~/.local/bin`
 (use `--prefix DIR` to change that), and links `tt` beside it. `--version
 vX.Y.Z` pins a release, and every release also carries a combined
-`SHA256SUMS`.
+`SHA256SUMS` signed with Sigstore (`SHA256SUMS.sigstore`).
 
 | Platform | Release assets |
 | --- | --- |
@@ -137,6 +137,7 @@ writes `config.toml` for you.
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
 | `tipple bisect --test <cmd>` | Auto-bisect git history in throwaway worktrees to find the breaking commit, with culprit diff and revert hint |
 | `tipple rewind [--list] [--turn <n>] [--no-files] [--session <id>]` | List session turns or rewind the workspace and transcript to the end of an earlier turn |
+| `tipple revert [--list] [--message <n>] [--no-files] [--session <id>]` | List session messages or revert the transcript and the files touched after that message back to that point |
 | `tipple policy check <read\|write\|exec> <target>` | Dry-run the `[[policy.rules]]` allow/deny globs for a path or command and print the decision and matched rule |
 | `[policy] shell_allowlist_mode` + `shell_allowlist` | Allow configured shell command prefixes or glob patterns to run without asking while everything else asks; denies still win and `tipple policy check exec` shows the matched entry |
 | `tipple undo-tree list\|diff\|restore\|capture` | Per-turn workspace snapshots: list turns, diff a turn or one file, and restore one file or the whole tree to an earlier turn with a conflict report instead of a silent overwrite |

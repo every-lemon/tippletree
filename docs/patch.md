@@ -28,6 +28,24 @@ run again with "apply": true to write these changes
 
 Nothing on disk changes until the same patch is sent with `"apply": true`.
 
+## Dry run
+
+`"dry_run": true` computes the plan and shows the same diff with no writes,
+even when `"apply": true` is also set:
+
+```
+dry run: 1 file(s) would change; nothing written
+update src/parse.rs (+1 -1)
+--- a/src/parse.rs
++++ b/src/parse.rs
+ fn parse() {}
+-old();
++new();
+run again without "dry_run" and with "apply": true to write these changes
+```
+
+Conflicts are still reported exactly as in review mode.
+
 ## Conflict detection
 
 Every file is planned in memory first. The patch is refused, with no writes at
@@ -69,6 +87,7 @@ review that a preview shows.
 | --- | --- |
 | `patch` | unified diff text (required) |
 | `apply` | `true` writes the change; `false` (default) returns the review only |
+| `dry_run` | `true` computes and shows the diff with no writes; wins over `apply` |
 | `force` | bypass stale-read protection and overwrite existing add/rename targets |
 
 The tool defaults to `allow`, like `apply_patch`. The loop treats `patch` like
@@ -79,6 +98,7 @@ output when enabled.
 ## Relationship to `apply_patch`
 
 `apply_patch` remains available as the quick single-pass apply the model has
-used all along. Use `patch` when a diff spans several files, when the change
-should be reviewed first, or when a partial apply would leave the tree
-inconsistent.
+used all along, and it accepts `"dry_run": true` too: it plans every file and
+reports `would add/update/rename/delete <path>` lines without writing. Use
+`patch` when a diff spans several files, when the change should be reviewed
+first, or when a partial apply would leave the tree inconsistent.

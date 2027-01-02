@@ -23,6 +23,7 @@ pub mod extension_commands;
 pub mod fix_last_commands;
 pub mod http_commands;
 pub mod init_commands;
+pub mod init_wizard;
 pub mod local_commands;
 pub mod log_commands;
 pub mod logging;
@@ -60,7 +61,7 @@ use tipple_provider::{known_providers, static_catalog, ProviderCatalog};
 
 use crate::run::{
     apply_agent_instructions, apply_agent_tools, loop_config, resolve_agent, select_model,
-    select_provider, stream_agent_with_history_images, tool_registry_in,
+    select_provider, stream_agent_with_history_images, tool_registry_in, with_read_only,
 };
 
 #[derive(Parser, Debug)]
@@ -139,6 +140,11 @@ pub struct ChatArgs {
     pub provider: Option<String>,
     #[arg(long, help = "Maximum agent turns per message")]
     pub max_turns: Option<usize>,
+    #[arg(
+        long = "read-only",
+        help = "Expose only read-only tools (read, glob, grep) for this session"
+    )]
+    pub read_only: bool,
 }
 
 #[derive(Args, Debug)]
@@ -153,6 +159,11 @@ pub struct RunArgs {
     pub cwd: Option<PathBuf>,
     #[arg(long, help = "Maximum agent turns")]
     pub max_turns: Option<usize>,
+    #[arg(
+        long = "read-only",
+        help = "Expose only read-only tools (read, glob, grep) for this session"
+    )]
+    pub read_only: bool,
     #[arg(
         long,
         value_name = "AGENT",
@@ -886,8 +897,20 @@ pub enum SessionsAction {
         tags: Vec<String>,
         #[arg(long, help = "Only show sessions in this folder")]
         folder: Option<String>,
+        #[arg(long, help = "Only show sessions that have no folder")]
+        unfiled: bool,
+        #[arg(
+            long,
+            help = "Only show sessions whose id, title, label, model, cwd, folder, or tags contain this text"
+        )]
+        search: Option<String>,
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
+    },
+    #[command(about = "List the folders sessions are filed under, with session counts")]
+    Folders {
+        #[arg(long, help = "Emit the folder counts as JSON")]
+        json: bool,
     },
     #[command(about = "Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic")]
     Export {
@@ -956,6 +979,13 @@ pub enum SessionsAction {
             help = "Fork after this user turn (defaults to the current end)"
         )]
         at_turn: Option<usize>,
+        #[arg(
+            long,
+            value_name = "N",
+            conflicts_with = "at_turn",
+            help = "Fork after this message index, counted from 1"
+        )]
+        at_message: Option<usize>,
         #[arg(
             long = "name",
             alias = "label",
@@ -1093,6 +1123,8 @@ pub struct SessionsArgs {
     pub tags: Vec<String>,
     #[arg(long, help = "Only show sessions in this folder")]
     pub folder: Option<String>,
+    #[arg(long, help = "Only show sessions that have no folder")]
+    pub unfiled: bool,
     #[arg(long, help = "Only show pinned sessions")]
     pub pinned: bool,
 }
@@ -1679,6 +1711,13 @@ pub enum ConfigAction {
     },
     #[command(about = "Print the effective config as redacted TOML")]
     Show,
+    #[command(
+        about = "Show effective config values against defaults with the layer that set each one"
+    )]
+    Diff {
+        #[arg(long, help = "Emit machine-readable JSON")]
+        json: bool,
+    },
     #[command(about = "Validate config values and print issues with key paths")]
     Validate {
         #[arg(long, help = "Emit machine-readable JSON")]
@@ -1867,6 +1906,20 @@ pub enum PolicyCheckAction {
         #[arg(long, help = "Emit JSON instead of text")]
         json: bool,
     },
+    #[command(
+        about = "Simulate a shell command and show whether it is allowed and by which rule or allowlist entry"
+    )]
+    Simulate {
+        #[arg(help = "Shell command line to simulate")]
+        command: String,
+        #[arg(
+            long,
+            help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
     #[command(about = "Show the org, project, and user policy layers and the merged rule set")]
     Layers {
         #[arg(
@@ -1926,6 +1979,24 @@ pub struct RewindArgs {
     #[arg(
         long,
         help = "Leave workspace files untouched and only rewind the conversation"
+    )]
+    pub no_files: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct RevertArgs {
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+    #[arg(long, help = "List messages without reverting anything")]
+    pub list: bool,
+    #[arg(
+        long,
+        help = "Message to revert to: keeps this message and drops later ones (0 drops every message)"
+    )]
+    pub message: Option<usize>,
+    #[arg(
+        long,
+        help = "Leave workspace files untouched and only revert the conversation"
     )]
     pub no_files: bool,
 }
@@ -2302,6 +2373,11 @@ pub struct InitArgs {
     pub global: bool,
     #[arg(long, help = "Overwrite existing template files")]
     pub force: bool,
+    #[arg(
+        long,
+        help = "Ask for provider, model, policy preset, and workspace, then write the config"
+    )]
+    pub wizard: bool,
 }
 
 #[derive(Args, Debug)]
@@ -2347,6 +2423,15 @@ pub struct MigrateArgs {
     pub force: bool,
     #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DoctorArgs {
+    #[arg(
+        long,
+        help = "Repair safe config values and create missing state directories"
+    )]
+    pub fix: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -2434,7 +2519,7 @@ pub enum Command {
     #[command(about = "List, show, or run saved HTTP requests")]
     Http(HttpArgs),
     #[command(about = "Diagnose the installation and environment")]
-    Doctor,
+    Doctor(DoctorArgs),
     #[command(about = "Inspect lifecycle hooks")]
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
@@ -2453,6 +2538,11 @@ pub enum Command {
         about = "List session turns or rewind the workspace and conversation to an earlier turn"
     )]
     Rewind(RewindArgs),
+    #[command(
+        name = "revert",
+        about = "List session messages or revert the conversation and workspace files to an earlier message"
+    )]
+    Revert(RevertArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
     #[command(about = "Start and manage live preview dev servers")]
@@ -2483,7 +2573,7 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
-    #[command(about = "List, show, attach to, wait for, or kill background jobs")]
+    #[command(about = "List, show, follow, wait for, or kill background jobs")]
     Jobs(JobsArgs),
     #[command(about = "Map the repository: ranked files with their symbols and dependencies")]
     Map(MapArgs),
@@ -2959,6 +3049,8 @@ pub struct GitArgs {
 
 #[derive(Args, Debug)]
 pub struct AuditLogArgs {
+    #[command(subcommand)]
+    pub action: Option<AuditLogAction>,
     #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
     pub tail: usize,
     #[arg(long, help = "Emit raw entries as JSON")]
@@ -2972,6 +3064,32 @@ pub struct AuditLogArgs {
         help = "Write the chained log as JSONL to a file, or - for stdout"
     )]
     pub export: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AuditLogAction {
+    #[command(about = "Search audit entries by tool and time")]
+    Search(AuditLogSearchArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct AuditLogSearchArgs {
+    #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
+    pub tail: usize,
+    #[arg(long, help = "Emit matching entries as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Only show entries for one tool")]
+    pub tool: Option<String>,
+    #[arg(
+        long,
+        help = "Only show entries at or after this time (unix seconds, unix milliseconds, or a span like 30m, 2h, 7d)"
+    )]
+    pub since: Option<String>,
+    #[arg(
+        long,
+        help = "Only show entries at or before this time (unix seconds, unix milliseconds, or a span like 30m, 2h, 7d)"
+    )]
+    pub until: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -3468,6 +3586,13 @@ pub enum JobsAction {
         #[arg(long, help = "Emit the job as JSON")]
         json: bool,
     },
+    #[command(about = "Follow a job's log like tail -f, handling rotation")]
+    Logs {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 10, help = "Lines to print before following")]
+        lines: usize,
+    },
     #[command(about = "Wait for running jobs to finish and report each completion")]
     Watch {
         #[arg(long, default_value_t = 1000, help = "Poll interval in milliseconds")]
@@ -3950,6 +4075,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         Ok(selection) => selection,
         Err(err) => return Output::error(format!("tipple: {err}")),
     };
+    let selection = with_read_only(selection, args.read_only);
     let (provider_name, provider, model) = if demo {
         (
             tipple_tui::demo::DEMO_PROVIDER.to_string(),
@@ -4032,6 +4158,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         provider,
         model,
         max_turns,
+        read_only: args.read_only,
         agent: selection,
         commands,
         store,
@@ -4248,6 +4375,58 @@ fn jobs_wait(registry: &tipple_jobs::JobRegistry, id: &str, timeout: u64, json: 
     }
 }
 
+fn jobs_logs(registry: &tipple_jobs::JobRegistry, id: &str, lines: usize) -> Output {
+    match registry.get(id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Output::error(format!("tipple jobs: no background job with id {id}")),
+        Err(err) => return Output::error(format!("tipple jobs: {err}")),
+    }
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    let raw = registry.tail(id, 512 * 1024).unwrap_or_default();
+    let prefix = tail_job_lines(&raw, lines);
+    if !prefix.is_empty() {
+        let _ = writeln!(handle, "{prefix}");
+        let _ = handle.flush();
+    }
+    let path = registry.log_path(id);
+    let mut follower = tipple_jobs::LogFollower::open(&path);
+    follower.start_at_end();
+    loop {
+        match follower.poll(64 * 1024) {
+            Ok((chunk, rotated)) => {
+                if rotated {
+                    let _ = writeln!(handle, "\n[log rotated]\n");
+                    let _ = handle.flush();
+                }
+                if !chunk.is_empty() {
+                    let _ = handle.write_all(chunk.as_bytes());
+                    let _ = handle.flush();
+                }
+            }
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        }
+        let record = match registry.get(id) {
+            Ok(Some(record)) => record,
+            Ok(None) => break,
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        };
+        if !record.status.is_running() {
+            if let Ok((chunk, _)) = follower.poll(64 * 1024) {
+                if !chunk.is_empty() {
+                    let _ = handle.write_all(chunk.as_bytes());
+                    let _ = handle.flush();
+                }
+            }
+            let _ = writeln!(handle, "\njob {} {}", record.id, job_status_text(&record));
+            let _ = handle.flush();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Output::ok(String::new())
+}
+
 fn jobs_command(args: JobsArgs) -> Output {
     let registry = tipple_jobs::JobRegistry::from_env();
     match args.action.unwrap_or(JobsAction::List { json: false }) {
@@ -4296,6 +4475,7 @@ fn jobs_command(args: JobsArgs) -> Output {
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
         JobsAction::Wait { id, timeout, json } => jobs_wait(&registry, &id, timeout, json),
+        JobsAction::Logs { id, lines } => jobs_logs(&registry, &id, lines),
         JobsAction::Watch {
             interval_ms,
             notify,
@@ -5687,6 +5867,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         Ok(selection) => selection,
         Err(err) => return Output::error(format!("tipple: {err}")),
     };
+    let selection = with_read_only(selection, args.read_only);
     let (provider_name, provider, model) = if demo {
         (
             tipple_tui::demo::DEMO_PROVIDER.to_string(),
@@ -6285,10 +6466,90 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
     out
 }
 
+fn narrow_search_results(
+    results: Vec<tipple_session::SessionSearchResult>,
+    allowed: Option<std::collections::HashSet<String>>,
+) -> Vec<tipple_session::SessionSearchResult> {
+    match allowed {
+        Some(ids) => results
+            .into_iter()
+            .filter(|result| ids.contains(&result.session_id))
+            .collect(),
+        None => results,
+    }
+}
+
+fn summarize_session_folders(
+    summaries: &[tipple_session::SessionSummary],
+) -> (Vec<(String, usize)>, usize) {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut unfiled = 0usize;
+    for summary in summaries {
+        match summary.folder.as_deref().map(str::trim) {
+            Some(folder) if !folder.is_empty() => {
+                *counts.entry(folder.to_string()).or_insert(0) += 1
+            }
+            _ => unfiled += 1,
+        }
+    }
+    let mut folders: Vec<(String, usize)> = counts.into_iter().collect();
+    folders.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    (folders, unfiled)
+}
+
+fn format_session_folders(folders: &[(String, usize)], unfiled: usize) -> String {
+    let plural = |count: usize| if count == 1 { "" } else { "s" };
+    if folders.is_empty() {
+        return format!(
+            "no session folders yet ({unfiled} unfiled session{}).\n",
+            plural(unfiled)
+        );
+    }
+    let width = folders
+        .iter()
+        .map(|(folder, _)| folder.chars().count())
+        .chain(std::iter::once("unfiled".len()))
+        .max()
+        .unwrap_or(0);
+    let mut out = String::new();
+    for (folder, count) in folders {
+        out.push_str(&format!(
+            "{folder:<width$}  {count} session{}\n",
+            plural(*count)
+        ));
+    }
+    out.push_str(&format!(
+        "{:<width$}  {unfiled} session{}\n",
+        "unfiled",
+        plural(unfiled)
+    ));
+    out
+}
+
+fn session_matches_text(summary: &tipple_session::SessionSummary, needle: &str) -> bool {
+    let contains = |value: &str| value.to_ascii_lowercase().contains(needle);
+    if [
+        summary.id.as_str(),
+        summary.model.as_str(),
+        summary.cwd.as_str(),
+        summary.title.as_deref().unwrap_or(""),
+        summary.label.as_deref().unwrap_or(""),
+        summary.folder.as_deref().unwrap_or(""),
+    ]
+    .iter()
+    .any(|value| contains(value))
+    {
+        return true;
+    }
+    summary.tags.iter().any(|tag| contains(tag.as_str()))
+}
+
 fn filter_sessions(
     summaries: Vec<tipple_session::SessionSummary>,
     tags: &[String],
     folder: Option<&str>,
+    unfiled: bool,
+    search: Option<&str>,
     pinned: bool,
 ) -> Vec<tipple_session::SessionSummary> {
     let wanted_tags: Vec<String> = tags
@@ -6297,10 +6558,16 @@ fn filter_sessions(
         .filter(|tag| !tag.is_empty())
         .collect();
     let wanted_folder = folder.map(str::trim).filter(|value| !value.is_empty());
+    let needle = search
+        .map(|text| text.trim().to_ascii_lowercase())
+        .filter(|text| !text.is_empty());
     summaries
         .into_iter()
         .filter(|summary| {
             if pinned && !summary.pinned {
+                return false;
+            }
+            if unfiled && summary.folder.is_some() {
                 return false;
             }
             if let Some(folder) = wanted_folder {
@@ -6310,6 +6577,11 @@ fn filter_sessions(
                     .map(|value| value.eq_ignore_ascii_case(folder))
                     .unwrap_or(false);
                 if !matches {
+                    return false;
+                }
+            }
+            if let Some(needle) = &needle {
+                if !session_matches_text(summary, needle) {
                     return false;
                 }
             }
@@ -6663,6 +6935,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 live,
                 tags,
                 folder,
+                unfiled,
+                search,
                 pinned,
             } => {
                 if live {
@@ -6674,6 +6948,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                                 summaries,
                                 &tags,
                                 folder.as_deref(),
+                                unfiled,
+                                search.as_deref(),
                                 pinned,
                             )));
                             output.stderr = skipped_session_warnings(&skipped);
@@ -6683,6 +6959,32 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     }
                 }
             }
+            SessionsAction::Folders { json } => match store.list_with_skipped() {
+                Ok((summaries, skipped)) => {
+                    let (folders, unfiled) = summarize_session_folders(&summaries);
+                    let mut output = if json {
+                        let entries: Vec<serde_json::Value> = folders
+                            .iter()
+                            .map(|(folder, count)| {
+                                serde_json::json!({"folder": folder, "sessions": count})
+                            })
+                            .collect();
+                        Output::ok(format!(
+                            "{}\n",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "folders": entries,
+                                "unfiled": unfiled,
+                            }))
+                            .unwrap_or_else(|_| "{}".to_string())
+                        ))
+                    } else {
+                        Output::ok(format_session_folders(&folders, unfiled))
+                    };
+                    output.stderr = skipped_session_warnings(&skipped);
+                    output
+                }
+                Err(err) => sessions_error(err),
+            },
             SessionsAction::Tag { id, tags } => match session_tag_command(&store, &id, &tags, true)
             {
                 Ok(message) => Output::ok(message),
@@ -6866,8 +7168,17 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     Err(err) => sessions_error(err),
                 };
             }
-            SessionsAction::Fork { id, at_turn, name } => {
-                match store.fork_session(&id, at_turn, name.as_deref()) {
+            SessionsAction::Fork {
+                id,
+                at_turn,
+                at_message,
+                name,
+            } => {
+                let forked = match at_message {
+                    Some(index) => store.fork_session_at_message(&id, index, name.as_deref()),
+                    None => store.fork_session(&id, at_turn, name.as_deref()),
+                };
+                match forked {
                     Ok(fork) => Output::ok(format!(
                         "forked session {id} -> {} ({}, turn {}, {} message{})\n",
                         fork.session.id(),
@@ -6966,8 +7277,32 @@ async fn sessions_command(args: SessionsArgs) -> Output {
     }
     if let Some(query) = &args.search {
         let filter = session_search_filter(args.cwd.clone(), args.model.clone(), args.since);
+        let narrowed =
+            !args.tags.is_empty() || args.folder.is_some() || args.unfiled || args.pinned;
+        let allowed = if narrowed {
+            match store.list() {
+                Ok(summaries) => Some(
+                    filter_sessions(
+                        summaries,
+                        &args.tags,
+                        args.folder.as_deref(),
+                        args.unfiled,
+                        None,
+                        args.pinned,
+                    )
+                    .into_iter()
+                    .map(|summary| summary.id)
+                    .collect::<std::collections::HashSet<String>>(),
+                ),
+                Err(err) => return sessions_error(err),
+            }
+        } else {
+            None
+        };
         return match store.search_with(query, &filter) {
-            Ok(results) => Output::ok(format_session_search(&results)),
+            Ok(results) => Output::ok(format_session_search(&narrow_search_results(
+                results, allowed,
+            ))),
             Err(err) => sessions_error(err),
         };
     }
@@ -6979,6 +7314,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             summaries,
             &args.tags,
             args.folder.as_deref(),
+            args.unfiled,
+            None,
             args.pinned,
         ))),
         Err(err) => sessions_error(err),
@@ -7770,6 +8107,98 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
             out.push_str(&format!("{}\n", evaluation.explanation));
             Output::ok(out)
         }
+        PolicyCheckAction::Simulate { command, cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            let effective = match policy_effective(&config, &workspace) {
+                Ok(effective) => effective,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let rules = match tipple_sandbox::PolicyRuleSet::from_config(&effective.policy.rules) {
+                Ok(rules) => rules,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation = rules.evaluate_with_home(
+                tipple_sandbox::PolicyAction::Exec,
+                &command,
+                &workspace,
+                home.as_deref(),
+            );
+            let mut source = "rule";
+            if evaluation.decision.is_none() && effective.policy.shell_allowlist_mode {
+                let allowlist =
+                    tipple_sandbox::ShellAllowlist::new(true, &effective.policy.shell_allowlist);
+                let allowlist_evaluation = allowlist.evaluate(&command);
+                if allowlist_evaluation.decision.is_some() {
+                    evaluation = allowlist_evaluation;
+                    source = "allowlist";
+                }
+            }
+            let (decision, fallback) = match evaluation.decision {
+                Some(decision) => (decision.label().to_string(), None),
+                None => {
+                    let permission = config
+                        .tools
+                        .permissions
+                        .get("shell")
+                        .copied()
+                        .unwrap_or(config.tools.default);
+                    source = "default";
+                    (
+                        match permission {
+                            tipple_config::Permission::Allow => "allow",
+                            tipple_config::Permission::Ask => "ask",
+                            tipple_config::Permission::Deny => "deny",
+                        }
+                        .to_string(),
+                        Some(permission),
+                    )
+                }
+            };
+            if json {
+                let body = serde_json::json!({
+                    "action": evaluation.action.label(),
+                    "target": evaluation.target,
+                    "decision": decision,
+                    "source": source,
+                    "rule": evaluation.rule.as_ref().map(|rule| rule.label()),
+                    "pattern": evaluation.rule.as_ref().map(|rule| rule.pattern.clone()),
+                    "reason": evaluation.rule.as_ref().and_then(|rule| rule.reason.clone()),
+                    "matching": evaluation.matching,
+                    "allowlist_mode": effective.policy.shell_allowlist_mode,
+                    "explanation": evaluation.explanation,
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            let mut out = format!("decision: {decision}\nsource: {source}\n");
+            match &evaluation.rule {
+                Some(rule) => {
+                    out.push_str(&format!(
+                        "rule: {} ({} {})\n",
+                        rule.label(),
+                        rule.action.label(),
+                        rule.pattern
+                    ));
+                    if let Some(reason) = &rule.reason {
+                        out.push_str(&format!("reason: {reason}\n"));
+                    }
+                }
+                None if fallback.is_some() => {
+                    out.push_str("rule: no rule or allowlist entry matched\n")
+                }
+                None => {}
+            }
+            out.push_str(&format!("target: {}\n", evaluation.target));
+            if fallback.is_none() {
+                out.push_str(&format!("{}\n", evaluation.explanation));
+            } else {
+                out.push_str(&format!(
+                    "shell falls back to the configured default permission ({})\n",
+                    evaluation.explanation
+                ));
+            }
+            Output::ok(out)
+        }
         PolicyCheckAction::Layers { cwd, json } => {
             let workspace = policy_workspace(cwd);
             policy_layers_report(&config, &workspace, json)
@@ -8307,6 +8736,95 @@ fn rewind_command(args: RewindArgs) -> Output {
         outcome.kept_turns,
         outcome.removed_messages,
         outcome.removed_turns,
+        reverted.len()
+    );
+    for record in &reverted {
+        if record.existed {
+            out.push_str(&format!("  restored {} (#{})\n", record.path, record.id));
+        } else {
+            out.push_str(&format!("  removed {} (#{})\n", record.path, record.id));
+        }
+    }
+    Output::ok(out)
+}
+
+fn format_messages(messages: &[tipple_session::SessionMessage]) -> String {
+    if messages.is_empty() {
+        return "no messages in this session\n".to_string();
+    }
+    let mut out = String::new();
+    for message in messages {
+        out.push_str(&format!(
+            "{:>3}  {}  {:<9}  {}\n",
+            message.index,
+            format_timestamp(message.ts),
+            role_label(message.role),
+            message.preview
+        ));
+    }
+    out
+}
+
+fn role_label(role: tipple_provider::Role) -> &'static str {
+    match role {
+        tipple_provider::Role::System => "system",
+        tipple_provider::Role::User => "user",
+        tipple_provider::Role::Assistant => "assistant",
+        tipple_provider::Role::Tool => "tool",
+    }
+}
+
+fn revert_command(args: RevertArgs) -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match store.list() {
+            Ok(summaries) => match summaries.first() {
+                Some(summary) => summary.id.clone(),
+                None => return Output::ok("no sessions found\n".to_string()),
+            },
+            Err(err) => return Output::error(format!("tipple revert: {err}")),
+        },
+    };
+    let session = match store.open(&session_id) {
+        Ok(session) => session,
+        Err(err) => return Output::error(format!("tipple revert: {err}")),
+    };
+    let messages = match session.messages() {
+        Ok(messages) => messages,
+        Err(err) => return Output::error(format!("tipple revert: {err}")),
+    };
+    let Some(target) = args.message else {
+        return Output::ok(format_messages(&messages));
+    };
+    if args.list {
+        return Output::ok(format_messages(&messages));
+    }
+    let outcome = match session.revert_to_message(target) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple revert: {err}")),
+    };
+    if outcome.removed_messages == 0 {
+        return Output::ok(format!(
+            "session {session_id} has nothing after message {target}: {} message(s) kept\n",
+            outcome.kept_messages
+        ));
+    }
+    let mut reverted = Vec::new();
+    if !args.no_files {
+        if let Some(cutoff) = outcome.cutoff_ts {
+            let checkpoints = tipple_tools::CheckpointStore::default_state();
+            match checkpoints.revert_after(&session_id, cutoff) {
+                Ok(records) => reverted = records,
+                Err(err) => return Output::error(format!("tipple revert: {err}")),
+            }
+        }
+    }
+    let mut out = format!(
+        "reverted session {session_id} to message {}: kept {} message(s), removed {} message(s), reverted {} file checkpoint(s)\n",
+        target,
+        outcome.kept_messages,
+        outcome.removed_messages,
         reverted.len()
     );
     for record in &reverted {
@@ -9522,6 +10040,13 @@ fn config_command(args: ConfigArgs) -> Output {
             }
         }
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
+        Some(ConfigAction::Diff { json }) => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            match config_commands::config_diff(&paths, &cwd, &|key| std::env::var(key).ok(), json) {
+                Ok(report) => Output::ok(report),
+                Err(err) => Output::error(format!("tipple config: {err}")),
+            }
+        }
         Some(ConfigAction::Validate { json }) => {
             let themes = tipple_tui::theme::theme_names();
             let mut issues = config_commands::validate_config(
@@ -10073,11 +10598,12 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Config(_)) => "config",
         Some(Command::Mcp(_)) => "mcp",
         Some(Command::Agent(_)) => "agent",
-        Some(Command::Doctor) => "doctor",
+        Some(Command::Doctor(_)) => "doctor",
         Some(Command::Hooks(_)) => "hooks",
         Some(Command::Undo(_)) => "undo",
         Some(Command::Policy(_)) => "policy",
         Some(Command::UndoTree(_)) => "undo-tree",
+        Some(Command::Revert(_)) => "revert",
         Some(Command::Snapshot(_)) => "snapshot",
         Some(Command::Bisect(_)) => "bisect",
         Some(Command::Skills(_)) => "skills",
@@ -10188,6 +10714,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Policy(args)) => policy_command(args),
         Some(Command::UndoTree(args)) => undo_tree_command(args),
         Some(Command::Rewind(args)) => rewind_command(args),
+        Some(Command::Revert(args)) => revert_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Preview(args)) => with_runtime(preview_command(args)),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
@@ -10270,8 +10797,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Snippets(args)) => snippet_commands::snippet_command(args),
         Some(Command::Http(args)) => http_commands::http_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
-        Some(Command::Doctor) => {
-            let (report, code) = doctor::run();
+        Some(Command::Doctor(args)) => {
+            let (report, code) = doctor::run(args.fix);
             Output {
                 stdout: report,
                 stderr: String::new(),
@@ -10483,6 +11010,25 @@ mod tests {
                 assert!(!args.json);
                 assert!(args.path.is_none());
             }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_only_session_flag_parses() {
+        let cli = Cli::try_parse_from(["tipple", "run", "--read-only", "inspect"]).unwrap();
+        match cli.command {
+            Some(Command::Run(args)) => assert!(args.read_only),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "chat", "--read-only"]).unwrap();
+        match cli.command {
+            Some(Command::Chat(args)) => assert!(args.read_only),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "run", "inspect"]).unwrap();
+        match cli.command {
+            Some(Command::Run(args)) => assert!(!args.read_only),
             other => panic!("unexpected command: {other:?}"),
         }
     }
@@ -10765,6 +11311,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -10887,6 +11434,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -11121,6 +11669,8 @@ mod tests {
         assert!(output.stdout.contains("tipple doctor"));
         assert!(output.stdout.contains("state dir"));
         assert!(output.code == 0 || output.code == 1);
+        let cli = Cli::try_parse_from(["tipple", "doctor", "--fix"]).expect("parse doctor fix");
+        assert!(matches!(cli.command, Some(Command::Doctor(args)) if args.fix));
     }
 
     #[test]
@@ -11245,15 +11795,101 @@ mod tests {
         assert!(text.contains("* Fix compile  aaa"));
         assert!(text.contains("[release]"));
         assert!(text.contains("#bug #ui"));
-        let pinned = filter_sessions(summaries.clone(), &[], None, true);
+        let pinned = filter_sessions(summaries.clone(), &[], None, false, None, true);
         assert_eq!(pinned.len(), 1);
         assert_eq!(pinned[0].id, "aaa");
-        let tagged = filter_sessions(summaries.clone(), &["#bug".to_string()], None, false);
+        let tagged = filter_sessions(
+            summaries.clone(),
+            &["#bug".to_string()],
+            None,
+            false,
+            None,
+            false,
+        );
         assert_eq!(tagged.len(), 1);
-        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false);
+        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false, None, false);
         assert_eq!(foldered.len(), 1);
-        let ui = filter_sessions(summaries, &["ui".to_string()], None, false);
+        let unfiled = filter_sessions(summaries.clone(), &[], None, true, None, false);
+        assert_eq!(unfiled.len(), 1);
+        assert_eq!(unfiled[0].id, "bbb");
+        let by_title = filter_sessions(summaries.clone(), &[], None, false, Some("COMPILE"), false);
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].id, "aaa");
+        let by_tag = filter_sessions(summaries.clone(), &[], None, false, Some("ui"), false);
+        assert_eq!(by_tag.len(), 2);
+        let by_id = filter_sessions(summaries.clone(), &[], None, false, Some("bbb"), false);
+        assert_eq!(by_id.len(), 1);
+        assert_eq!(by_id[0].id, "bbb");
+        let ui = filter_sessions(summaries, &["ui".to_string()], None, false, None, false);
         assert_eq!(ui.len(), 2);
+    }
+
+    #[test]
+    fn session_folders_are_counted_and_sorted_by_size() {
+        let make = |id: &str, folder: Option<&str>| tipple_session::SessionSummary {
+            id: id.to_string(),
+            created_at: 1,
+            updated_at: 2,
+            cwd: "/repo".to_string(),
+            model: "m".to_string(),
+            parent_id: None,
+            origin_id: None,
+            label: None,
+            title: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: folder.map(str::to_string),
+            message_count: 1,
+        };
+        let summaries = vec![
+            make("a", Some("release")),
+            make("b", Some("ui")),
+            make("c", Some("ui")),
+            make("d", None),
+            make("e", Some("   ")),
+        ];
+        let (folders, unfiled) = summarize_session_folders(&summaries);
+        assert_eq!(
+            folders,
+            vec![("ui".to_string(), 2), ("release".to_string(), 1)]
+        );
+        assert_eq!(unfiled, 2);
+        let text = format_session_folders(&folders, unfiled);
+        assert!(text.contains("ui"), "{text}");
+        assert!(text.contains("2 sessions"), "{text}");
+        assert!(text.contains("unfiled"), "{text}");
+        assert!(
+            format_session_folders(&[], 0).contains("no session folders yet"),
+            "empty listing"
+        );
+    }
+
+    #[test]
+    fn search_results_keep_only_sessions_that_pass_the_list_filters() {
+        let results = vec![
+            tipple_session::SessionSearchResult {
+                session_id: "aaa".to_string(),
+                title: Some("Fix compile".to_string()),
+                last_used: 2,
+                snippet: "compile".to_string(),
+                message_index: 0,
+                score: 1.0,
+            },
+            tipple_session::SessionSearchResult {
+                session_id: "bbb".to_string(),
+                title: None,
+                last_used: 3,
+                snippet: "compile".to_string(),
+                message_index: 0,
+                score: 0.5,
+            },
+        ];
+        let allowed: std::collections::HashSet<String> =
+            std::collections::HashSet::from(["bbb".to_string()]);
+        let narrowed = narrow_search_results(results.clone(), Some(allowed));
+        assert_eq!(narrowed.len(), 1);
+        assert_eq!(narrowed[0].session_id, "bbb");
+        assert_eq!(narrow_search_results(results, None).len(), 2);
     }
 
     #[test]
@@ -11400,6 +12036,52 @@ mod tests {
         assert!(formatted.contains("3 msgs"));
         assert!(formatted.contains("fix parser"));
         assert!(format_turns(&[]).contains("no turns"));
+    }
+
+    #[test]
+    fn revert_args_parse_and_message_rows_format() {
+        let cli = Cli::try_parse_from(["tipple", "revert", "--message", "2", "--session", "abc"])
+            .expect("parse revert");
+        match cli.command {
+            Some(Command::Revert(args)) => {
+                assert_eq!(args.message, Some(2));
+                assert_eq!(args.session.as_deref(), Some("abc"));
+                assert!(!args.list);
+                assert!(!args.no_files);
+            }
+            _ => panic!("expected revert"),
+        }
+        let list = Cli::try_parse_from(["tipple", "revert", "--list", "--no-files"])
+            .expect("parse revert list");
+        match list.command {
+            Some(Command::Revert(args)) => {
+                assert!(args.list);
+                assert!(args.no_files);
+                assert_eq!(args.message, None);
+            }
+            _ => panic!("expected revert list"),
+        }
+        let messages = vec![
+            tipple_session::SessionMessage {
+                index: 1,
+                ts: 1_700_000_000_000,
+                role: tipple_provider::Role::User,
+                preview: "fix parser".to_string(),
+            },
+            tipple_session::SessionMessage {
+                index: 2,
+                ts: 1_700_000_001_000,
+                role: tipple_provider::Role::Assistant,
+                preview: "patched it".to_string(),
+            },
+        ];
+        let formatted = format_messages(&messages);
+        assert!(formatted.contains("1  "));
+        assert!(formatted.contains("user"));
+        assert!(formatted.contains("fix parser"));
+        assert!(formatted.contains("assistant"));
+        assert!(formatted.contains("patched it"));
+        assert!(format_messages(&[]).contains("no messages"));
     }
 
     #[test]
@@ -11994,6 +12676,50 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn sessions_fork_accepts_an_at_message_index() {
+        match Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "fork",
+            "abc",
+            "--at-message",
+            "5",
+            "--name",
+            "mid",
+        ])
+        .expect("parse fork")
+        .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Fork {
+                    id,
+                    at_turn,
+                    at_message,
+                    name,
+                }) => {
+                    assert_eq!(id, "abc");
+                    assert_eq!(at_turn, None);
+                    assert_eq!(at_message, Some(5));
+                    assert_eq!(name.as_deref(), Some("mid"));
+                }
+                _ => panic!("expected fork"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        assert!(Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "fork",
+            "abc",
+            "--at-turn",
+            "1",
+            "--at-message",
+            "2",
+        ])
+        .is_err());
+    }
+
     fn sessions_diff_subcommand_parses_and_formats() {
         match Cli::try_parse_from([
             "tipple",

@@ -77,6 +77,17 @@ for line in ci.splitlines():
 
 release = (root / ".github/workflows/release.yml").read_text()
 
+# The combined checksum file is signed keylessly with Sigstore and the bundle
+# is uploaded beside it, so a downloader can verify provenance.
+if "id-token: write" not in release:
+    raise SystemExit("FAIL: the release workflow lacks id-token: write for Sigstore OIDC")
+if "sigstore/cosign-installer" not in release:
+    raise SystemExit("FAIL: the release workflow does not install cosign")
+if "cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore dist/SHA256SUMS" not in release:
+    raise SystemExit("FAIL: the release workflow does not sign SHA256SUMS")
+if 'dist/SHA256SUMS.sigstore' not in release.split("gh release upload", 1)[-1]:
+    raise SystemExit("FAIL: the release workflow does not upload SHA256SUMS.sigstore")
+
 # The package file names keep the manifest version: GitHub rewrites "~" in
 # release asset names, which leaves the checksum files pointing at a name that
 # is not in the release. Only the nfpm metadata carries the "~" version.
@@ -88,6 +99,18 @@ names = re.findall(r'--target "([^"]+)"', release) + re.findall(
 for name in names:
     if "~" in name or "pkg_version" in name:
         raise SystemExit(f"FAIL: a package file name uses the nfpm version: {name}")
+
+# The release carries the Homebrew formula and Scoop manifest the publish job
+# generates from the uploaded checksums; both must be rebuilt and uploaded.
+for generator in ("scripts/homebrew-formula.sh", "scripts/scoop-manifest.sh"):
+    if generator not in release:
+        raise SystemExit(f"FAIL: the release workflow does not run {generator}")
+upload = re.search(r"gh release upload[^\n]*", release)
+if upload is None:
+    raise SystemExit("FAIL: the release workflow has no upload step")
+for entry in ("package-managers/tipple.rb", "package-managers/tipple.json"):
+    if entry not in upload.group(0):
+        raise SystemExit(f"FAIL: the release upload omits {entry}")
 marker = "      - name: Publish GitHub release"
 index = release.find(marker)
 if index < 0:
@@ -146,4 +169,4 @@ case "$stable_log" in
   *) ;;
 esac
 
-echo "release workflow: suffixed tags publish as prereleases, plain tags do not; cross legs skip pull requests; package names keep the manifest version"
+echo "release workflow: suffixed tags publish as prereleases, plain tags do not; cross legs skip pull requests; package names keep the manifest version; signed checksums uploaded"

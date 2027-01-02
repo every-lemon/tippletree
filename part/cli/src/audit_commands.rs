@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use tipple_loop::audit::{AuditEntry, ChainProblem};
 
-use crate::{AuditLogArgs, Output};
+use crate::{AuditLogAction, AuditLogArgs, AuditLogSearchArgs, Output};
 
 fn audit_path(config: &tipple_config::Config) -> PathBuf {
     config
@@ -28,12 +29,16 @@ pub fn audit_command(args: AuditLogArgs) -> Output {
     };
     let path = audit_path(&config);
     let AuditLogArgs {
+        action,
         tail,
         json,
         tool,
         verify,
         export,
     } = args;
+    if let Some(AuditLogAction::Search(search)) = action {
+        return search_entries(&path, search);
+    }
     let report = tipple_loop::audit::verify(&path);
     if let Some(target) = export
         .as_deref()
@@ -48,6 +53,96 @@ pub fn audit_command(args: AuditLogArgs) -> Output {
     }
     let entries = select_entries(report.entries, tool.as_deref(), tail);
     render_entries(&path, &entries, json, &report.problems)
+}
+
+fn search_entries(path: &Path, args: AuditLogSearchArgs) -> Output {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    let since = match parse_time_bound(args.since.as_deref(), now_ms) {
+        Ok(bound) => bound,
+        Err(err) => return Output::error(format!("tipple audit-log: {err}")),
+    };
+    let until = match parse_time_bound(args.until.as_deref(), now_ms) {
+        Ok(bound) => bound,
+        Err(err) => return Output::error(format!("tipple audit-log: {err}")),
+    };
+    let tool = args
+        .tool
+        .as_deref()
+        .map(str::trim)
+        .filter(|filter| !filter.is_empty());
+    let report = tipple_loop::audit::verify(path);
+    let entries = select_entries_in_range(report.entries, tool, since, until, args.tail);
+    if args.json {
+        let payload = json!({
+            "path": path.display().to_string(),
+            "intact": report.problems.is_empty(),
+            "problems": report.problems,
+            "filters": {
+                "tool": tool,
+                "sinceMs": since,
+                "untilMs": until,
+            },
+            "matches": entries.len(),
+            "entries": entries,
+        });
+        return Output::ok(format!("{payload}\n"));
+    }
+    render_entries(path, &entries, false, &report.problems)
+}
+
+fn parse_time_bound(value: Option<&str>, now_ms: u64) -> Result<Option<u64>, String> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let text = raw.trim();
+    if text.is_empty() {
+        return Err("time value must not be empty".to_string());
+    }
+    let (digits, span_ms) = match text.chars().last() {
+        Some('s') => (&text[..text.len() - 1], 1_000u64),
+        Some('m') => (&text[..text.len() - 1], 60_000),
+        Some('h') => (&text[..text.len() - 1], 3_600_000),
+        Some('d') => (&text[..text.len() - 1], 86_400_000),
+        _ => (text, 0),
+    };
+    if span_ms > 0 {
+        let amount: u64 = digits.trim().parse().map_err(|_| invalid_time(text))?;
+        return Ok(Some(now_ms.saturating_sub(amount.saturating_mul(span_ms))));
+    }
+    let stamp: u64 = text.parse().map_err(|_| invalid_time(text))?;
+    Ok(Some(if stamp < 100_000_000_000 {
+        stamp.saturating_mul(1_000)
+    } else {
+        stamp
+    }))
+}
+
+fn invalid_time(text: &str) -> String {
+    format!(
+        "invalid time `{text}` (use unix seconds, unix milliseconds, or a span like 30m, 2h, 7d)"
+    )
+}
+
+fn select_entries_in_range(
+    entries: Vec<AuditEntry>,
+    tool: Option<&str>,
+    since: Option<u64>,
+    until: Option<u64>,
+    tail: usize,
+) -> Vec<AuditEntry> {
+    let mut selected: Vec<AuditEntry> = entries
+        .into_iter()
+        .filter(|entry| tool.map_or(true, |filter| entry.tool == filter))
+        .filter(|entry| since.map_or(true, |start| entry.ts_ms >= start))
+        .filter(|entry| until.map_or(true, |end| entry.ts_ms <= end))
+        .collect();
+    if tail > 0 && selected.len() > tail {
+        selected = selected.split_off(selected.len() - tail);
+    }
+    selected
 }
 
 fn export_entries(entries: &[AuditEntry], target: &str) -> Output {
@@ -298,5 +393,76 @@ mod tests {
         let output = verify_output(&report, false);
         assert_eq!(output.code, 1);
         assert_eq!(output.stdout, "line 1: record is not valid JSON\n");
+    }
+
+    #[test]
+    fn parses_time_bounds() {
+        assert_eq!(parse_time_bound(None, 1_000).unwrap(), None);
+        assert_eq!(
+            parse_time_bound(Some("1700000000"), 0).unwrap(),
+            Some(1_700_000_000_000)
+        );
+        assert_eq!(
+            parse_time_bound(Some("1700000000123"), 0).unwrap(),
+            Some(1_700_000_000_123)
+        );
+        assert_eq!(
+            parse_time_bound(Some(" 30m "), 10_000_000).unwrap(),
+            Some(8_200_000)
+        );
+        assert_eq!(parse_time_bound(Some("2h"), 7_200_000).unwrap(), Some(0));
+        assert!(parse_time_bound(Some(""), 0).is_err());
+        assert!(parse_time_bound(Some("soon"), 0).is_err());
+        assert!(parse_time_bound(Some("m"), 0).is_err());
+    }
+
+    #[test]
+    fn select_entries_in_range_filters_tool_and_time() {
+        let entries = vec![
+            entry(1_000, "shell", "allow", "{}"),
+            entry(2_000, "read", "allow", "{}"),
+            entry(3_000, "shell", "deny", "{}"),
+        ];
+        let ranged = select_entries_in_range(entries.clone(), None, Some(2_000), Some(3_000), 0);
+        assert_eq!(ranged.len(), 2);
+        assert_eq!(ranged[0].ts_ms, 2_000);
+        let by_tool = select_entries_in_range(entries.clone(), Some("shell"), None, Some(2_500), 0);
+        assert_eq!(by_tool.len(), 1);
+        assert_eq!(by_tool[0].ts_ms, 1_000);
+        let tailed = select_entries_in_range(entries, None, None, None, 1);
+        assert_eq!(tailed.len(), 1);
+        assert_eq!(tailed[0].ts_ms, 3_000);
+    }
+
+    #[test]
+    fn search_entries_validates_time_and_emits_json_filters() {
+        let path = Path::new("/tmp/tipple-audit-search-missing.jsonl");
+        let output = search_entries(
+            path,
+            AuditLogSearchArgs {
+                tail: 5,
+                json: true,
+                tool: Some("shell".to_string()),
+                since: Some("900".to_string()),
+                until: None,
+            },
+        );
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let value: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        assert_eq!(value["filters"]["tool"], "shell");
+        assert_eq!(value["filters"]["sinceMs"], 900_000);
+        assert_eq!(value["entries"].as_array().unwrap().len(), 0);
+        let bad = search_entries(
+            path,
+            AuditLogSearchArgs {
+                tail: 5,
+                json: false,
+                tool: None,
+                since: Some("soon".to_string()),
+                until: None,
+            },
+        );
+        assert_eq!(bad.code, 1);
+        assert!(bad.stderr.contains("invalid time"), "{}", bad.stderr);
     }
 }

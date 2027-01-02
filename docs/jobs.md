@@ -47,6 +47,7 @@ on it in a later turn.
 tipple jobs list [--json]
 tipple jobs show <id> [--tail N] [--json]
 tipple jobs attach <id> [--lines N]
+tipple jobs logs <id> [--lines N]
 tipple jobs kill <id>
 tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
@@ -62,6 +63,10 @@ tipple jobs watch [--once] [--notify] [--interval-ms N]
   string holding those tail lines.
 - `attach` prints the last `--lines` lines (default 20) and then follows the
   log until the job finishes.
+- `logs` follows the log like `tail -f`: it prints the last `--lines` lines
+  (default 10), then streams new bytes until the job ends. It survives log
+  rotation: when the log file is truncated or replaced it prints a
+  `[log rotated]` marker and reads the new file from the start.
 - `kill` stops a running job and prints its final status.
 - `wait` blocks until the job ends or `--timeout` seconds pass (default 60).
   It exits 0 only when the job exited with code 0, and exits 1 when the job

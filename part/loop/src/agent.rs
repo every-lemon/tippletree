@@ -220,12 +220,13 @@ impl AgentLoop {
             .keys()
             .map(|name| name.to_ascii_lowercase())
             .collect();
-        routing::resolve_role_routes_with_policy(
+        routing::resolve_task_type_routes(
             &roles,
             &routing,
             &fallbacks,
             self.provider.name(),
             &self.config.model,
+            role.task_type(),
             role,
             self.config.role_tool.as_deref(),
             &names,
@@ -467,11 +468,38 @@ impl AgentLoop {
             .await
     }
 
+    pub async fn compact_now_with_summary(
+        &self,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+        summary: &str,
+    ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
+        let trimmed = summary.trim();
+        if trimmed.is_empty() {
+            return Err(ProviderError::Parse(
+                "compaction summary cannot be empty".to_string(),
+            ));
+        }
+        self.compact_now_for_model_with_summary(messages, sink, &self.config.model, Some(trimmed))
+            .await
+    }
+
     async fn compact_now_for_model(
         &self,
         messages: &mut Vec<Message>,
         sink: &EventSink,
         model: &str,
+    ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
+        self.compact_now_for_model_with_summary(messages, sink, model, None)
+            .await
+    }
+
+    async fn compact_now_for_model_with_summary(
+        &self,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+        model: &str,
+        summary_override: Option<&str>,
     ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
         let window = self.effective_context_window_for(model);
         let Some(plan) = compaction::plan_budgeted_compaction(
@@ -489,9 +517,13 @@ impl AgentLoop {
         };
         let keep_start = plan.keep_start;
         let old_messages = messages[..keep_start].to_vec();
-        let summary = self
-            .summarize_with_role(&old_messages, window, sink)
-            .await?;
+        let summary = match summary_override {
+            Some(text) => text.to_string(),
+            None => {
+                self.summarize_with_role(&old_messages, window, sink)
+                    .await?
+            }
+        };
         let before_tokens = plan.before_tokens;
         let system_tokens = self
             .config
@@ -955,6 +987,11 @@ impl AgentLoop {
                 }
             }
         }
+
+        let mut budget_asked = match (budget.session_usd, budget.ask_at) {
+            (Some(cap), Some(fraction)) if has_cost && total_cost >= cap * fraction => true,
+            _ => false,
+        };
 
         if last_todos.is_empty() {
             last_todos = self.tools.todo_list().items();
@@ -1747,6 +1784,7 @@ impl AgentLoop {
                 let session_spent = if has_cost { total_cost } else { 0.0 };
                 let mut warnings: Vec<(String, f64, f64)> = Vec::new();
                 let mut exceeded: Option<(String, f64, f64)> = None;
+                let mut ask: Option<(String, f64, f64, f64)> = None;
                 if let Some(cap) = budget.session_usd {
                     if cap > 0.0 {
                         if session_spent >= cap {
@@ -1758,6 +1796,20 @@ impl AgentLoop {
                                 {
                                     warnings.push(("session".to_string(), session_spent, cap));
                                     budget_warned.push(key);
+                                }
+                            }
+                            if !budget_asked {
+                                if let Some(fraction) = budget.ask_at {
+                                    let threshold_usd = cap * fraction;
+                                    if session_spent >= threshold_usd {
+                                        budget_asked = true;
+                                        ask = Some((
+                                            "session".to_string(),
+                                            session_spent,
+                                            cap,
+                                            threshold_usd,
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -1802,6 +1854,16 @@ impl AgentLoop {
                         ),
                     });
                     stop_reason = StopReason::Unknown;
+                    break 'turns;
+                }
+                if let Some((scope, spent_usd, cap_usd, threshold_usd)) = ask {
+                    let _ = sink.send(AgentEvent::BudgetAsk {
+                        scope,
+                        spent_usd,
+                        cap_usd,
+                        threshold_usd,
+                    });
+                    stop_reason = StopReason::PauseTurn;
                     break 'turns;
                 }
 
@@ -3915,6 +3977,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn manual_compaction_pins_the_edited_summary() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![]));
+        let config = LoopConfig::new("custom-model").with_keep_recent_turns(1);
+        let agent = AgentLoop::new(provider.clone(), Arc::new(ToolRegistry::new()), config, ".");
+        let (sink, mut rx) = mpsc::unbounded_channel();
+        let mut messages = vec![
+            Message::user("a".repeat(1000)),
+            Message::assistant("b".repeat(1000)),
+            Message::user("last question"),
+        ];
+        let outcome = agent
+            .compact_now_with_summary(&mut messages, &sink, "  edited summary text  ")
+            .await
+            .unwrap();
+        assert!(outcome.compacted);
+        assert!(messages[0].text().contains("edited summary text"));
+        assert_eq!(messages[1].text(), "last question");
+        assert!(provider.requests().is_empty());
+        let events = drain(&mut rx);
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Compacted { .. })));
+
+        let mut fresh = vec![
+            Message::user("c".repeat(1000)),
+            Message::assistant("d".repeat(1000)),
+            Message::user("another question"),
+        ];
+        let error = agent
+            .compact_now_with_summary(&mut fresh, &sink, "   ")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot be empty"), "{error}");
+        assert_eq!(fresh.len(), 3);
+    }
+
+    #[tokio::test]
     async fn compaction_failure_keeps_history_and_continues() {
         let old_user = format!("old context {}", "y".repeat(2000));
         let provider = Arc::new(MockProvider::new(
@@ -4330,6 +4429,68 @@ mod tests {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].model, "summariser-model");
         assert_eq!(requests[0].thinking_budget_tokens, Some(2048));
+    }
+
+    #[tokio::test]
+    async fn task_type_routes_cover_coding_and_compaction() {
+        let mut routing = tipple_config::RoutingConfig::default();
+        routing.task_types.insert(
+            "coding".to_string(),
+            tipple_config::ModelRoleConfig {
+                model: Some("strong-coder".to_string()),
+                reasoning_effort: Some("high".to_string()),
+                ..Default::default()
+            },
+        );
+        routing.task_types.insert(
+            "summarising".to_string(),
+            tipple_config::ModelRoleConfig {
+                model: Some("cheap-summariser".to_string()),
+                reasoning_effort: Some("low".to_string()),
+                ..Default::default()
+            },
+        );
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Ok(text_events("coded")),
+            Ok(text_events("short summary")),
+        ]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model")
+                .with_routing(&routing)
+                .with_keep_recent_turns(1),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("code it")], cancel);
+        let _ = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let mut messages = vec![
+            Message::user("first question"),
+            Message::assistant("first answer"),
+            Message::user("second question"),
+        ];
+        let compact_agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model")
+                .with_routing(&routing)
+                .with_keep_recent_turns(1),
+            ".",
+        );
+        let (sink, _summary_rx) = mpsc::unbounded_channel();
+        let outcome = compact_agent
+            .compact_now(&mut messages, &sink)
+            .await
+            .unwrap();
+        assert!(outcome.compacted);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].model, "strong-coder");
+        assert_eq!(requests[0].thinking_budget_tokens, Some(8192));
+        assert_eq!(requests[1].model, "cheap-summariser");
+        assert_eq!(requests[1].thinking_budget_tokens, Some(2048));
     }
 
     #[tokio::test]
@@ -4787,6 +4948,7 @@ mod tests {
             session_usd: Some(1.2),
             daily_usd: None,
             warn_at: vec![0.25, 0.8],
+            ask_at: None,
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&warning_ledger)
@@ -4818,6 +4980,7 @@ mod tests {
             session_usd: Some(0.5),
             daily_usd: None,
             warn_at: vec![0.8],
+            ask_at: None,
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&stop_ledger)
@@ -4837,6 +5000,43 @@ mod tests {
             event,
             AgentEvent::Error { message } if message.contains("budget exceeded")
         )));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn session_budget_ask_stops_at_threshold_before_cap() {
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-ask-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry = Arc::new(registry_with(&["echo"]));
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("done")]));
+        let budget = tipple_config::BudgetConfig {
+            session_usd: Some(2.0),
+            daily_usd: None,
+            warn_at: vec![0.8],
+            ask_at: Some(0.25),
+        };
+        let config = LoopConfig::new("model")
+            .with_ledger_path(dir.join("ledger.jsonl"))
+            .with_pricing(0.5, 0.5)
+            .with_budget(&budget);
+        let agent = AgentLoop::new(provider, registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::PauseTurn);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::BudgetAsk { scope, threshold_usd, cap_usd, .. }
+                if scope == "session"
+                    && (*threshold_usd - 0.5).abs() < 1e-9
+                    && (*cap_usd - 2.0).abs() < 1e-9
+        )));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::BudgetExceeded { .. })));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4876,6 +5076,7 @@ mod tests {
             session_usd: Some(2.5),
             daily_usd: None,
             warn_at: vec![0.5],
+            ask_at: None,
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&warn_ledger)
@@ -4932,6 +5133,7 @@ mod tests {
             session_usd: Some(2.0),
             daily_usd: None,
             warn_at: vec![0.8],
+            ask_at: None,
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&stop_ledger)

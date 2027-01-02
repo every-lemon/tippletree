@@ -489,6 +489,75 @@ impl JobRegistry {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct LogFollower {
+    path: PathBuf,
+    offset: u64,
+    file_id: Option<(u64, u64)>,
+}
+
+impl LogFollower {
+    pub fn open(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            offset: 0,
+            file_id: None,
+        }
+    }
+
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    pub fn start_at_end(&mut self) {
+        if let Ok(meta) = fs::metadata(&self.path) {
+            self.file_id = Self::file_id(&meta);
+            self.offset = meta.len();
+        }
+    }
+
+    fn file_id(meta: &fs::Metadata) -> Option<(u64, u64)> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some((meta.dev(), meta.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            None
+        }
+    }
+
+    pub fn poll(&mut self, max_bytes: usize) -> Result<(String, bool), JobError> {
+        let meta = match fs::metadata(&self.path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((String::new(), false))
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let current_id = Self::file_id(&meta);
+        let mut rotated = false;
+        if let Some(known) = self.file_id {
+            if current_id.map(|id| id != known).unwrap_or(false) || meta.len() < self.offset {
+                rotated = true;
+            }
+        }
+        if rotated {
+            self.offset = 0;
+        }
+        self.file_id = current_id;
+        let mut file = fs::File::open(&self.path)?;
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut buffer = Vec::new();
+        file.take(max_bytes.max(1) as u64)
+            .read_to_end(&mut buffer)?;
+        self.offset += buffer.len() as u64;
+        Ok((String::from_utf8_lossy(&buffer).into_owned(), rotated))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,6 +695,40 @@ mod tests {
         };
         assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
         assert!(registry.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn log_follower_reads_new_bytes_and_handles_rotation() {
+        let (_root, registry) = registry("follower");
+        fs::create_dir_all(registry.root()).unwrap();
+        let path = registry.log_path("job-follow");
+        let mut follower = LogFollower::open(&path);
+        let (text, rotated) = follower.poll(4096).unwrap();
+        assert_eq!(text, "");
+        assert!(!rotated);
+        fs::write(&path, "one\ntwo\n").unwrap();
+        let (text, rotated) = follower.poll(4096).unwrap();
+        assert_eq!(text, "one\ntwo\n");
+        assert!(!rotated);
+        fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        let (text, rotated) = follower.poll(4096).unwrap();
+        assert_eq!(text, "three\n");
+        assert!(!rotated);
+        fs::write(&path, "rot\n").unwrap();
+        let (text, rotated) = follower.poll(4096).unwrap();
+        assert_eq!(text, "rot\n");
+        assert!(rotated);
+        let _ = fs::remove_file(&path);
+        fs::write(&path, "go").unwrap();
+        let (text, rotated) = follower.poll(4096).unwrap();
+        assert_eq!(text, "go");
+        assert!(rotated);
+        let mut at_end = LogFollower::open(&path);
+        at_end.start_at_end();
+        assert_eq!(at_end.offset(), fs::metadata(&path).unwrap().len());
+        let (text, _) = at_end.poll(4096).unwrap();
+        assert_eq!(text, "");
+        let _ = fs::remove_dir_all(registry.root());
     }
 
     #[test]

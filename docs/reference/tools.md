@@ -28,8 +28,8 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `git_branch` | ask | List, create, switch, rename, or delete git branches |
 | `git_cherry_pick` | ask | Cherry-pick one or more commits onto the current branch; on conflicts the cherry-pick is aborted and the conflicted files are returned |
 | `git_commit` | ask | Commit staged changes, optionally amending the last commit; generates a house-style message when omitted |
-| `git_diff` | allow | Show a size-capped unified git diff, optionally scoped to a path or staged changes |
-| `git_log` | allow | Show the most recent git commits with hash, author, date, and subject |
+| `git_diff` | allow | Show a size-capped unified git diff, optionally scoped to a path or staged changes; structured returns files, hunks, and line counts as JSON |
+| `git_log` | allow | Show the most recent git commits with hash, author, email, date, subject, body, and optional changed files |
 | `git_merge` | ask | Merge a branch, abort a merge, or report merge conflicts |
 | `git_pr` | ask | Create a pull request with the gh CLI when it is available |
 | `git_rebase` | ask | Rebase onto a branch, continue, abort, or report rebase conflicts |

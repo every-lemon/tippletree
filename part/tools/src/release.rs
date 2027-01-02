@@ -428,6 +428,13 @@ pub fn render_release_notes(
     notes
 }
 
+fn notes_file(options: &ReleaseOptions, version: &str) -> String {
+    options
+        .notes_file
+        .clone()
+        .unwrap_or_else(|| format!("docs/releases/{version}.md"))
+}
+
 pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan, String> {
     let current = read_version(dir, &options.version_file)?;
     let next = match options.version.as_deref().map(str::trim) {
@@ -489,9 +496,7 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
     if options.write_changelog {
         files.push(options.changelog_file.clone());
     }
-    if let Some(notes_file) = &options.notes_file {
-        files.push(notes_file.clone());
-    }
+    files.push(notes_file(options, &next));
     Ok(ReleasePlan {
         current_version: current,
         next_version: next,
@@ -572,17 +577,16 @@ pub fn apply_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleaseOutc
         files_written.push(options.changelog_file.clone());
     }
     let mut notes_path = None;
-    if let Some(notes_file) = &options.notes_file {
-        let path = resolve_path(dir, notes_file);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
-        }
-        std::fs::write(&path, &plan.notes)
-            .map_err(|err| format!("failed to write {}: {err}", path.display()))?;
-        files_written.push(notes_file.clone());
-        notes_path = Some(path.to_string_lossy().into_owned());
+    let notes_file = notes_file(options, &plan.next_version);
+    let path = resolve_path(dir, &notes_file);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
     }
+    std::fs::write(&path, &plan.notes)
+        .map_err(|err| format!("failed to write {}: {err}", path.display()))?;
+    files_written.push(notes_file);
+    notes_path = Some(path.to_string_lossy().into_owned());
     let mut commit = None;
     if options.commit {
         let mut add_args = vec!["add"];
@@ -789,7 +793,11 @@ mod tests {
         assert!(plan.notes.contains("compare/v0.0.1...v0.1.0"));
         assert_eq!(
             plan.files,
-            vec!["Cargo.toml".to_string(), "CHANGELOG.md".to_string()]
+            vec![
+                "Cargo.toml".to_string(),
+                "CHANGELOG.md".to_string(),
+                "docs/releases/0.1.0.md".to_string()
+            ]
         );
 
         let explicit = ReleaseOptions {
@@ -841,6 +849,48 @@ mod tests {
         assert_eq!(log.trim(), "Release v0.0.2");
         let status = git_ops::run_git(&dir, &["status", "--porcelain"]).unwrap();
         assert!(status.trim().is_empty());
+    }
+
+    #[test]
+    fn applies_release_and_writes_the_notes_doc_into_the_commit() {
+        let dir = temp_dir("release-notes-doc");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST).unwrap();
+        std::fs::write(
+            dir.join("CHANGELOG.md"),
+            "# Changelog\n\n## 0.0.1\n\nFirst release.\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.1"]);
+        commit(&dir, "a.txt", "Added for changelog generation (#150)");
+
+        let options = ReleaseOptions {
+            bump: Some(VersionBump::Patch),
+            date: Some("2027-01-01".into()),
+            from: Some("v0.0.1".into()),
+            ..ReleaseOptions::default()
+        };
+        let outcome = apply_release(&dir, &options).unwrap();
+        assert_eq!(outcome.plan.next_version, "0.0.2");
+        assert_eq!(
+            outcome.files_written,
+            vec![
+                "Cargo.toml".to_string(),
+                "CHANGELOG.md".to_string(),
+                "docs/releases/0.0.2.md".to_string()
+            ]
+        );
+        let doc = std::fs::read_to_string(dir.join("docs/releases/0.0.2.md")).unwrap();
+        assert!(doc.contains("## Tipple 0.0.2 (2027-01-01)"), "{doc}");
+        assert!(doc.contains("Changelog generation"), "{doc}");
+        let committed =
+            git_ops::run_git(&dir, &["show", "--name-only", "--pretty=format:", "HEAD"]).unwrap();
+        assert!(committed.contains("docs/releases/0.0.2.md"), "{committed}");
+        let status = git_ops::run_git(&dir, &["status", "--porcelain"]).unwrap();
+        assert!(status.trim().is_empty(), "{status}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

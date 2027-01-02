@@ -36,6 +36,15 @@ tipple init --global
 tipple init --force
 ```
 
+`tipple init --wizard` is the onboarding flow: it asks four questions — provider,
+model, policy preset (`strict`, `balanced`, `yolo`), and the workspace to
+initialize — accepting either the listed number or the name, with the first
+entry as the default on Enter. It writes the answers into the global
+`config.toml` (`general.default_provider`, `general.default_model`,
+`policy.preset`), keeping every other setting already in the file, then runs the
+usual project scaffold for the chosen workspace and prints the API key variable
+to set before the first run.
+
 Ready-made templates covering the same files, plus agents, commands, snippets,
 and a fully commented `config.toml`, live in `examples/` of the repository;
 see [examples.md](examples.md).
@@ -89,7 +98,7 @@ The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what com
 
 `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|picker|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/status`, `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -141,6 +150,10 @@ are selectable: `[`/`]` cycle references and `Enter` or `o` opens the chosen
 one in `[general] editor` / `$EDITOR` / `nvim`/`vim`/`nano`, suspending the
 TUI and redrawing on exit; `/open <path>[:line]` opens a path directly and the
 Files panel shows files touched this session for the same action.
+
+`Ctrl+F` or `/find` searches the transcript: matching lines are highlighted
+with the matched text picked out, and `n`/`N` (or `↑↓`) cycle matches while the
+view jumps to the selected one; `Esc` closes the find bar.
 
 `Ctrl+Shift+F` or `/search <query>` opens the workspace search overlay: it
 runs a background content search (built-in ripgrep-style walk, no external
@@ -278,9 +291,10 @@ reference and [web-ui.md](web-ui.md) for the browser client.
 `tipple sessions export <id> --format html [-o file]` writes a single
 self-contained HTML file for a saved session, styled with the active theme's
 colours. It contains inline CSS only (no external fonts, scripts, or URLs):
-user/assistant turns, collapsible reasoning blocks, tool calls with status
-and output, highlighted code blocks, and a token/cost footer under the
-Tipple header.
+user/assistant turns, collapsible reasoning blocks, tool calls as cards that
+show the arguments (marked `call`) and the matching result under the same tool
+name with a completed/failed status, highlighted code blocks, and a token/cost
+footer under the Tipple header.
 
 ```sh
 tipple sessions export abc123 --format html -o session.html
@@ -431,6 +445,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--provider <provider>` | provider to use |
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
+| `--read-only` | expose only the read-only tools (`read`, `glob`, `grep`) for the whole session |
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
 | `--team <team>` | run as the orchestrator of a configured agent team (see [teams.md](teams.md)) |
 | `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
@@ -449,7 +464,13 @@ tipple run --cwd /tmp/playground --json "write hello.txt"
 tipple run --agent plan "map out the refactor"
 tipple run --subagent explore "find where config is loaded"
 tipple run --demo "show me the offline demo"
+tipple run --read-only "summarise this repo"
 ```
+
+`--read-only` puts the session in read-only filesystem mode: the tool list the
+model sees is cut to `read`, `glob`, and `grep`, so no write, edit, patch, shell,
+or git tool is exposed. A chat started with `tt chat --read-only` keeps the
+restriction when `/agent` switches agents.
 
 Every run persists a session in the state dir; find it with `tipple sessions`.
 
@@ -470,6 +491,7 @@ TUI. `tipple -i` is an alias for `tipple chat`.
 | `-m`, `--model <model>` | initial model (switch with `/model`) |
 | `--provider <provider>` | provider to use |
 | `--max-turns <n>` | maximum agent turns per message |
+| `--read-only` | expose only the read-only tools (`read`, `glob`, `grep`) for the whole session |
 
 Slash commands:
 
@@ -477,7 +499,7 @@ Slash commands:
 | --- | --- |
 | `/model <name>` | switch model (`/model` shows the current one) |
 | `/agent <name>` | switch agent (`general`, `plan`, `explore`, `testgen`, or custom) |
-| `/compact [preview]` | compact the conversation history, or preview the summary without applying it |
+| `/compact [preview | <summary text>]` | compact the conversation history, preview the summary without applying it, or pin your own edited summary text instead of the model's |
 | `/git <action>` | interactive Git actions on the workspace (`status`, `stage`, `unstage`, `discard --yes`, `commit`, `branch`, `stash`, `fetch`, `pull`, `push`, `pr`, `log`, `blame`, `conflicts`, `resolve`) |
 | `/pr [title]` | commit, push, and open a pull request for workspace changes |
 | `/pr narrative [--issue ref] [--base ref]` | generate a PR narrative from the diff |
@@ -1566,14 +1588,16 @@ tipple sessions import anthropic.json --format anthropic
 
 ### `tipple sessions fork <id>`
 
-Copy a session into an independent fork up to a chosen user turn (the whole
-transcript by default), keeping the cwd, model, and agent mode. The fork gets
-its own id and label and records its origin; the parent transcript gets a
-`fork` custom event naming the child, turn, and label.
+Copy a session into an independent fork up to a chosen user turn or message
+(the whole transcript by default), keeping the cwd, model, and agent mode. The
+fork gets its own id and label and records its origin; the parent transcript
+gets a `fork` custom event naming the child, turn, message index (for
+`--at-message`), and label.
 
 | Flag | Meaning |
 | --- | --- |
 | `--at-turn <n>` | keep only the first `n` user turns (default: all turns) |
+| `--at-message <n>` | fork after message `n` (1-based) to branch from any point in the transcript; conflicts with `--at-turn` |
 | `--name <label>` | label for the fork (alias `--label`; default `fork-<n>`) |
 
 ### `tipple sessions forks <id>`
@@ -1588,6 +1612,7 @@ id, label, last assistant answer, files changed, token usage, and cost.
 
 ```sh
 tipple sessions fork 1a2cd91e9c3f34405 --at-turn 2 --name plan-b
+tipple sessions fork 1a2cd91e9c3f34405 --at-message 5 --name try-other-patch
 tipple sessions forks 1a2cd91e9c3f34405
 tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
 ```
@@ -1942,17 +1967,24 @@ transcripts.
 | `tipple sync` | pull, then push (a no-op when nothing changed) |
 | `tipple sync pull` | fetch the repository and apply remote changes locally |
 | `tipple sync push` | commit local changes and push them to the repository |
-| `tipple sync status` | show the remote, branch, clone path, and pending pull or push files |
+| `tipple sync status` | show the remote, branch, clone path, pending pull or push files, and each file's state and last sync time |
 
 | Flag | Meaning |
 | --- | --- |
-| `--json` | emit the summary as JSON (`remote`, `branch`, `pulled`, `pushed`, `unchanged`, `conflicts`) |
+| `--json` | emit the summary as JSON (`remote`, `branch`, `pulled`, `pushed`, `unchanged`, `conflicts`, and for `status` a `files` array of `path`, `state`, `last_synced_ms`) |
 
 ```sh
 tipple sync remote git@github.com:me/tippletree-sync.git
 tipple sync
 tipple sync status
 ```
+
+`tipple sync status --json` reports every file the sync knows about, with
+`path`, `state`, and `last_synced_ms`. The state is `synced` when the two
+copies match, `pending_pull` when the remote copy is ahead, `pending_push`
+when the local copy is ahead, and `conflict` when both sides changed since the
+last sync. `last_synced_ms` is the epoch-millisecond time the file last
+settled on both sides, or `null` for a file that has never been synced.
 
 Files are compared by content against the last synced hash recorded in
 `sync-state.json`: a file only one side has is transferred, and a file one
@@ -2298,6 +2330,33 @@ tipple rewind --turn 2 --no-files
 the last `n` user turns from the transcript before the new prompt, without
 touching workspace files.
 
+## `tipple revert`
+
+Revert to a message: keeps the messages up to and including the target message,
+drops every later message from the transcript, and reverts the file checkpoints
+recorded after that message so the workspace matches the files as they were at
+that point. A `session_revert` event with the kept message count is appended to
+the session.
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | list messages (index, time, role, preview) without changing anything |
+| `--message <n>` | keep messages 1..=n and drop later ones; `0` drops every message |
+| `--no-files` | revert the conversation only and leave workspace files untouched |
+| `--session <id>` | target a specific session (defaults to the most recent) |
+
+Without `--message` the command only lists the messages, the same as `--list`;
+`--list` takes precedence when both flags are given.
+
+```sh
+tipple revert --list
+tipple revert --message 4
+tipple revert --message 0 --session 1a2cd91e9c3f34405
+tipple revert --message 4 --no-files
+```
+
+`tipple rewind` does the same thing at user-turn granularity.
+
 ## `tipple policy check`
 
 Dry-run the `[[policy.rules]]` allow/deny globs from `[policy]` for one action
@@ -2417,7 +2476,10 @@ Diagnose config, providers, state directory, sessions and log directories,
 sandbox, configured budget caps, update reachability, and terminal support.
 The state, sessions, and log directories are each probe-written and reported
 as writable or not writable; any unwritable directory fails the check and the
-command exits non-zero.
+command exits non-zero. Pass `--fix` to create missing state directories and
+reset safe invalid config values (unknown env names, out-of-range limits,
+invalid provider/theme values) to their defaults, then re-report the result;
+unfixable problems remain and still exit non-zero.
 
 ## `tipple config`
 
@@ -2430,6 +2492,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config list [--json]` | list effective config keys with secrets masked the same way `config show` does (provider keys, tokens, MCP `env`/`headers` values, database passwords), optionally as JSON |
 | `tipple config get <key>` | print one effective config value, including secrets |
 | `tipple config show` | print effective config as TOML with secrets redacted |
+| `tipple config diff [--json]` | print the effective config against the defaults, naming the layer that set each value (`default`, `user`, `profile:<name>`, `safe-mode`, `policy:<preset>`), optionally as JSON |
 | `tipple config validate [--json]` | validate values and print issues with key paths, optionally as JSON; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
 | `tipple config set <key> <value>` | validate and set a common scalar key (e.g. `general.model`, `general.theme`, `general.default_provider`, `budget.daily_usd`, `tui.theme`, `keys.quit`) |
@@ -2635,12 +2698,16 @@ Job records and output logs live under `<state dir>/jobs/`; see
 tipple jobs list [--json]
 tipple jobs show <id> [--tail N] [--json]
 tipple jobs attach <id> [--lines N]
+tipple jobs logs <id> [--lines N]
 tipple jobs kill <id>
 tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
-`list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
+`logs` follows the log like `tail -f`: it prints the last `--lines` lines
+(default 10) and then streams new output until the job ends, printing
+`[log rotated]` and re-reading from the start when the log file is truncated
+or replaced. `list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
 `status`, `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`, `logPath`,
 `running`), or `[]` when there are no jobs. `show` prints the job metadata and the last `--tail` lines of output
 (default 30, read from the last 512 KiB of the log); `--json` emits the job
@@ -2671,7 +2738,15 @@ tipple audit-log
 tipple audit-log --tail 100
 tipple audit-log --tool shell
 tipple audit-log --json
+tipple audit-log search --tool shell --since 2h --json
+tipple audit-log search --since 1700000000 --until 1700003600
 ```
+
+`tipple audit-log search` filters the same chained log by `--tool`, `--since`
+and `--until` (a unix timestamp in seconds or milliseconds, or a span such as
+`30m`, `2h`, or `7d` counted back from now) and prints the matching entries
+oldest first, or as `{path, intact, problems, filters, matches, entries}` JSON
+with `--json`.
 
 ## `tipple watch`
 

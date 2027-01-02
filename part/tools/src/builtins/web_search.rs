@@ -1,4 +1,6 @@
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -10,6 +12,7 @@ use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 use crate::util::truncate_output;
 
 const MAX_RESULTS_CAP: usize = 20;
+const MAX_CACHE_ENTRIES: usize = 128;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_OUTPUT_CHARS: usize = 20_000;
 
@@ -18,6 +21,90 @@ pub struct WebSearchResult {
     pub title: String,
     pub url: String,
     pub snippet: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CacheKey {
+    provider: String,
+    base_url: String,
+    query: String,
+    limit: usize,
+}
+
+struct CacheEntry {
+    results: Vec<WebSearchResult>,
+    stored: Instant,
+}
+
+fn result_cache() -> &'static Mutex<HashMap<CacheKey, CacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<CacheKey, CacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_lookup(key: &CacheKey, ttl: Duration) -> Option<Vec<WebSearchResult>> {
+    let mut cache = result_cache().lock().ok()?;
+    match cache.get(key) {
+        Some(entry) if entry.stored.elapsed() < ttl => Some(entry.results.clone()),
+        Some(_) => {
+            cache.remove(key);
+            None
+        }
+        None => None,
+    }
+}
+
+fn cache_store(key: CacheKey, results: Vec<WebSearchResult>, ttl: Duration) {
+    let Ok(mut cache) = result_cache().lock() else {
+        return;
+    };
+    cache.retain(|_, entry| entry.stored.elapsed() < ttl);
+    if cache.len() >= MAX_CACHE_ENTRIES {
+        if let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, entry)| entry.stored)
+            .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(
+        key,
+        CacheEntry {
+            results,
+            stored: Instant::now(),
+        },
+    );
+}
+
+fn search_output(
+    provider: &str,
+    query: &str,
+    results: Vec<WebSearchResult>,
+    cached: bool,
+) -> ToolOutput {
+    let count = results.len();
+    let mut payload = json!({
+        "query": query,
+        "provider": provider,
+        "results": results,
+    });
+    if cached {
+        payload["cached"] = json!(true);
+    }
+    let content = truncate_output(
+        &serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string()),
+        MAX_OUTPUT_CHARS,
+    );
+    let preview = format!(
+        "{count} result{} from {provider}{}",
+        if count == 1 { "" } else { "s" },
+        if cached { " (cached)" } else { "" }
+    );
+    let guarded = crate::injection::annotate_untrusted(&content, "web_search");
+    ToolOutput::new(
+        guarded,
+        ToolDisplay::new(ToolKind::Other, "web search").with_preview(preview),
+    )
 }
 
 pub struct WebSearchTool {
@@ -80,6 +167,14 @@ impl WebSearchTool {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|value| value.trim_end_matches('/').to_string())
+    }
+
+    fn cache_ttl(&self) -> Duration {
+        let secs = std::env::var("TIPPLE_WEB_SEARCH_CACHE_TTL_SECS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(self.config.cache_ttl_secs);
+        Duration::from_secs(secs)
     }
 
     async fn search(
@@ -478,7 +573,8 @@ impl Tool for WebSearchTool {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Search query"},
-                "max_results": {"type": "integer", "description": "Maximum number of results"}
+                "max_results": {"type": "integer", "description": "Maximum number of results"},
+                "fresh": {"type": "boolean", "description": "Skip cached results and search again"}
             },
             "required": ["query"]
         })
@@ -522,6 +618,19 @@ impl Tool for WebSearchTool {
             .unwrap_or(self.config.max_results.max(1))
             .clamp(1, MAX_RESULTS_CAP);
         let provider = self.provider();
+        let ttl = self.cache_ttl();
+        let fresh = input.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+        let cache_key = CacheKey {
+            provider: provider.clone(),
+            base_url: self.base_url(&provider).unwrap_or_default(),
+            query: query.to_string(),
+            limit,
+        };
+        if !fresh && !ttl.is_zero() {
+            if let Some(results) = cache_lookup(&cache_key, ttl) {
+                return Ok(search_output(&provider, query, results, true));
+            }
+        }
         let client = match self.policy_client(ctx) {
             Ok(client) => client,
             Err(message) => return Ok(ToolOutput::error(ToolKind::Other, "web_search", message)),
@@ -535,26 +644,10 @@ impl Tool for WebSearchTool {
                         format!("no results for query using {provider}"),
                     ));
                 }
-                let payload = json!({
-                    "query": query,
-                    "provider": provider,
-                    "results": results,
-                });
-                let content = truncate_output(
-                    &serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string()),
-                    MAX_OUTPUT_CHARS,
-                );
-                let preview = format!(
-                    "{} result{} from {}",
-                    results.len(),
-                    if results.len() == 1 { "" } else { "s" },
-                    provider
-                );
-                let guarded = crate::injection::annotate_untrusted(&content, "web_search");
-                Ok(ToolOutput::new(
-                    guarded,
-                    ToolDisplay::new(ToolKind::Other, "web search").with_preview(preview),
-                ))
+                if !ttl.is_zero() {
+                    cache_store(cache_key, results.clone(), ttl);
+                }
+                Ok(search_output(&provider, query, results, false))
             }
             Err(message) => Ok(ToolOutput::error(ToolKind::Other, "web_search", message)),
         }
@@ -618,6 +711,99 @@ mod tests {
         let err =
             parse_results_array(error.get("results"), &error, "content", "brave").unwrap_err();
         assert!(err.contains("invalid api key"), "{err}");
+    }
+
+    #[test]
+    fn cache_entries_expire_when_the_ttl_passes() {
+        let key = CacheKey {
+            provider: "searxng".to_string(),
+            base_url: "http://ttl.example".to_string(),
+            query: "expiry probe".to_string(),
+            limit: 1,
+        };
+        let results = vec![WebSearchResult {
+            title: "T".to_string(),
+            url: "https://example.com/t".to_string(),
+            snippet: "s".to_string(),
+        }];
+        cache_store(key.clone(), results.clone(), Duration::from_secs(60));
+        assert_eq!(cache_lookup(&key, Duration::from_secs(60)), Some(results));
+        assert_eq!(cache_lookup(&key, Duration::from_millis(0)), None);
+        assert_eq!(cache_lookup(&key, Duration::from_secs(60)), None);
+    }
+
+    #[tokio::test]
+    async fn repeats_come_from_the_cache_and_fresh_bypasses_it() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server_hits = hits.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                server_hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let body = r#"{"results":[{"title":"Cached Result","url":"https://example.com/cached","content":"cached snippet"}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.flush().await;
+            }
+        });
+        let tool = WebSearchTool::new(WebSearchConfig {
+            provider: "searxng".to_string(),
+            base_url: Some(format!("http://{address}")),
+            cache_ttl_secs: 60,
+            ..WebSearchConfig::default()
+        });
+        let ctx = ToolContext::new(".");
+        let probe = json!({"query": "cache probe"});
+
+        let first = tool.execute(probe.clone(), &ctx).await.unwrap();
+        assert!(!first.is_error, "{}", first.content);
+        assert!(!first.content.contains("\"cached\""), "{}", first.content);
+        let second = tool.execute(probe.clone(), &ctx).await.unwrap();
+        assert!(!second.is_error, "{}", second.content);
+        assert!(
+            second.content.contains("\"cached\": true"),
+            "{}",
+            second.content
+        );
+        assert!(
+            second.content.contains("https://example.com/cached"),
+            "{}",
+            second.content
+        );
+        assert!(
+            second.content.contains("cached snippet"),
+            "{}",
+            second.content
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let fresh = tool
+            .execute(json!({"query": "cache probe", "fresh": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!fresh.is_error, "{}", fresh.content);
+        assert!(!fresh.content.contains("\"cached\""), "{}", fresh.content);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        let uncached = WebSearchTool::new(WebSearchConfig {
+            provider: "searxng".to_string(),
+            base_url: Some(format!("http://{address}")),
+            cache_ttl_secs: 0,
+            ..WebSearchConfig::default()
+        });
+        let zero = json!({"query": "no cache probe"});
+        assert!(!uncached.execute(zero.clone(), &ctx).await.unwrap().is_error);
+        let second_zero = uncached.execute(zero, &ctx).await.unwrap();
+        assert!(!second_zero.content.contains("\"cached\""));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 4);
+        server.abort();
     }
 
     async fn serve_body(head: &[u8], body: Vec<u8>) -> String {

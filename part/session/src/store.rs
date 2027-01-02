@@ -282,6 +282,21 @@ pub struct RewindOutcome {
     pub cutoff_ts: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMessage {
+    pub index: usize,
+    pub ts: u64,
+    pub role: Role,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevertOutcome {
+    pub kept_messages: usize,
+    pub removed_messages: usize,
+    pub cutoff_ts: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionInspection {
     pub id: String,
@@ -503,6 +518,39 @@ impl SessionStore {
                 }
             }
         }
+        self.fork_with_cutoff(id, &state, cutoff, keep_turns, None, label)
+    }
+
+    pub fn fork_session_at_message(
+        &self,
+        id: &str,
+        at_message: usize,
+        label: Option<&str>,
+    ) -> Result<SessionFork, SessionError> {
+        validate_id(id)?;
+        let state = self.load(id)?;
+        let total = state.messages.len();
+        if at_message == 0 || at_message > total {
+            return Err(SessionError::InvalidFork(format!(
+                "cannot fork at message {at_message}: session has {total} message(s)"
+            )));
+        }
+        let keep_turns = state.messages[..at_message]
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .count();
+        self.fork_with_cutoff(id, &state, at_message, keep_turns, Some(at_message), label)
+    }
+
+    fn fork_with_cutoff(
+        &self,
+        id: &str,
+        state: &SessionState,
+        cutoff: usize,
+        keep_turns: usize,
+        at_message: Option<usize>,
+        label: Option<&str>,
+    ) -> Result<SessionFork, SessionError> {
         let kept = state.messages[..cutoff].to_vec();
         let fork_id = next_id();
         validate_id(&fork_id)?;
@@ -561,14 +609,15 @@ impl SessionStore {
             fork.set_agent_mode(mode)?;
         }
         let parent = self.open(id)?;
-        parent.append_event(&SessionEvent::custom(
-            "fork",
-            serde_json::json!({
-                "child_id": fork_id,
-                "at_turn": keep_turns,
-                "label": label_text
-            }),
-        ))?;
+        let mut payload = serde_json::json!({
+            "child_id": fork_id,
+            "at_turn": keep_turns,
+            "label": label_text
+        });
+        if let Some(at_message) = at_message {
+            payload["at_message"] = serde_json::json!(at_message);
+        }
+        parent.append_event(&SessionEvent::custom("fork", payload))?;
         Ok(SessionFork {
             session: fork,
             origin_id: id.to_string(),
@@ -1853,6 +1902,80 @@ impl Session {
         })
     }
 
+    pub fn messages(&self) -> Result<Vec<SessionMessage>, SessionError> {
+        let contents =
+            fs::read_to_string(self.path()).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut messages: Vec<SessionMessage> = Vec::new();
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(RawLine::Message { ts, message }) = serde_json::from_str::<RawLine>(line) else {
+                continue;
+            };
+            messages.push(SessionMessage {
+                index: messages.len() + 1,
+                ts,
+                role: message.role,
+                preview: turn_preview(&message.text()),
+            });
+        }
+        Ok(messages)
+    }
+
+    pub fn revert_to_message(&self, keep_messages: usize) -> Result<RevertOutcome, SessionError> {
+        let path = self.path();
+        let _lock = lock_session(&path)?;
+        let contents =
+            fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut kept: Vec<String> = Vec::new();
+        let mut message_index = 0usize;
+        let mut removed_messages = 0usize;
+        let mut last_kept_ts: Option<u64> = None;
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(RawLine::Message { ts, .. }) = serde_json::from_str::<RawLine>(line) else {
+                kept.push(line.to_string());
+                continue;
+            };
+            message_index += 1;
+            if message_index > keep_messages {
+                removed_messages += 1;
+                continue;
+            }
+            last_kept_ts = Some(ts);
+            kept.push(line.to_string());
+        }
+        let kept_messages = message_index - removed_messages;
+        if removed_messages == 0 {
+            return Ok(RevertOutcome {
+                kept_messages,
+                removed_messages: 0,
+                cutoff_ts: None,
+            });
+        }
+        let cutoff_ts = Some(last_kept_ts.unwrap_or(0));
+        let mut rewritten = drop_stale_bookmarks(kept, kept_messages).join("\n");
+        rewritten.push('\n');
+        replace_contents(&path, &rewritten)?;
+        self.append_event(&SessionEvent::custom(
+            "session_revert",
+            serde_json::json!({
+                "kept_messages": kept_messages,
+                "removed_messages": removed_messages,
+                "cutoff_ts": cutoff_ts,
+            }),
+        ))?;
+        self.store.refresh_index_session(&self.meta.id);
+        Ok(RevertOutcome {
+            kept_messages,
+            removed_messages,
+            cutoff_ts,
+        })
+    }
+
     pub fn set_todos(&self, items: &[SessionTodo]) -> Result<(), SessionError> {
         self.append_event(&SessionEvent::todos(items.to_vec()))
     }
@@ -2757,6 +2880,69 @@ mod tests {
     }
 
     #[test]
+    fn messages_list_and_revert_to_message_keeps_prefix() {
+        let dir = TestDir::new("revert-message");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        let base = 1_700_000_000_000u64;
+        session
+            .append_event(&SessionEvent::message(Message::user("first task")).with_ts(base + 1_000))
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("first reply")],
+                ))
+                .with_ts(base + 2_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::user("second task")).with_ts(base + 3_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("second reply")],
+                ))
+                .with_ts(base + 4_000),
+            )
+            .unwrap();
+        let messages = session.messages().unwrap();
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[0].index, 1);
+        assert_eq!(messages[0].role, Role::User);
+        assert_eq!(messages[0].preview, "first task");
+        assert_eq!(messages[2].index, 3);
+        assert_eq!(messages[2].ts, base + 3_000);
+        assert_eq!(messages[3].role, Role::Assistant);
+        let outcome = session.revert_to_message(2).unwrap();
+        assert_eq!(outcome.kept_messages, 2);
+        assert_eq!(outcome.removed_messages, 2);
+        assert_eq!(outcome.cutoff_ts, Some(base + 2_000));
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[0].text(), "first task");
+        assert_eq!(state.messages[1].text(), "first reply");
+        let contents = fs::read_to_string(session.path()).unwrap();
+        assert!(contents.contains("session_revert"));
+        assert_eq!(session.messages().unwrap().len(), 2);
+        let outcome = session.revert_to_message(9).unwrap();
+        assert_eq!(outcome.kept_messages, 2);
+        assert_eq!(outcome.removed_messages, 0);
+        assert!(outcome.cutoff_ts.is_none());
+        let outcome = session.revert_to_message(0).unwrap();
+        assert_eq!(outcome.kept_messages, 0);
+        assert_eq!(outcome.removed_messages, 2);
+        assert_eq!(outcome.cutoff_ts, Some(0));
+        assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
     fn export_import_keeps_tags_pins_folders_bookmarks_and_todos() {
         let dir = TestDir::new("export-metadata");
         let store = SessionStore::new(&dir.path);
@@ -3463,5 +3649,55 @@ mod fork_tests {
         store.delete(session.id()).unwrap();
         assert!(!path.exists());
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn fork_from_any_message_copies_the_prefix() {
+        let dir = TestDir::new("fork-message");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/tmp/project", "model-x").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        session
+            .append_message(&Message::assistant("answer one"))
+            .unwrap();
+        session.append_message(&Message::user("second")).unwrap();
+        session
+            .append_message(&Message::assistant("answer two"))
+            .unwrap();
+
+        let fork = store
+            .fork_session_at_message(session.id(), 3, Some("mid"))
+            .unwrap();
+        assert_eq!(fork.kept_messages, 3);
+        assert_eq!(fork.at_turn, 2);
+        assert_eq!(fork.label, "mid");
+        let state = fork.session.state().unwrap();
+        assert_eq!(state.messages.len(), 3);
+        assert_eq!(state.messages[2].text(), "second");
+        assert_eq!(state.origin_id.as_deref(), Some(session.id()));
+        assert_eq!(state.cwd, "/tmp/project");
+        assert_eq!(state.model, "model-x");
+
+        fork.session
+            .append_message(&Message::assistant("forked answer"))
+            .unwrap();
+        let parent_state = store.load(session.id()).unwrap();
+        assert_eq!(parent_state.messages.len(), 4);
+        assert_eq!(parent_state.messages[3].text(), "answer two");
+
+        let whole = store
+            .fork_session_at_message(session.id(), 4, None)
+            .unwrap();
+        assert_eq!(whole.kept_messages, 4);
+        assert_eq!(whole.label, "fork-2");
+
+        let zero = store
+            .fork_session_at_message(session.id(), 0, None)
+            .unwrap_err();
+        assert!(zero.to_string().contains("cannot fork at message 0"));
+        let past = store
+            .fork_session_at_message(session.id(), 9, None)
+            .unwrap_err();
+        assert!(past.to_string().contains("cannot fork at message 9"));
     }
 }
