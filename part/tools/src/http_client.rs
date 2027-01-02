@@ -253,7 +253,7 @@ pub fn check_redirect_target(policy: &WebPolicy, hops: usize, url: &str) -> Resu
 
 fn redirect_policy(
     policy: WebPolicy,
-    origin_host: String,
+    origin_url: String,
     guarded: bool,
 ) -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(move |attempt| {
@@ -262,10 +262,10 @@ fn redirect_policy(
             return attempt.error(message);
         }
         let target = attempt.url().as_str().to_string();
-        if guarded && !same_host(&origin_host, &target) {
-            let host = url_host(&target).unwrap_or_default();
+        if guarded && !same_origin(&origin_url, &target) {
+            let origin = origin_label(&target);
             return attempt.error(format!(
-                "refusing to follow a redirect to another host ({host}) with credentials attached"
+                "refusing to follow a redirect to another host ({origin}) with credentials attached"
             ));
         }
         attempt.follow()
@@ -290,12 +290,24 @@ pub fn url_host(url: &str) -> Option<String> {
     parsed.host_str().map(|host| host.to_ascii_lowercase())
 }
 
-pub fn same_host(left: &str, right: &str) -> bool {
-    let left = left.trim().to_ascii_lowercase();
-    let right = right.trim().to_ascii_lowercase();
-    match (url_host(&left), url_host(&right)) {
-        (Some(a), Some(b)) => a == b,
-        _ => left == right,
+fn origin_of(url: &str) -> Option<(String, u16)> {
+    let parsed = reqwest::Url::parse(url.trim()).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    Some((host, parsed.port_or_known_default().unwrap_or(0)))
+}
+
+fn origin_label(url: &str) -> String {
+    match origin_of(url) {
+        Some((host, port)) if port != 0 => format!("{host}:{port}"),
+        Some((host, _)) => host,
+        None => url.trim().to_string(),
+    }
+}
+
+pub fn same_origin(left: &str, right: &str) -> bool {
+    match (origin_of(left), origin_of(right)) {
+        (Some((host_a, port_a)), Some((host_b, port_b))) => host_a == host_b && port_a == port_b,
+        _ => left.trim().eq_ignore_ascii_case(right.trim()),
     }
 }
 
@@ -318,12 +330,12 @@ pub async fn send_with_policy(
         .unwrap_or(DEFAULT_MAX_BODY_BYTES)
         .clamp(256, MAX_MAX_BODY_BYTES);
     let follow = spec.follow_redirects.unwrap_or(false);
-    let origin_host = url_host(spec.url.trim()).unwrap_or_default();
-    let guarded = spec.auth.is_some();
+    let origin_url = spec.url.trim().to_string();
+    let guarded = spec.auth.is_some() || spec.headers.keys().any(|name| is_sensitive_header(name));
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout))
         .redirect(if follow {
-            redirect_policy(policy.clone(), origin_host, guarded)
+            redirect_policy(policy.clone(), origin_url, guarded)
         } else {
             reqwest::redirect::Policy::none()
         })
@@ -764,19 +776,78 @@ mod tests {
     }
 
     #[test]
-    fn host_comparison_ignores_port_and_scheme_but_not_host() {
-        assert!(same_host("http://127.0.0.1:8080/a", "https://127.0.0.1/b"));
-        assert!(same_host(
+    fn origin_comparison_checks_host_and_effective_port() {
+        assert!(same_origin(
             "https://Example.com/x",
             "https://example.com:443/y"
         ));
-        assert!(!same_host(
+        assert!(same_origin(
+            "http://example.com/a",
+            "http://example.com:80/b"
+        ));
+        assert!(!same_origin(
+            "http://127.0.0.1:8080/a",
+            "http://127.0.0.1:8081/b"
+        ));
+        assert!(!same_origin(
+            "http://127.0.0.1:8080/a",
+            "https://127.0.0.1/b"
+        ));
+        assert!(!same_origin("http://example.com", "https://example.com"));
+        assert!(!same_origin(
             "http://127.0.0.1:8080/a",
             "http://localhost:8080/b"
         ));
-        assert!(!same_host("https://example.com", "https://api.example.com"));
+        assert!(!same_origin(
+            "https://example.com",
+            "https://api.example.com"
+        ));
         assert_eq!(url_host("http://[::1]:9000/x").as_deref(), Some("[::1]"));
         assert_eq!(url_host("not a url"), None);
+    }
+
+    #[tokio::test]
+    async fn redirect_to_another_port_on_the_same_host_is_refused_with_credentials() {
+        let target_port = serve("final", "");
+        let policy = WebPolicy::new().allow_private(true);
+        let config = Config::default();
+        std::env::set_var("TIPPLETREE_ORIGIN_TOKEN", "origin-secret-value");
+        let port = redirect_to_other_host(format!("http://127.0.0.1:{target_port}/next"));
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/start"),
+            follow_redirects: Some(true),
+            auth: Some(HttpAuth {
+                kind: "bearer".to_string(),
+                secret: "env:TIPPLETREE_ORIGIN_TOKEN".to_string(),
+                username: None,
+                header: None,
+            }),
+            ..Default::default()
+        };
+        let error = send_with_policy(&spec, &config, &policy).await.unwrap_err();
+        assert!(error.contains("another host"), "{error}");
+        assert!(
+            error.contains(&format!("127.0.0.1:{target_port}")),
+            "{error}"
+        );
+        assert!(!error.contains("origin-secret-value"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn redirect_to_another_host_is_refused_for_header_credentials() {
+        let target_port = serve("final", "");
+        let policy = WebPolicy::new().allow_private(true);
+        let config = Config::default();
+        let port = redirect_to_other_host(format!("http://localhost:{target_port}/next"));
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/start"),
+            follow_redirects: Some(true),
+            headers: BTreeMap::from([("X-API-Key".to_string(), "header-secret-value".to_string())]),
+            ..Default::default()
+        };
+        let error = send_with_policy(&spec, &config, &policy).await.unwrap_err();
+        assert!(error.contains("another host"), "{error}");
+        assert!(!error.contains("header-secret-value"), "{error}");
     }
 
     fn redirect_to_other_host(target: String) -> u16 {
