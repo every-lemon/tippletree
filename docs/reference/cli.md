@@ -1664,6 +1664,7 @@ Show one job's details and output tail
 | --- | --- | --- |
 | `<ID>` | Job id |  |
 | `--tail <TAIL>` | Output lines to show | `30` |
+| `--json` | Emit the job and output tail as JSON |  |
 
 ### `tipple jobs attach`
 
