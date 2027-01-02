@@ -533,7 +533,7 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
     let (Some(failure_re), Some(count_re)) = (pytest_failure_regex(), pytest_count_regex()) else {
         return ParsedTests::default();
     };
-    let mut failures = Vec::new();
+    let mut failures: Vec<TestFailure> = Vec::new();
     let mut passed: Option<usize> = None;
     let mut failed = 0usize;
     let mut ignored = 0usize;
