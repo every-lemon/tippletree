@@ -1,30 +1,30 @@
 [0m[1;38;2;31;122;76m ✻ TippleTree [0m[38;2;62;143;108m│ [0m[1;38;2;234;244;238;48;2;31;122;76m●1 Add an asciinema v2 export to `… [0m  [0m[38;2;62;143;108m [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar [0m
-[0m[38;2;62;143;108m┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────┐[0m
-[0m[38;2;62;143;108m│[0m[1;38;2;111;207;151myou ▸ [0mAdd an asciinema v2 export to [0m[38;2;158;216;184;48;2;16;44;36mtipple sessions export[0m, and document the flag.                [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m[1;38;2;31;122;76mtipple ▸ [0m[3;38;2;62;143;108mthinking:[0m                                                                                [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mThe exporter already walks the transcript; the cast writer needs a header line and[0m   [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mone event per message.[0m                                                               [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         Added the cast writer and wired it into the export command.                              [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         • [0m[38;2;158;216;184;48;2;16;44;36mSessionStore::export_cast[0m emits the v2 header and one event per message                [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         • [0m[38;2;158;216;184;48;2;16;44;36mtipple sessions export <id> --format cast[0m writes [0m[38;2;158;216;184;48;2;16;44;36m<id>.cast[0m                             [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         • docs/commands.md documents the new format                                              [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m┌─ rust[0m                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m│ [0m[1;38;2;31;122;76mlet[0m cast = store.export_cast(&id)?;                                                    [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m│ [0mstd::fs::write(&path, cast)?;                                                          [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;62;143;108m└────[0m                                                                                    [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         Next: run [0m[38;2;158;216;184;48;2;16;44;36mcargo test -p tipple-session[0m.                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m         [0m[38;2;63;174;122m✓ [0m[1;38;2;143;211;168medit_file[0m[38;2;234;244;238m part/session/src/export_cast.rs[0m[38;2;62;143;108m · done  (click/t expands)[0m                    [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m│[0m                                                                                                  [0m[38;2;62;143;108m│[0m
-[0m[38;2;62;143;108m└──────────────────────────────────────────────────────────────────────────────────────────────────┘[0m
-[0m[38;2;31;122;76m┌ Prompt ──────────────────────────────────────────────────────────────────────────────────────────┐[0m
-[0m[38;2;31;122;76m│[0m[38;2;234;244;238m▸ [0m[38;2;62;143;108mask TippleTree…  / commands  @ files  Ctrl+V image[0m                                              [0m[38;2;31;122;76m│[0m
-[0m[38;2;31;122;76m│[0m[38;2;62;143;108m Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus [0m                 [0m[38;2;31;122;76m│[0m
-[0m[38;2;31;122;76m└──────────────────────────────────────────────────────────────────────────────────────────────────┘[0m
-[0m[1;38;2;234;244;238m ○ idle [0m[38;2;234;244;238m anthropic/claude-sonnet [0m[1;38;2;13;31;26;48;2;31;122;76mgeneral [0m[1;38;2;13;31;26;48;2;63;174;122mauto [0m[38;2;62;143;108ms:new tippletree [0m[38;2;143;211;168mmain ±2 [0m[38;2;234;244;238;48;2;13;31;26m    [0m[38;2;62;143;108m15.2k/200.0k ctx  $0.0186[0m
+[0m[1;38;2;111;207;151m› [0mAdd an asciinema v2 export to [0m[38;2;158;216;184;48;2;16;44;36mtipple sessions export[0m, and document the flag.[0m
+[0m[3;38;2;62;143;108mthinking:[0m
+[0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mThe exporter already walks the transcript; the cast writer needs a header line and one event per[0m
+[0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mmessage.[0m
+[0mAdded the cast writer and wired it into the export command.[0m
+
+[0m• [0m[38;2;158;216;184;48;2;16;44;36mSessionStore::export_cast[0m emits the v2 header and one event per message[0m
+[0m• [0m[38;2;158;216;184;48;2;16;44;36mtipple sessions export <id> --format cast[0m writes [0m[38;2;158;216;184;48;2;16;44;36m<id>.cast[0m
+[0m• docs/commands.md documents the new format[0m
+
+[0m[38;2;62;143;108m┌─ rust[0m
+[0m[38;2;62;143;108m│ [0m[1;38;2;31;122;76mlet[0m cast = store.export_cast(&id)?;[0m
+[0m[38;2;62;143;108m│ [0mstd::fs::write(&path, cast)?;[0m
+[0m[38;2;62;143;108m└────[0m
+
+[0mNext: run [0m[38;2;158;216;184;48;2;16;44;36mcargo test -p tipple-session[0m.[0m
+[0m[38;2;63;174;122m✓ [0m[1;38;2;143;211;168mCalled edit_file[0m[38;2;234;244;238m(part/session/src/export_cast.rs)[0m[38;2;62;143;108m · done  (click/t expands)[0m
+
+
+
+
+
+
+
+
+
+[0m[38;2;234;244;238m› [0m[38;2;62;143;108mAsk Tippletree to do anything[0m
+[0m[38;2;62;143;108m  ? for shortcuts[0m                                                                 [0m[38;2;62;143;108m92% context left  [0m
+[0m[1;38;2;234;244;238m ○ idle [0m[38;2;234;244;238manthropic/claude-sonnet [0m[1;38;2;234;244;238mgeneral [0m[38;2;62;143;108mauto s:new tippletree [0m[38;2;234;244;238mmain ±2 [0m[38;2;234;244;238;48;2;13;31;26m     [0m[38;2;62;143;108m15.2k/200.0k ctx $0.0186 [0m

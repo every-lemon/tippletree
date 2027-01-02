@@ -1,30 +1,30 @@
  ✻ TippleTree │ ●1 New session                         [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
-┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────┐
-│                                                                                                  │
-│                                                ████                                              │
-│                                                ▀██▀                                              │
-│                                             ▄███  ███▄                                           │
-│                                             ▀███  ███▀                                           │
-│                                           ▄██▄ ▄██▄ ▄██▄                                         │
-│                                           ███▀ ████ ▀███                                         │
-│                                                                                                  │
-│                                    ✻  T I P P L E T R E E  ✻                                     │
-│                                ──────────────────────────────────                                │
-│                             TippleTree · protocol v1 · offline-ready                             │
-│                  Type a prompt · / commands · @ files · Ctrl+P palette · ? help                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ Prompt ──────────────────────────────────────────────────────────────────────────────────────────┐
-│▸ ask TippleTree…  / commands  @ files  Ctrl+V image                                              │
-│ Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
- ○ idle  anthropic/claude-sonnet general auto s:new tippletree main ±2        0 tok  $0.0000 Tab ^C
+
+                                                 ████
+                                                 ▀██▀
+                                              ▄███  ███▄
+                                              ▀███  ███▀
+                                            ▄██▄ ▄██▄ ▄██▄
+                                            ███▀ ████ ▀███
+
+  >_ TippleTree (v0.0.1)
+     /home/dev/tippletree
+
+  Type a prompt · / commands · @ files · Ctrl+P palette · ? help
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Tippletree to do anything
+  ? for shortcuts
+ ○ idle anthropic/claude-sonnet general auto s:new tippletree main ±2                 0 tok $0.0000
