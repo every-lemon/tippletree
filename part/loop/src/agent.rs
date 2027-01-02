@@ -2641,13 +2641,15 @@ impl AgentLoop {
                 break;
             }
             if let Some(name) = repeated_tool_stop.take() {
-                let _ = sink.send(AgentEvent::Error {
-                    message: format!(
-                        "stopped repeated identical {name} call after {REPEATED_TOOL_CALL_LIMIT} attempts with the same result"
-                    ),
-                });
-                stop_reason = StopReason::Unknown;
-                break 'turns;
+                if turns < self.config.max_turns {
+                    let _ = sink.send(AgentEvent::Error {
+                        message: format!(
+                            "stopped repeated identical {name} call after {REPEATED_TOOL_CALL_LIMIT} attempts with the same result"
+                        ),
+                    });
+                    stop_reason = StopReason::Unknown;
+                    break 'turns;
+                }
             }
             if let Some(class) = turn_failure.take() {
                 let step = ladder.on_failure(class);
