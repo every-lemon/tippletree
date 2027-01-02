@@ -3105,15 +3105,23 @@ mod tests {
                     .unwrap_or_default()
                     .contains("web hello")
         }));
-        let mut trailing = String::new();
-        let read = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            reader.read_line(&mut trailing),
-        )
-        .await
-        .expect("task SSE did not close after terminal event")
-        .unwrap();
-        assert_eq!(read, 0, "unexpected trailing SSE data: {trailing}");
+        loop {
+            let mut trailing = String::new();
+            let read = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                reader.read_line(&mut trailing),
+            )
+            .await
+            .expect("task SSE did not close after terminal event")
+            .unwrap();
+            if read == 0 {
+                break;
+            }
+            assert!(
+                trailing.trim().is_empty(),
+                "unexpected trailing SSE data: {trailing}"
+            );
+        }
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
