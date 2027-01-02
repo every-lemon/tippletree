@@ -910,11 +910,12 @@ impl Bridge {
     }
 
     async fn shutdown_tasks(&self) {
-        self.tasks
-            .lock()
-            .unwrap()
-            .cancel_queued("server shutting down");
-        if let Some(session_id) = self.tasks.lock().unwrap().running_session() {
+        let session_id = {
+            let mut store = self.tasks.lock().unwrap();
+            store.cancel_queued("server shutting down");
+            store.running_session()
+        };
+        if let Some(session_id) = session_id {
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(2),
                 self.request("session/cancel", json!({"sessionId": session_id})),
@@ -922,8 +923,9 @@ impl Bridge {
             .await;
         }
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-        while self.tasks.lock().unwrap().has_running() {
-            if tokio::time::Instant::now() >= deadline {
+        loop {
+            let running = self.tasks.lock().unwrap().has_running();
+            if !running || tokio::time::Instant::now() >= deadline {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
