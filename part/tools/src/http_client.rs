@@ -364,7 +364,7 @@ pub async fn send_with_policy(
         request = request.body(body.clone());
     }
 
-    let response = request.send().await.map_err(describe_request_error)?;
+    let mut response = request.send().await.map_err(describe_request_error)?;
     let status = response.status().as_u16();
     let final_url = response.url().to_string();
     let mut response_headers = BTreeMap::new();
