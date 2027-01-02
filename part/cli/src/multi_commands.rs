@@ -259,11 +259,22 @@ fn resolve_targets(
     } else {
         for flag in flags {
             let name = flag.to_string_lossy();
-            match manifest
+            let entry = manifest
                 .repo
                 .iter()
                 .find(|entry| entry.name.eq_ignore_ascii_case(name.trim()))
-            {
+                .or_else(|| {
+                    let candidate = if flag.is_absolute() {
+                        flag.clone()
+                    } else {
+                        cwd.join(flag)
+                    };
+                    manifest.repo.iter().find(|entry| {
+                        let dir = tipple_config::resolve_repo_dir(&path, entry);
+                        dir == candidate || cwd.join(&dir) == candidate
+                    })
+                });
+            match entry {
                 Some(entry) => targets.push(manifest_target(&path, &manifest, entry)),
                 None => unmatched.push(flag.clone()),
             }
@@ -886,6 +897,30 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&ok).unwrap();
         assert_eq!(value["failed"], serde_json::json!(false));
         assert_eq!(value["report"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn resolve_targets_matches_manifest_entries_by_path() {
+        let root = temp_dir("targets-by-path");
+        let api = root.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        let manifest_path = root.join("repos.toml");
+        let manifest = tipple_config::parse_manifest(
+            "[workspace]\nbase = \"main\"\nbranch = \"feature/retry\"\n\n[[repo]]\nname = \"api\"\npath = \"api\"\n",
+            manifest_path.to_str().unwrap_or("repos.toml"),
+        )
+        .unwrap();
+        let picked = resolve_targets(
+            &[PathBuf::from("api")],
+            &root,
+            Some((manifest_path, manifest)),
+        )
+        .unwrap();
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].path, api);
+        assert_eq!(picked[0].branch.as_deref(), Some("feature/retry"));
+        assert_eq!(picked[0].base.as_deref(), Some("main"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
