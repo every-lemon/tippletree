@@ -504,6 +504,19 @@ impl Sandbox {
                     }
                 }
             }
+            if program == "xargs" {
+                return Some("xargs is blocked in safe mode".to_string());
+            }
+            if program == "find"
+                && tokens.iter().skip(index + 1).any(|argument| {
+                    matches!(
+                        argument.as_str(),
+                        "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete"
+                    )
+                })
+            {
+                return Some("find -exec and -delete are blocked in safe mode".to_string());
+            }
         }
         if let Some(reason) = install_denial(&tokens) {
             return Some(reason);
@@ -1478,6 +1491,9 @@ mod tests {
             "echo hi 2> /tmp/outside.txt",
             "echo hi 2>/tmp/outside.txt",
             "echo hi > `echo /tmp/outside.txt`",
+            "echo /tmp/outside.txt | xargs touch",
+            "find /tmp -exec touch {} \\;",
+            "find /tmp -delete",
             "echo hi 1>>/tmp/outside.txt",
             "echo hi &>/tmp/outside.txt",
             "echo hi <>/tmp/outside.txt",
