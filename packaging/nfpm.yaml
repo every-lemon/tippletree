@@ -2,7 +2,6 @@ name: tipple
 arch: ${NFPM_ARCH}
 platform: linux
 version: ${NFPM_VERSION}
-version_scheme: semver
 section: utils
 priority: optional
 maintainer: Every Lemon
