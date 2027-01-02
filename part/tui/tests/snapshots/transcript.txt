@@ -2,8 +2,8 @@
 ┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────┐
 │you ▸ Add an asciinema v2 export to tipple sessions export, and document the flag.                │
 │tipple ▸ thinking:                                                                                │
-│           │ The exporter already walks the transcript; the cast writer needs a header line and o…│
-│           │ per message.                                                                         │
+│           │ The exporter already walks the transcript; the cast writer needs a header line and   │
+│           │ one event per message.                                                               │
 │         Added the cast writer and wired it into the export command.                              │
 │                                                                                                  │
 │         • SessionStore::export_cast emits the v2 header and one event per message                │

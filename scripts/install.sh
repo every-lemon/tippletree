@@ -24,7 +24,21 @@ detect_archive() {
       exit 1
       ;;
   esac
+  if [ "$platform" = "linux" ] && is_musl; then
+    printf 'tipple-%s-%s-musl.tar.gz' "$platform" "$arch"
+    return
+  fi
   printf 'tipple-%s-%s.tar.gz' "$platform" "$arch"
+}
+
+is_musl() {
+  if command -v ldd >/dev/null 2>&1; then
+    case "$(ldd --version 2>&1 | head -n 1)" in
+      *musl*) return 0 ;;
+      *GNU*|*GLIBC*|*glibc*) return 1 ;;
+    esac
+  fi
+  ls /lib/ld-musl-*.so.1 >/dev/null 2>&1
 }
 
 ARCHIVE="${TIPPLETREE_ARCHIVE:-$(detect_archive)}"
@@ -41,7 +55,9 @@ Options:
   -h, --help       Show this help
 
 The archive is picked from uname: tipple-linux-x86_64, tipple-linux-aarch64,
-tipple-macos-x86_64, or tipple-macos-aarch64. Set TIPPLETREE_ARCHIVE to override.
+tipple-linux-x86_64-musl (on a musl libc system such as Alpine),
+tipple-macos-x86_64, or tipple-macos-aarch64. Set TIPPLETREE_ARCHIVE to
+override.
 EOF
 }
 
