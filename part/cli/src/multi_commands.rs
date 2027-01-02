@@ -351,9 +351,10 @@ fn resolve_repos(flags: &[PathBuf], cwd: &Path) -> Result<Vec<PathBuf>, String> 
         if !path.is_dir() {
             return Err(format!("{} is not a directory", path.display()));
         }
-        resolved.push(path);
+        if !resolved.contains(&path) {
+            resolved.push(path);
+        }
     }
-    resolved.dedup();
     Ok(resolved)
 }
 
@@ -618,6 +619,22 @@ mod tests {
         .unwrap();
         assert_eq!(repos.len(), 2);
         assert!(repos[0].is_absolute());
+    }
+
+    #[test]
+    fn resolve_repos_dedups_non_adjacent_repositories() {
+        let root = temp_dir("dedup-non-adjacent");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        let repos = resolve_repos(
+            &[PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("a")],
+            &root,
+        )
+        .unwrap();
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0], root.join("a"));
+        assert_eq!(repos[1], root.join("b"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
