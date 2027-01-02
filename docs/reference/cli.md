@@ -61,7 +61,7 @@ Resolve a conflicted file and print every choice made
 
 ## `tipple init`
 
-Initialize project or global TippleTree files
+Initialize project or global Tipple files
 
 | Flag | Description | Default |
 | --- | --- | --- |
@@ -1695,6 +1695,7 @@ Show one job's details and output tail
 | --- | --- | --- |
 | `<ID>` | Job id |  |
 | `--tail <TAIL>` | Output lines to show | `30` |
+| `--json` | Emit the job and output tail as JSON |  |
 
 ### `tipple jobs attach`
 
@@ -2339,7 +2340,7 @@ Send a desktop terminal notification with an optional bell
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--title <TITLE>` | Notification title (default TippleTree) |  |
+| `--title <TITLE>` | Notification title (default Tipple) |  |
 | `<MESSAGE>` | Notification body |  |
 | `--no-bell` | Skip the terminal bell |  |
 

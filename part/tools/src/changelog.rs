@@ -698,9 +698,9 @@ mod tests {
             "0.1.0",
             "2027-01-01",
             &commits,
-            Some("https://github.com/TippleTree/tippleagent"),
+            Some("https://github.com/tipplelabs/tippleagent"),
         );
-        let expected = "## 0.1.0 (2027-01-01)\n\n### Added\n\n- Changelog generation ([#150](https://github.com/TippleTree/tippleagent/pull/150))\n\n### Fixed\n\n- Empty history\n";
+        let expected = "## 0.1.0 (2027-01-01)\n\n### Added\n\n- Changelog generation ([#150](https://github.com/tipplelabs/tippleagent/pull/150))\n\n### Fixed\n\n- Empty history\n";
         assert_eq!(rendered, expected);
         let unreleased = render_section("Unreleased", "2027-01-01", &[], None);
         assert_eq!(unreleased, "## Unreleased\n\n_No changes._\n");
@@ -810,7 +810,7 @@ mod tests {
         commit(&dir, "c.txt", "Fixed for flaky parser");
         commit(&dir, "d.txt", "Removed legacy flag");
         let options = ChangelogOptions {
-            repo_url: Some("https://github.com/TippleTree/tippleagent".into()),
+            repo_url: Some("https://github.com/tipplelabs/tippleagent".into()),
             ..ChangelogOptions::default()
         };
         let section = build_changelog(&dir, &options).unwrap();
@@ -819,7 +819,7 @@ mod tests {
         assert_eq!(section.commits.len(), 3);
         assert!(section.markdown.contains("### Added"));
         assert!(section.markdown.contains(
-            "- Changelog generation ([#150](https://github.com/TippleTree/tippleagent/pull/150))"
+            "- Changelog generation ([#150](https://github.com/tipplelabs/tippleagent/pull/150))"
         ));
         assert!(section.markdown.contains("- Flaky parser"));
         assert!(section.markdown.contains("- Legacy flag"));

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="TippleTree/tippleagent"
+REPO="tipplelabs/tippleagent"
 PREFIX="${HOME}/.local/bin"
 VERSION=""
 
@@ -49,7 +49,7 @@ ARCHIVE="${TIPPLETREE_ARCHIVE:-$(detect_archive)}"
 
 usage() {
   cat <<'EOF'
-Install TippleTree from GitHub releases.
+Install Tipple from GitHub releases.
 
 Usage: install.sh [--prefix DIR] [--version TAG]
 

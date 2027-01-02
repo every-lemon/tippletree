@@ -24,7 +24,7 @@ are a terminal.
 
 ## `tipple init`
 
-Initialize a project for TippleTree. Creates `.tippletree/` with `agents/`,
+Initialize a project for Tipple. Creates `.tippletree/` with `agents/`,
 `commands/`, and `skills/` directories, a `memory.md` file, and a root
 `TIPPLE.md` instructions template. Existing files are kept unless `--force` is passed.
 Use `--global` to initialize the global config directory instead.
@@ -280,7 +280,7 @@ self-contained HTML file for a saved session, styled with the active theme's
 colours. It contains inline CSS only (no external fonts, scripts, or URLs):
 user/assistant turns, collapsible reasoning blocks, tool calls with status
 and output, highlighted code blocks, and a token/cost footer under the
-TippleTree header.
+Tipple header.
 
 ```sh
 tipple sessions export abc123 --format html -o session.html
@@ -957,7 +957,7 @@ requested version is not greater than the current one.
 | `tipple release --json` | emit the plan or outcome as JSON |
 
 ```sh
-tipple release --bump minor --repo-url https://github.com/TippleTree/tippleagent
+tipple release --bump minor --repo-url https://github.com/tipplelabs/tippleagent
 tipple release --bump minor --apply --notes-file dist/notes.md
 gh release create v0.1.0 --notes-file dist/notes.md dist/*
 ```
@@ -1123,7 +1123,7 @@ tipple review --bots --pr 42            # post findings as inline PR comments
 
 ## `tipple fix-last`
 
-Explain the last failed shell command and propose a corrected one. TippleTree
+Explain the last failed shell command and propose a corrected one. Tipple
 records the command, exit code, output tail, and working directory of every
 failing shell tool call in `<state dir>/last-error.json`; a real terminal can
 feed the same file with the shell hook.
@@ -1775,7 +1775,7 @@ the pull requests linked to one another.
 | --- | --- |
 | `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
-| `--json` | emit per-repository outcomes (`repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error`) |
+| `--json` | emit one object: `failed` (true when any repository run or pull request failed), `report`, and `repos` with `repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error` |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
 | `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
 
@@ -1803,8 +1803,8 @@ manifest branch, base branch, the short commit each repository ended on,
 the run state, the pull request URL, and any error. The same table is written
 to the state dir at multi/multi-report.md (usually
 ~/.local/state/tippletree/multi/multi-report.md), and the printed output ends
-with a report: line naming that file; --json keeps the per-repository array
-with the same fields.
+with a report: line naming that file; --json emits the same per-repository fields
+under repos together with a top-level failed flag and the report path.
 
 ### Workspace manifest
 
@@ -1871,7 +1871,7 @@ the same name wins over a tool file.
 ## `tipple workspace`
 
 A team workspace is a shared folder that a team keeps sessions, memory, and
-tool permissions in. Each member points TippleTree at the same folder (a
+tool permissions in. Each member points Tipple at the same folder (a
 shared drive, a synced directory, or a checkout of a git repository) and can
 share work into it or apply what others shared.
 
@@ -2047,7 +2047,7 @@ repository, validates every `SKILL.md` (root or `skills/<name>/SKILL.md`),
 and copies the skills into `$XDG_CONFIG_HOME/tippletree/skills/<name>/` with
 the fetched commit recorded in `installed.json`. `--ref` installs a branch,
 tag, or ref instead of the default branch; `--force` replaces a skill folder
-in that directory that was not installed by TippleTree. Invalid frontmatter
+in that directory that was not installed by Tipple. Invalid frontmatter
 or unsafe names abort before anything is written.
 
 `tipple skills update [name]` re-fetches each installed skill from its
@@ -2427,7 +2427,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | Subcommand | What it does |
 | --- | --- |
 | `tipple config` | print config path, existence, and effective defaults |
-| `tipple config list [--json]` | list effective config keys with token/secret values masked, optionally as JSON |
+| `tipple config list [--json]` | list effective config keys with secrets masked the same way `config show` does (provider keys, tokens, MCP `env`/`headers` values, database passwords), optionally as JSON |
 | `tipple config get <key>` | print one effective config value, including secrets |
 | `tipple config show` | print effective config as TOML with secrets redacted |
 | `tipple config validate [--json]` | validate values and print issues with key paths, optionally as JSON; exits non-zero on errors |
@@ -2629,7 +2629,7 @@ Job records and output logs live under `<state dir>/jobs/`; see
 
 ```sh
 tipple jobs list [--json]
-tipple jobs show <id> [--tail N]
+tipple jobs show <id> [--tail N] [--json]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
 tipple jobs wait <id> [--timeout N] [--json]
@@ -2639,7 +2639,8 @@ tipple jobs watch [--once] [--notify] [--interval-ms N]
 `list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
 `status`, `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`, `logPath`,
 `running`), or `[]` when there are no jobs. `show` prints the job metadata and the last `--tail` lines of output
-(default 30). `attach` prints the last `--lines` lines (default 20) and
+(default 30, read from the last 512 KiB of the log); `--json` emits the job
+record plus an `output` string with those lines. `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
 `wait` blocks until the job ends or `--timeout` seconds pass (default 60),
 exiting 0 only for a clean exit and 1 when the job is still running at the
@@ -2828,8 +2829,8 @@ as the `docs-site` artifact. Serve a build locally with
 
 Send a terminal notification from a script, hook, or shell prompt: writes the
 OSC 777 notification sequence followed by a bell to stdout when stdout is a
-terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
-notification title (default `TippleTree`, as is an empty or blank title or
+terminal, and prints `Tipple: <message>` when piped. `--title` sets the
+notification title (default `Tipple`, as is an empty or blank title or
 message), `--no-bell` skips the bell, and
 `TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
 `TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set; the title and body

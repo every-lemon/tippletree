@@ -1,6 +1,6 @@
 # Language servers
 
-TippleTree ships a generic Language Server Protocol client that speaks to
+Tipple ships a generic Language Server Protocol client that speaks to
 language servers for TypeScript/JavaScript, Python, Go, and Rust. It handles
 the `initialize` handshake, `textDocument/didOpen`, `textDocument/didChange`,
 and `textDocument/didClose`, collects `textDocument/publishDiagnostics`, and

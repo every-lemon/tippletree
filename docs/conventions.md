@@ -1,7 +1,7 @@
 # Repository conventions discovery
 
 `tipple conventions` scans a repository and proposes a conventions block for
-`TIPPLE.md`, which TippleTree loads into every session. It runs as a dry run
+`TIPPLE.md`, which Tipple loads into every session. It runs as a dry run
 by default and prints what it found.
 
 ```sh

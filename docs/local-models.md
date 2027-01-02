@@ -1,6 +1,6 @@
 # Local models
 
-TippleTree talks to local model servers through the same provider layer as
+Tipple talks to local model servers through the same provider layer as
 hosted APIs. Two runtimes are supported:
 
 - **Ollama** on `http://localhost:11434` (provider name `ollama`)

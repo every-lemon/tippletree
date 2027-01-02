@@ -1,6 +1,6 @@
 # Architecture
 
-TippleTree is a pure-Rust workspace under `part/` with a strict dependency
+Tipple is a pure-Rust workspace under `part/` with a strict dependency
 direction: lower layers never depend on higher ones. Surface crates
 (`cli`, `tui`, `updater`) sit on top of the core engine and are not required
 by any core crate.
@@ -46,7 +46,7 @@ updater (standalone)
   apply/re-exec flow.
 - **`part/cli`** — `tipple` command (non-interactive runs, session commands,
   auth/config commands, JSON event output).
-- **`part/term`** — TippleTree's terminal layer: cell buffers, diff rendering,
+- **`part/term`** — Tipple's terminal layer: cell buffers, diff rendering,
   layout splitter, styles, input parsing, widgets, and terminal enter/restore.
   It owns terminal output and the render lifecycle for the TUI.
 - **`part/tui`** — interactive terminal interface built on the loop events and

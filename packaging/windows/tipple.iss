@@ -1,5 +1,5 @@
-#define AppName "TippleTree"
-#define AppPublisher "Every Lemon"
+#define AppName "Tipple"
+#define AppPublisher "Tipple Labs"
 #define AppExe "tipple.exe"
 
 #ifndef AppVersion
@@ -11,7 +11,7 @@ AppId={{6C1D4A5E-8D24-4B71-9C33-2B5F7E0A9D14}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={autopf}\TippleTree
+DefaultDirName={autopf}\Tipple
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\..\dist

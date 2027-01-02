@@ -26,7 +26,7 @@ and bracketed paste enabled. The screen is a vertical stack of three bands,
 with the middle band split horizontally when the side panel is open:
 
 ```
-┌ Tipple ─ session: fix-stream-cursor ─ 2 tabs ─────────────────────────────────┐
+┌ Tipple ─ session: fix-stream-cursor ─ 2 tabs ─────────────────────────┐
 │                                                                          │
 │  Transcript stream (virtualized, sticky-tail)          │ Side panel      │
 │  ─ user message                                        │ [Files|Diff|Todo]│

@@ -608,7 +608,7 @@ pub fn render_site_page(page: &SitePage, pages: &[SitePage], version: &str) -> S
     let root = "../".repeat(depth_of(&page.output));
     let nav = nav_html(page, pages);
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title} | TippleTree docs</title>\n<link rel=\"stylesheet\" href=\"{root}style.css\">\n</head>\n<body>\n<header class=\"site-header\"><a class=\"brand\" href=\"{root}index.html\">TippleTree</a><span class=\"version\">v{version}</span><a class=\"search-link\" href=\"{root}search.html\">Search</a></header>\n<div class=\"layout\">\n<nav class=\"site-nav\">\n{nav}</nav>\n<main class=\"content\">\n{body}</main>\n</div>\n<footer class=\"site-footer\">TippleTree docs v{version} · Built by <code>tipple docs site</code>.</footer>\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title} | Tipple docs</title>\n<link rel=\"stylesheet\" href=\"{root}style.css\">\n</head>\n<body>\n<header class=\"site-header\"><a class=\"brand\" href=\"{root}index.html\">Tipple</a><span class=\"version\">v{version}</span><a class=\"search-link\" href=\"{root}search.html\">Search</a></header>\n<div class=\"layout\">\n<nav class=\"site-nav\">\n{nav}</nav>\n<main class=\"content\">\n{body}</main>\n</div>\n<footer class=\"site-footer\">Tipple docs v{version} · Built by <code>tipple docs site</code>.</footer>\n</body>\n</html>\n",
         title = escape_html(&page.title),
     )
 }
@@ -664,11 +664,11 @@ pub fn search_page(version: &str) -> String {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Search | TippleTree docs</title>
+<title>Search | Tipple docs</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="site-header"><a class="brand" href="index.html">TippleTree</a><span class="version">v{version}</span><a class="search-link" href="search.html">Search</a></header>
+<header class="site-header"><a class="brand" href="index.html">Tipple</a><span class="version">v{version}</span><a class="search-link" href="search.html">Search</a></header>
 <main class="content">
 <h1>Search the docs</h1>
 <form class="search-form" id="search-form">
@@ -678,7 +678,7 @@ pub fn search_page(version: &str) -> String {
 <ul class="search-results" id="results"></ul>
 <p class="search-empty" id="empty" hidden>No matching pages.</p>
 </main>
-<footer class="site-footer">TippleTree docs v{version} · Built by <code>tipple docs site</code>.</footer>
+<footer class="site-footer">Tipple docs v{version} · Built by <code>tipple docs site</code>.</footer>
 <script>
 const form = document.getElementById("search-form");
 const input = document.getElementById("query");
@@ -800,7 +800,7 @@ pub fn versions_manifest(versions: &[String], latest: &str) -> String {
 
 fn root_redirect(latest: &str) -> String {
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" content=\"0; url={latest}/index.html\">\n<title>TippleTree docs</title>\n</head>\n<body>\n<p>TippleTree docs v{latest}: <a href=\"{latest}/index.html\">open the documentation</a>.</p>\n</body>\n</html>\n"
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" content=\"0; url={latest}/index.html\">\n<title>Tipple docs</title>\n</head>\n<body>\n<p>Tipple docs v{latest}: <a href=\"{latest}/index.html\">open the documentation</a>.</p>\n</body>\n</html>\n"
     )
 }
 
@@ -1006,7 +1006,7 @@ mod tests {
         std::fs::create_dir_all(docs.join("reference")).unwrap();
         std::fs::write(
             root.join("README.md"),
-            "# TippleTree\n\nSee [commands](docs/commands.md).\n",
+            "# Tipple\n\nSee [commands](docs/commands.md).\n",
         )
         .unwrap();
         std::fs::write(

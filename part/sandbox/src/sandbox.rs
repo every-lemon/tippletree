@@ -397,7 +397,7 @@ impl Sandbox {
         }
         if let Some(config_file) = &self.config_file {
             if resolved == canonicalize_best(config_file) {
-                return Some("writes to the tippletree config file are forbidden".to_string());
+                return Some("writes to the tipple config file are forbidden".to_string());
             }
         }
         None

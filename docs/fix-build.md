@@ -1,6 +1,6 @@
 # Fix-the-build loop
 
-TippleTree ships a `fix_build` tool that runs the project's build check, lets
+Tipple ships a `fix_build` tool that runs the project's build check, lets
 the project's own auto-fixer repair what it can, and repeats until the build
 is clean, the error signature stops changing, or the attempt cap is reached.
 

@@ -1,7 +1,7 @@
 # Secret managers
 
 Provider API keys can live in 1Password or Bitwarden instead of
-`config.toml`. TippleTree stores only a reference in the config file and asks
+`config.toml`. Tipple stores only a reference in the config file and asks
 the vendor CLI for the value when a provider needs its key.
 
 ## Configuration
@@ -31,7 +31,7 @@ References:
 
 ## Lookup order
 
-When a provider resolves its key, TippleTree checks:
+When a provider resolves its key, Tipple checks:
 
 1. `<PROVIDER>_API_KEY` in the environment
 2. the active secret store (OS keychain, else `secrets.toml`)
