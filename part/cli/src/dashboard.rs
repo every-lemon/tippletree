@@ -160,11 +160,12 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         skip_issues: options.skip_issues,
         ..HealthOptions::default()
     };
-    let (summaries, usage_by_session, session_rows) =
-        collect_sessions(options.session_limit, options.days);
+    let (summaries, usage_by_session, _) = collect_sessions(options.session_limit, options.days);
     let mut reports = Vec::new();
+    let mut reported: Vec<String> = Vec::new();
     for path in &workspace_paths(paths) {
         let workspace = canonical_string(path);
+        reported.push(workspace.clone());
         let mut report = health::collect(path, &health_options).await;
         let matching: Vec<&SessionSummary> = summaries
             .iter()
@@ -212,6 +213,12 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         }
         reports.push(report);
     }
+    let session_rows = scoped_session_rows(
+        &summaries,
+        &usage_by_session,
+        &reported,
+        options.session_limit,
+    );
     json!({
         "generated_at_ms": now_ms,
         "window_days": options.days,
@@ -268,6 +275,24 @@ fn summary_line(report: &Value) -> String {
     format!(
         "{test_files} test files / {test_cases} cases | coverage {coverage} | {deps} deps ({lock}) | issues {issues}"
     )
+}
+
+fn scoped_session_rows(
+    summaries: &[SessionSummary],
+    usage_by_session: &BTreeMap<String, (f64, u64, u64)>,
+    workspaces: &[String],
+    limit: usize,
+) -> Vec<Value> {
+    summaries
+        .iter()
+        .filter(|summary| {
+            workspaces
+                .iter()
+                .any(|workspace| same_workspace(&summary.cwd, workspace))
+        })
+        .take(limit.max(1))
+        .map(|summary| session_row(summary, usage_by_session.get(&summary.id)))
+        .collect()
 }
 
 pub fn format_dashboard(value: &Value) -> String {
@@ -548,6 +573,42 @@ mod tests {
             "cache_read_input_tokens": 0,
             "cost_usd": cost,
         })
+    }
+
+    #[test]
+    fn report_sessions_are_limited_to_the_reported_workspaces() {
+        let root = fixture_root("scope");
+        let day = 86_400_000u64;
+        let now_ms = 20_000 * day + 1_000;
+        write_session(
+            &root,
+            "inside",
+            "/work/repo",
+            "Inside",
+            &[message_event(now_ms - 1_000)],
+        );
+        write_session(
+            &root,
+            "outside",
+            "/work/other",
+            "Outside",
+            &[message_event(now_ms - 500)],
+        );
+        let store = SessionStore::new(root.join("sessions"));
+        let ledger = UsageLedger::new(root.join("ledger.jsonl"));
+        let (summaries, usage, all_rows) = collect_sessions_from(&store, &ledger, 10, 30, now_ms);
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(all_rows.len(), 2);
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/work/repo".to_string()], 10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "inside");
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/work".to_string()], 10);
+        assert_eq!(rows.len(), 2);
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/elsewhere".to_string()], 10);
+        assert!(rows.is_empty());
     }
 
     #[test]

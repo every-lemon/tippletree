@@ -61,6 +61,12 @@ for where each folder is loaded from.
   with a fixed token, queue a task with `POST /tasks`, and follow it through
   `GET /tasks/<id>` or the `/tasks/<id>/events` SSE stream. See
   [web-ui.md](web-ui.md#headless-tasks) for the full route table.
+- [examples/dashboard-serve.md](../examples/dashboard-serve.md) — a walkthrough
+  for a self-hosted, token-authenticated dashboard: start
+  `tipple dashboard serve`, sign in for the `tipple_dashboard` session cookie,
+  probe the unauthenticated `/healthz` endpoint, and call the `/api/*` routes
+  with the cookie, bearer token, or header. See
+  [dashboard.md](dashboard.md) for the data model and team roles.
 
 ## Global config
 

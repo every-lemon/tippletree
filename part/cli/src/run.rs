@@ -467,7 +467,7 @@ async fn stream_history_cancel(
                 AgentEvent::ReasoningDelta { text } => {
                     reasoning.push_str(text);
                 }
-                AgentEvent::StreamReset => {
+                AgentEvent::StreamReset { .. } => {
                     if need_newline {
                         let _ = writeln!(out);
                         need_newline = false;
@@ -751,7 +751,7 @@ pub async fn stream_long_session(
                     let marker = if *is_error { "✗" } else { "✓" };
                     let _ = writeln!(out, "{marker} {name}: {}", first_line(content, 120));
                 }
-                AgentEvent::StreamReset => {
+                AgentEvent::StreamReset { .. } => {
                     if need_newline {
                         let _ = writeln!(out);
                         need_newline = false;

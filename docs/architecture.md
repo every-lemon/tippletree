@@ -69,7 +69,8 @@ snapshot when the workspace is a repo, and hook context. Each turn:
 4. If a provider error is retryable or a context overflow occurs, either
    compacts and retries once or switches to the next fallback model with
    `ModelFallback`. When the failed stream had already emitted text, an
-   `StreamReset` is sent first so consumers drop the abandoned partial text.
+   `StreamReset` carrying the text stitched by earlier requests of the turn is
+   sent first so consumers drop only the abandoned partial text.
 5. Runs `pre_tool_use` hooks, captures file checkpoints for mutating tools,
    executes tools concurrently, runs `post_tool_use` hooks, and feeds tool
    results back as messages.

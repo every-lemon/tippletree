@@ -757,6 +757,54 @@ mod tests {
     }
 
     #[test]
+    fn documented_allowlist_guarantees_hold() {
+        let list = allowlist(&["cargo test", "cargo build", "cat logs"]);
+        let allowed = [
+            "cargo test --workspace",
+            "cargo build --release",
+            "RUST_LOG=debug cargo test",
+            "cargo test 2>&1",
+            "cat logs extra",
+            "env cargo test",
+            "env -i cargo test",
+            "nohup cargo test",
+            "timeout 5 cargo test",
+        ];
+        for command in allowed {
+            assert_eq!(
+                decision(&list, command),
+                Some(PolicyDecision::Allow),
+                "{command}"
+            );
+        }
+        let asked = [
+            "cargo testify",
+            "cargo test && rm -rf x",
+            "cargo test & rm -rf x",
+            "cargo test | tee out.log",
+            "cargo test > out.txt",
+            "cargo test $(whoami)",
+            "cargo test $HOME",
+            "cargo test \"unbalanced",
+            "",
+            "cat logs/secrets/key",
+            "cat logs/../../etc/passwd",
+            "sudo cargo test",
+            "xargs cargo test",
+            "env rm -rf /",
+        ];
+        for command in asked {
+            assert_eq!(
+                decision(&list, command),
+                Some(PolicyDecision::Ask),
+                "{command}"
+            );
+        }
+        let globbed = allowlist(&["cargo *"]);
+        assert_eq!(decision(&globbed, "cargo fmt"), Some(PolicyDecision::Allow));
+    }
+
+    #[test]
     fn quoted_arguments_and_redirections_stay_intact() {
         let list = allowlist(&["cargo test", "echo"]);
         assert_eq!(

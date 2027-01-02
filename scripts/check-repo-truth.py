@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check that the CLI reference and the workflows still match the tree.
+"""Check that the CLI reference, the docs and the workflows match the tree.
 
 Fails when a `Command` variant in part/cli/src/lib.rs has no entry in
-docs/reference/cli.md, or when a workflow calls a scripts/ path that does not
-exist.
+docs/reference/cli.md, when docs/ shows a `tipple <subcommand>` example for a
+command the CLI does not have, when a doc page has an unclosed code fence, or
+when a workflow calls a scripts/ path that does not exist.
 """
 import re
 import sys
@@ -12,30 +13,69 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CLI_SOURCE = ROOT / "part/cli/src/lib.rs"
 CLI_DOCS = ROOT / "docs/reference/cli.md"
+DOCS = ROOT / "docs"
 WORKFLOWS = ROOT / ".github/workflows"
 
 COMMAND_ENUM = re.compile(r"pub enum Command \{(.*?)\n\}", re.S)
-VARIANT = re.compile(r"^    ([A-Z][A-Za-z0-9]*)\(", re.M)
+VARIANT = re.compile(r"^    ([A-Z][A-Za-z0-9]*)\b", re.M)
 SCRIPT_PATH = re.compile(r"scripts/[A-Za-z0-9_./-]+")
+INVOCATION = re.compile(r"tipple\s+([a-z][a-z0-9-]*)")
 
 
 def normalize(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-def undocumented_commands() -> list[str]:
-    source = CLI_SOURCE.read_text()
-    block = COMMAND_ENUM.search(source)
+def kebab(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def command_variants() -> list[str]:
+    block = COMMAND_ENUM.search(CLI_SOURCE.read_text())
     if block is None:
         raise SystemExit("check-repo-truth: no `pub enum Command` in part/cli/src/lib.rs")
+    return VARIANT.findall(block.group(1))
+
+
+def undocumented_commands() -> list[str]:
     docs = normalize(CLI_DOCS.read_text())
     missing = []
-    for variant in VARIANT.findall(block.group(1)):
+    for variant in command_variants():
         cli_name = normalize(variant)
         if cli_name and cli_name not in docs:
-            kebab = re.sub(r"(?<!^)(?=[A-Z])", "-", variant).lower()
-            missing.append(f"{kebab} ({variant})")
+            missing.append(f"{kebab(variant)} ({variant})")
     return missing
+
+
+def doc_invocations() -> list[str]:
+    """Command names used after `tipple` in code blocks and inline code."""
+    known = {kebab(variant) for variant in command_variants()}
+    unknown = []
+    for page in sorted(DOCS.glob("**/*.md")):
+        in_fence = False
+        for number, line in enumerate(page.read_text().splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_fence = not in_fence
+                continue
+            snippets = [stripped[2:] if stripped.startswith("$ ") else stripped] if in_fence else []
+            if not in_fence:
+                snippets = [span.strip() for span in re.findall(r"`([^`]+)`", line)]
+            for snippet in snippets:
+                match = INVOCATION.match(snippet)
+                if match and match.group(1) not in known:
+                    where = f"{page.relative_to(ROOT)}:{number}"
+                    unknown.append(f"{where}: tipple {match.group(1)}")
+    return unknown
+
+
+def unbalanced_fences() -> list[str]:
+    unbalanced = []
+    for page in sorted(DOCS.glob("**/*.md")):
+        fences = sum(1 for line in page.read_text().splitlines() if line.strip().startswith("```"))
+        if fences % 2:
+            unbalanced.append(f"{page.relative_to(ROOT)}: {fences} fence markers")
+    return unbalanced
 
 
 def missing_workflow_scripts() -> list[str]:
@@ -49,18 +89,31 @@ def missing_workflow_scripts() -> list[str]:
 
 def main() -> int:
     commands = undocumented_commands()
+    invocations = doc_invocations()
+    fences = unbalanced_fences()
     scripts = missing_workflow_scripts()
     if commands:
         print("commands missing from docs/reference/cli.md:", file=sys.stderr)
         for command in commands:
             print(f"  {command}", file=sys.stderr)
+    if invocations:
+        print("docs that run a command the CLI does not have:", file=sys.stderr)
+        for invocation in invocations:
+            print(f"  {invocation}", file=sys.stderr)
+    if fences:
+        print("doc pages with an unclosed code fence:", file=sys.stderr)
+        for fence in fences:
+            print(f"  {fence}", file=sys.stderr)
     if scripts:
         print("workflow steps that call a missing script:", file=sys.stderr)
         for script in scripts:
             print(f"  {script}", file=sys.stderr)
-    if commands or scripts:
+    if commands or invocations or fences or scripts:
         return 1
-    print("repo truth check passed: every command is documented and every workflow script exists")
+    print(
+        "repo truth check passed: every command is documented, every doc example runs a real "
+        "command, every code fence is closed, and every workflow script exists"
+    )
     return 0
 
 
