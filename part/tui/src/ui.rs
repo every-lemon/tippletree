@@ -2112,7 +2112,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
         SideTab::Sessions => {
             if state.sessions.is_empty() {
                 lines.push(Line::from(Span::styled(
-                    "  no sessions yet",
+                    "  no sessions yet — type a prompt",
                     Style::default().fg(theme.muted),
                 )));
             }
@@ -3020,7 +3020,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         }
     } else if state.sessions.is_empty() {
         lines.push(Line::from(Span::styled(
-            "  no saved sessions yet",
+            "  no saved sessions yet — your next prompt starts one",
             Style::default().fg(theme.muted),
         )));
     }
@@ -5630,6 +5630,24 @@ mod tests {
         assert!(text.contains("Theme"));
         assert!(text.contains("mono"));
         assert!(text.contains("Reduced motion"));
+    }
+
+    #[test]
+    fn empty_session_views_point_at_starting_a_prompt() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.tab = SideTab::Sessions;
+        state.sidebar_open = true;
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("no sessions yet"), "{text}");
+        assert!(text.contains("type a prompt"), "{text}");
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("no saved sessions yet"), "{text}");
+        assert!(text.contains("next prompt starts one"), "{text}");
     }
 
     #[test]
