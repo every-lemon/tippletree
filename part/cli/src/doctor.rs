@@ -1,7 +1,8 @@
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::Path;
 use std::time::Duration;
 
-use tipple_config::{Permission, APP_NAME};
+use tipple_config::{Config, Permission, APP_NAME};
 use tipple_provider::known_providers;
 
 pub struct DoctorStatus {
@@ -287,11 +288,268 @@ pub fn collect_doctor() -> DoctorStatus {
     }
 }
 
-pub fn run() -> (String, i32) {
+fn repair_missing_dirs(paths: &tipple_config::Paths) -> Vec<String> {
+    let log_dir = crate::logging::logs_dir(&paths.state_dir);
+    let mut fixes = Vec::new();
+    for dir in [&paths.state_dir, &paths.sessions_dir, &log_dir] {
+        if !dir.is_dir() && std::fs::create_dir_all(dir).is_ok() {
+            fixes.push(format!("created {}", dir.display()));
+        }
+    }
+    fixes
+}
+
+fn theme_valid(themes: &[&str], name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.eq_ignore_ascii_case("default")
+        || themes
+            .iter()
+            .any(|theme| theme.eq_ignore_ascii_case(trimmed))
+}
+
+fn provider_valid(providers: &[&str], name: &str) -> bool {
+    providers
+        .iter()
+        .any(|provider| provider.eq_ignore_ascii_case(name.trim()))
+}
+
+fn budget_amount_valid(amount: f64) -> bool {
+    amount.is_finite() && amount > 0.0 && amount <= 1_000_000.0
+}
+
+fn safe_config_fixes(config: &mut Config) -> Vec<String> {
+    let defaults = Config::default();
+    let themes = tipple_tui::theme::theme_names();
+    let providers = known_providers();
+    let mut fixes = Vec::new();
+
+    if !theme_valid(&themes, &config.general.theme) {
+        config.general.theme = defaults.general.theme.clone();
+        fixes.push(format!("general.theme = {}", config.general.theme));
+    }
+    if !matches!(
+        config.general.update_channel.trim().to_ascii_lowercase().as_str(),
+        "stable" | "beta" | "nightly"
+    ) {
+        config.general.update_channel = defaults.general.update_channel.clone();
+        fixes.push(format!(
+            "general.update_channel = {}",
+            config.general.update_channel
+        ));
+    }
+    if config.general.default_provider.as_deref().is_some_and(|provider| {
+        !provider.trim().is_empty() && !provider_valid(&providers, provider)
+    }) {
+        config.general.default_provider = None;
+        fixes.push("general.default_provider cleared".to_string());
+    }
+    if config.general.max_concurrent == 0 {
+        config.general.max_concurrent = defaults.general.max_concurrent;
+        fixes.push(format!(
+            "general.max_concurrent = {}",
+            config.general.max_concurrent
+        ));
+    }
+    if config.release.version_file.trim().is_empty() {
+        config.release.version_file = defaults.release.version_file.clone();
+        fixes.push(format!(
+            "release.version_file = {}",
+            config.release.version_file
+        ));
+    }
+    if !matches!(
+        config.safeguard.mode.trim().to_ascii_lowercase().as_str(),
+        "strict" | "standard" | "off"
+    ) {
+        config.safeguard.mode = defaults.safeguard.mode.clone();
+        fixes.push(format!("safeguard.mode = {}", config.safeguard.mode));
+    }
+    if !matches!(
+        config.safeguard.egress.mode.trim().to_ascii_lowercase().as_str(),
+        "strict" | "standard" | "off"
+    ) {
+        config.safeguard.egress.mode = defaults.safeguard.egress.mode.clone();
+        fixes.push(format!(
+            "safeguard.egress.mode = {}",
+            config.safeguard.egress.mode
+        ));
+    }
+    if !matches!(
+        config.secrets.provider.trim().to_ascii_lowercase().as_str(),
+        "" | "auto" | "off" | "none" | "op" | "1password" | "onepassword" | "bw" | "bitwarden"
+    ) {
+        config.secrets.provider = defaults.secrets.provider.clone();
+        fixes.push(format!("secrets.provider = {}", config.secrets.provider));
+    }
+    if !matches!(
+        config.local.runtime.trim().to_ascii_lowercase().as_str(),
+        "" | "auto" | "ollama" | "llamacpp" | "llama-cpp" | "llama.cpp" | "llama-server" | "llama"
+    ) {
+        config.local.runtime = defaults.local.runtime.clone();
+        fixes.push(format!("local.runtime = {}", config.local.runtime));
+    }
+    if config.local.gpu_layers.is_some_and(|layers| layers < -1) {
+        config.local.gpu_layers = None;
+        fixes.push("local.gpu_layers cleared".to_string());
+    }
+    if config.local.ctx_size == Some(0) {
+        config.local.ctx_size = None;
+        fixes.push("local.ctx_size cleared".to_string());
+    }
+    if config.local.threads == Some(0) {
+        config.local.threads = None;
+        fixes.push("local.threads cleared".to_string());
+    }
+    for name in config.providers.keys().cloned().collect::<Vec<_>>() {
+        if let Some(provider) = config.providers.get_mut(&name) {
+            if provider.max_concurrent == Some(0) {
+                provider.max_concurrent = None;
+                fixes.push(format!("providers.{name}.max_concurrent cleared"));
+            }
+            let api = provider.api.trim();
+            if !api.is_empty()
+                && !matches!(
+                    api.to_ascii_lowercase().as_str(),
+                    "chat" | "chat_completions" | "responses"
+                )
+            {
+                provider.api = "chat".to_string();
+                fixes.push(format!("providers.{name}.api = {}", provider.api));
+            }
+        }
+    }
+    for (key, amount) in [
+        ("budget.session_usd", &mut config.budget.session_usd),
+        ("budget.daily_usd", &mut config.budget.daily_usd),
+    ] {
+        if amount.is_some_and(|value| !budget_amount_valid(value)) {
+            *amount = None;
+            fixes.push(format!("{key} cleared"));
+        }
+    }
+    let warn_len = config.budget.warn_at.len();
+    config
+        .budget
+        .warn_at
+        .retain(|fraction| fraction.is_finite() && *fraction > 0.0 && *fraction < 1.0);
+    if config.budget.warn_at.len() > 8 {
+        config.budget.warn_at.truncate(8);
+    }
+    if config.budget.warn_at.len() != warn_len {
+        fixes.push("budget.warn_at cleaned".to_string());
+    }
+    if !config.compaction.threshold.is_finite()
+        || config.compaction.threshold <= 0.0
+        || config.compaction.threshold > 1.0
+    {
+        config.compaction.threshold = defaults.compaction.threshold;
+        fixes.push(format!(
+            "compaction.threshold = {}",
+            config.compaction.threshold
+        ));
+    }
+    if config.subagents.max_turns == 0 {
+        config.subagents.max_turns = defaults.subagents.max_turns;
+        fixes.push(format!("subagents.max_turns = {}", config.subagents.max_turns));
+    }
+    if config.subagents.max_parallel == 0 {
+        config.subagents.max_parallel = defaults.subagents.max_parallel;
+        fixes.push(format!(
+            "subagents.max_parallel = {}",
+            config.subagents.max_parallel
+        ));
+    }
+    if config.subagents.timeout_secs == 0 {
+        config.subagents.timeout_secs = defaults.subagents.timeout_secs;
+        fixes.push(format!(
+            "subagents.timeout_secs = {}",
+            config.subagents.timeout_secs
+        ));
+    }
+    if config.ci_watch.poll_interval_secs == 0 {
+        config.ci_watch.poll_interval_secs = defaults.ci_watch.poll_interval_secs;
+        fixes.push(format!(
+            "ci_watch.poll_interval_secs = {}",
+            config.ci_watch.poll_interval_secs
+        ));
+    }
+    for (index, hook) in config.hooks.entries.iter_mut().enumerate() {
+        if hook.timeout == 0 {
+            hook.timeout = tipple_config::hooks::default_hook_timeout();
+            fixes.push(format!(
+                "hooks.entries[{index}].timeout = {}",
+                hook.timeout
+            ));
+        }
+    }
+    for (name, server) in config.mcp.servers.iter_mut() {
+        if server.timeout_ms == Some(0) {
+            server.timeout_ms = None;
+            fixes.push(format!("mcp.servers.{name}.timeout_ms cleared"));
+        }
+    }
+    let severities = &mut config.second_opinion.blocking_severities;
+    let severity_len = severities.len();
+    severities.retain(|severity| {
+        matches!(
+            severity.trim().to_ascii_lowercase().as_str(),
+            "critical" | "high" | "medium" | "low" | "info"
+        )
+    });
+    if severities.len() != severity_len {
+        fixes.push("second_opinion.blocking_severities cleaned".to_string());
+    }
+    if !matches!(
+        config.remote.target.trim().to_ascii_lowercase().as_str(),
+        "local" | "docker" | "devcontainer" | "ssh"
+    ) {
+        config.remote.target = defaults.remote.target.clone();
+        fixes.push(format!("remote.target = {}", config.remote.target));
+    }
+    fixes
+}
+
+fn repair_config_file(path: &Path) -> Result<Vec<String>, String> {
+    let mut config = tipple_config::load_from(path).map_err(|err| err.to_string())?;
+    let fixes = safe_config_fixes(&mut config);
+    if fixes.is_empty() {
+        return Ok(fixes);
+    }
+    tipple_config::save_to(&config, path).map_err(|err| err.to_string())?;
+    Ok(fixes)
+}
+
+pub fn run(fix: bool) -> (String, i32) {
+    let mut fixes = Vec::new();
+    if fix {
+        let paths = tipple_config::paths();
+        fixes.extend(repair_missing_dirs(&paths));
+        if paths.config_file.is_file() {
+            match repair_config_file(&paths.config_file) {
+                Ok(applied) => fixes.extend(applied),
+                Err(err) => fixes.push(format!("config unchanged: {err}")),
+            }
+        }
+    }
     let status = collect_doctor();
     let code = if status.healthy() { 0 } else { 1 };
+    let mut report = format_doctor(&status);
+    if fix {
+        if fixes.is_empty() {
+            report.push_str("fixes: no safe changes needed\n");
+        } else {
+            report.push_str("fixed:\n");
+            for fix in fixes {
+                report.push_str(&format!("  {fix}\n"));
+            }
+        }
+    } else if !status.healthy() {
+        report.push_str(
+            "hint: run `tipple doctor --fix` to repair safe config issues and create missing state directories\n",
+        );
+    }
     let _ = APP_NAME;
-    (format_doctor(&status), code)
+    (report, code)
 }
 
 #[cfg(test)]
@@ -481,5 +739,110 @@ mod tests {
         assert!(report.contains("budget: session $1.0000 · daily $5.5000"));
         status.budget_daily = None;
         assert!(format_doctor(&status).contains("budget: session $1.0000"));
+    }
+
+    #[test]
+    fn safe_config_fixes_repair_invalid_values() {
+        let mut config = Config::default();
+        let defaults = Config::default();
+        config.general.theme = "missing-theme".to_string();
+        config.general.update_channel = "fresh".to_string();
+        config.general.default_provider = Some("missing-provider".to_string());
+        config.general.max_concurrent = 0;
+        config.release.version_file = "  ".to_string();
+        config.safeguard.mode = "loose".to_string();
+        config.safeguard.egress.mode = "loose".to_string();
+        config.secrets.provider = "postit".to_string();
+        config.local.runtime = "mystery".to_string();
+        config.local.gpu_layers = Some(-2);
+        config.local.ctx_size = Some(0);
+        config.local.threads = Some(0);
+        let mut provider = tipple_config::ProviderConfig::default();
+        provider.api = "bogus".to_string();
+        provider.max_concurrent = Some(0);
+        config.providers.insert("openai".to_string(), provider);
+        config.budget.session_usd = Some(-5.0);
+        config.budget.daily_usd = Some(0.0);
+        config.budget.warn_at = vec![0.0, 1.5, 0.5];
+        config.compaction.threshold = 1.5;
+        config.subagents.max_turns = 0;
+        config.subagents.max_parallel = 0;
+        config.subagents.timeout_secs = 0;
+        config.ci_watch.poll_interval_secs = 0;
+        let mut hook = tipple_config::HookEntry::default();
+        hook.command = "true".to_string();
+        hook.timeout = 0;
+        config.hooks.entries.push(hook);
+        config.second_opinion.blocking_severities =
+            vec!["bogus".to_string(), "high".to_string()];
+        config.remote.target = "cloud".to_string();
+
+        let fixes = safe_config_fixes(&mut config);
+        assert!(!fixes.is_empty());
+        assert_eq!(config.general.theme, defaults.general.theme);
+        assert_eq!(config.general.update_channel, "stable");
+        assert!(config.general.default_provider.is_none());
+        assert_eq!(config.general.max_concurrent, defaults.general.max_concurrent);
+        assert_eq!(config.release.version_file, defaults.release.version_file);
+        assert_eq!(config.safeguard.mode, defaults.safeguard.mode);
+        assert_eq!(config.safeguard.egress.mode, defaults.safeguard.egress.mode);
+        assert_eq!(config.secrets.provider, defaults.secrets.provider);
+        assert_eq!(config.local.runtime, defaults.local.runtime);
+        assert!(config.local.gpu_layers.is_none());
+        assert!(config.local.ctx_size.is_none());
+        assert!(config.local.threads.is_none());
+        let provider = &config.providers["openai"];
+        assert_eq!(provider.api, "chat");
+        assert!(provider.max_concurrent.is_none());
+        assert!(config.budget.session_usd.is_none());
+        assert!(config.budget.daily_usd.is_none());
+        assert_eq!(config.budget.warn_at, vec![0.5]);
+        assert_eq!(config.compaction.threshold, defaults.compaction.threshold);
+        assert_eq!(config.subagents.max_turns, defaults.subagents.max_turns);
+        assert_eq!(config.subagents.max_parallel, defaults.subagents.max_parallel);
+        assert_eq!(config.subagents.timeout_secs, defaults.subagents.timeout_secs);
+        assert_eq!(
+            config.ci_watch.poll_interval_secs,
+            defaults.ci_watch.poll_interval_secs
+        );
+        assert_eq!(
+            config.hooks.entries[0].timeout,
+            tipple_config::hooks::default_hook_timeout()
+        );
+        assert_eq!(
+            config.second_opinion.blocking_severities,
+            vec!["high".to_string()]
+        );
+        assert_eq!(config.remote.target, defaults.remote.target);
+        assert!(
+            config_error_lines(&config).is_empty(),
+            "{:?}",
+            config_error_lines(&config)
+        );
+    }
+
+    #[test]
+    fn repair_config_file_writes_safe_fixes_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-doctor-fix-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let mut config = Config::default();
+        config.general.update_channel = "fresh".to_string();
+        tipple_config::save_to(&config, &path).unwrap();
+        let fixes = repair_config_file(&path).unwrap();
+        assert!(fixes
+            .iter()
+            .any(|line| line.contains("general.update_channel")));
+        let loaded = tipple_config::load_from(&path).unwrap();
+        assert_eq!(loaded.general.update_channel, "stable");
+        assert!(repair_config_file(&path).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

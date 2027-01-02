@@ -2348,6 +2348,12 @@ pub struct MigrateArgs {
     pub json: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct DoctorArgs {
+    #[arg(long, help = "Repair safe config values and create missing state directories")]
+    pub fix: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Replay a recorded session fixture offline")]
@@ -2433,7 +2439,7 @@ pub enum Command {
     #[command(about = "List, show, or run saved HTTP requests")]
     Http(HttpArgs),
     #[command(about = "Diagnose the installation and environment")]
-    Doctor,
+    Doctor(DoctorArgs),
     #[command(about = "Inspect lifecycle hooks")]
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
@@ -10042,7 +10048,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Config(_)) => "config",
         Some(Command::Mcp(_)) => "mcp",
         Some(Command::Agent(_)) => "agent",
-        Some(Command::Doctor) => "doctor",
+        Some(Command::Doctor(_)) => "doctor",
         Some(Command::Hooks(_)) => "hooks",
         Some(Command::Undo(_)) => "undo",
         Some(Command::Policy(_)) => "policy",
@@ -10237,8 +10243,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Snippets(args)) => snippet_commands::snippet_command(args),
         Some(Command::Http(args)) => http_commands::http_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
-        Some(Command::Doctor) => {
-            let (report, code) = doctor::run();
+        Some(Command::Doctor(args)) => {
+            let (report, code) = doctor::run(args.fix);
             Output {
                 stdout: report,
                 stderr: String::new(),
@@ -11088,6 +11094,8 @@ mod tests {
         assert!(output.stdout.contains("tipple doctor"));
         assert!(output.stdout.contains("state dir"));
         assert!(output.code == 0 || output.code == 1);
+        let cli = Cli::try_parse_from(["tipple", "doctor", "--fix"]).expect("parse doctor fix");
+        assert!(matches!(cli.command, Some(Command::Doctor(args)) if args.fix));
     }
 
     #[test]

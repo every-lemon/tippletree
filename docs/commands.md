@@ -2417,7 +2417,10 @@ Diagnose config, providers, state directory, sessions and log directories,
 sandbox, configured budget caps, update reachability, and terminal support.
 The state, sessions, and log directories are each probe-written and reported
 as writable or not writable; any unwritable directory fails the check and the
-command exits non-zero.
+command exits non-zero. Pass `--fix` to create missing state directories and
+reset safe invalid config values (unknown env names, out-of-range limits,
+invalid provider/theme values) to their defaults, then re-report the result;
+unfixable problems remain and still exit non-zero.
 
 ## `tipple config`
 
