@@ -221,10 +221,16 @@ enum ApprovalDecision {
     Deny,
 }
 
+#[derive(Clone)]
+struct GateDecision {
+    decision: ApprovalDecision,
+    source: Option<String>,
+}
+
 struct ApprovalGate {
     next_id: AtomicU64,
     out_tx: mpsc::UnboundedSender<Value>,
-    pending: Mutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
+    pending: Mutex<HashMap<String, oneshot::Sender<GateDecision>>>,
     always_allowed: Mutex<HashSet<String>>,
     batch_queue: Mutex<Vec<(String, String, Value)>>,
     batch_members: Mutex<HashMap<String, Vec<String>>>,
@@ -254,7 +260,7 @@ impl ApprovalGate {
         self.always_allowed.lock().unwrap().insert(tool.to_string());
     }
 
-    async fn request(&self, tool: &str, input: &Value) -> ApprovalDecision {
+    async fn request(&self, tool: &str, input: &Value) -> GateDecision {
         let request_id = format!("perm-{}", self.next_id.fetch_add(1, Ordering::SeqCst));
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(request_id.clone(), tx);
@@ -315,7 +321,10 @@ impl ApprovalGate {
         }
         match rx.await {
             Ok(decision) => decision,
-            Err(_) => ApprovalDecision::Deny,
+            Err(_) => GateDecision {
+                decision: ApprovalDecision::Deny,
+                source: None,
+            },
         }
     }
 
@@ -332,16 +341,26 @@ impl ApprovalGate {
                 .unwrap()
                 .remove(batch_id)
                 .unwrap_or_default();
+            let source = response
+                .get("source")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let mut pending = self.pending.lock().unwrap();
             for (request_id, value) in decisions {
                 if let Some(tx) = pending.remove(request_id) {
-                    let _ = tx.send(parse_decision(Some(value)));
+                    let _ = tx.send(GateDecision {
+                        decision: parse_decision(Some(value)),
+                        source: source.clone(),
+                    });
                 }
             }
             for request_id in batch_members {
                 if !decisions.contains_key(&request_id) {
                     if let Some(tx) = pending.remove(&request_id) {
-                        let _ = tx.send(ApprovalDecision::Deny);
+                        let _ = tx.send(GateDecision {
+                            decision: ApprovalDecision::Deny,
+                            source: source.clone(),
+                        });
                     }
                 }
             }
@@ -355,10 +374,37 @@ impl ApprovalGate {
         } else {
             parse_decision(response.get("result"))
         };
+        let source = response
+            .get("source")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         if let Some(tx) = self.pending.lock().unwrap().remove(id) {
-            let _ = tx.send(decision);
+            let _ = tx.send(GateDecision { decision, source });
         }
     }
+}
+
+fn approval_source_note(source: Option<&str>) -> Option<&'static str> {
+    match source {
+        Some("phone") => Some("approval answered from phone"),
+        Some("web") => Some("approval answered from the web client"),
+        Some("timeout") => Some("approval expired and was denied"),
+        _ => None,
+    }
+}
+
+fn annotate_approval_source(
+    output: Result<ToolOutput, ToolError>,
+    source: Option<&str>,
+) -> Result<ToolOutput, ToolError> {
+    let mut output = output?;
+    if let Some(note) = approval_source_note(source) {
+        if !output.content.is_empty() {
+            output.content.push('\n');
+        }
+        output.content.push_str(note);
+    }
+    Ok(output)
 }
 
 fn parse_decision(result: Option<&Value>) -> ApprovalDecision {
@@ -406,7 +452,7 @@ impl tipple_safeguard::Confirmer for GateConfirmer {
             )
             .await;
         matches!(
-            decision,
+            decision.decision,
             ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllow
         )
     }
@@ -449,22 +495,26 @@ impl Tool for GatedTool {
                 if self.gate.is_always_allowed(self.inner.name()) {
                     return self.inner.execute(input, ctx).await;
                 }
-                let decision = self.gate.request(self.inner.name(), &input).await;
+                let answer = self.gate.request(self.inner.name(), &input).await;
                 let pattern =
                     tipple_tools::approval_telemetry::default_pattern(self.inner.name(), &input);
-                let label = match decision {
+                let label = match answer.decision {
                     ApprovalDecision::AllowOnce => "allow_once",
                     ApprovalDecision::AlwaysAllow => "always_allow",
                     ApprovalDecision::Deny => "deny",
                 };
+                let source = answer
+                    .source
+                    .clone()
+                    .unwrap_or_else(|| "server".to_string());
                 let _ = tipple_tools::approval_telemetry::record_approval(
                     &tipple_config::paths().state_dir,
                     self.inner.name(),
                     &pattern,
                     label,
-                    "server",
+                    &source,
                 );
-                match decision {
+                let output = match answer.decision {
                     ApprovalDecision::AllowOnce => self.inner.execute(input, ctx).await,
                     ApprovalDecision::AlwaysAllow => {
                         self.gate.allow_always(self.inner.name());
@@ -475,7 +525,8 @@ impl Tool for GatedTool {
                         self.inner.name().to_string(),
                         format!("permission denied for tool {}", self.inner.name()),
                     )),
-                }
+                };
+                annotate_approval_source(output, answer.source.as_deref())
             }
         }
     }
@@ -3553,6 +3604,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn approval_gate_keeps_the_source_that_answered() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::new(ApprovalGate::new(tx));
+        let waiter = {
+            let gate = gate.clone();
+            tokio::spawn(async move { gate.request("shell", &json!({"command": "ls"})).await })
+        };
+        let message = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .expect("request timed out")
+            .expect("request message");
+        assert_eq!(message["method"], "permission/request");
+        let request_id = message["id"].as_str().unwrap().to_string();
+        gate.resolve(&json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": "allow_once",
+            "source": "phone"
+        }));
+        let answer = waiter.await.unwrap();
+        assert_eq!(answer.decision, ApprovalDecision::AllowOnce);
+        assert_eq!(answer.source.as_deref(), Some("phone"));
+    }
+
+    #[test]
+    fn approval_source_notes_name_the_answering_client() {
+        assert_eq!(
+            approval_source_note(Some("phone")),
+            Some("approval answered from phone")
+        );
+        assert_eq!(
+            approval_source_note(Some("web")),
+            Some("approval answered from the web client")
+        );
+        assert_eq!(
+            approval_source_note(Some("timeout")),
+            Some("approval expired and was denied")
+        );
+        assert_eq!(approval_source_note(Some("server")), None);
+        assert_eq!(approval_source_note(None), None);
+    }
+
+    #[tokio::test]
     async fn approval_gate_batches_concurrent_requests_with_per_item_decisions() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let gate = Arc::new(ApprovalGate::new(tx));
@@ -3581,8 +3675,8 @@ mod tests {
             "id": message["id"],
             "result": { "decisions": decisions }
         }));
-        assert_eq!(first.await.unwrap(), ApprovalDecision::AllowOnce);
-        assert_eq!(second.await.unwrap(), ApprovalDecision::Deny);
+        assert_eq!(first.await.unwrap().decision, ApprovalDecision::AllowOnce);
+        assert_eq!(second.await.unwrap().decision, ApprovalDecision::Deny);
     }
 
     #[tokio::test]
@@ -3635,8 +3729,8 @@ mod tests {
             "id": first_batch["id"],
             "result": { "decisions": decisions }
         }));
-        assert_eq!(first_a.await.unwrap(), ApprovalDecision::AllowOnce);
-        assert_eq!(first_b.await.unwrap(), ApprovalDecision::AllowOnce);
+        assert_eq!(first_a.await.unwrap().decision, ApprovalDecision::AllowOnce);
+        assert_eq!(first_b.await.unwrap().decision, ApprovalDecision::AllowOnce);
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(100), &mut second_a)
                 .await
@@ -3652,7 +3746,13 @@ mod tests {
             "id": second_batch["id"],
             "result": { "decisions": decisions }
         }));
-        assert_eq!(second_a.await.unwrap(), ApprovalDecision::AllowOnce);
-        assert_eq!(second_b.await.unwrap(), ApprovalDecision::AllowOnce);
+        assert_eq!(
+            second_a.await.unwrap().decision,
+            ApprovalDecision::AllowOnce
+        );
+        assert_eq!(
+            second_b.await.unwrap().decision,
+            ApprovalDecision::AllowOnce
+        );
     }
 }
