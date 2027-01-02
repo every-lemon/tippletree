@@ -41,6 +41,7 @@ pub struct HookReport {
 pub struct HookOutcome {
     pub denied: Option<String>,
     pub allowed: bool,
+    pub tool_result: Option<String>,
     pub args: Option<Value>,
     pub context: Vec<String>,
     pub warnings: Vec<String>,
@@ -56,6 +57,7 @@ pub struct HookEngine {
 struct HookReply {
     blocked: Option<String>,
     allowed: bool,
+    tool_result: Option<String>,
     args: Option<Value>,
     context: Option<String>,
 }
@@ -134,6 +136,9 @@ impl HookEngine {
                 Ok(reply) => {
                     if reply.allowed {
                         outcome.allowed = true;
+                    }
+                    if let Some(tool_result) = reply.tool_result {
+                        outcome.tool_result = Some(tool_result);
                     }
                     if let Some(args) = reply.args {
                         current_args = Some(args.clone());
@@ -314,6 +319,7 @@ async fn run_hook(
             Ok(HookReply {
                 blocked: Some(reason),
                 allowed: false,
+                tool_result: None,
                 args: None,
                 context: None,
             })
@@ -341,6 +347,7 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
         return Ok(HookReply {
             blocked: None,
             allowed: false,
+            tool_result: None,
             args: None,
             context: None,
         });
@@ -350,6 +357,7 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
             return Ok(HookReply {
                 blocked: None,
                 allowed: false,
+                tool_result: None,
                 args: None,
                 context: Some(stdout.to_string()),
             });
@@ -357,6 +365,7 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
         return Ok(HookReply {
             blocked: None,
             allowed: false,
+            tool_result: None,
             args: None,
             context: None,
         });
@@ -365,6 +374,7 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
         return Ok(HookReply {
             blocked: None,
             allowed: false,
+            tool_result: None,
             args: None,
             context: None,
         });
@@ -385,6 +395,11 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
             _ => {}
         }
     }
+    reply.tool_result = object
+        .get("tool_result")
+        .or_else(|| object.get("result"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     reply.args = object
         .get("args")
         .or_else(|| object.get("modified_args"))
@@ -558,13 +573,14 @@ mod tests {
         assert_eq!(blocked_default.blocked.as_deref(), Some("denied by hook"));
         let allowed = parse_success(
             HookEvent::PreToolUse,
-            r#"{"decision":"allow","args":{"path":"a.txt"},"context":"checked"}"#,
+            r#"{"decision":"allow","args":{"path":"a.txt"},"tool_result":"redacted","context":"checked"}"#,
             "",
         )
         .unwrap();
         assert!(allowed.blocked.is_none());
         assert!(allowed.allowed);
         assert_eq!(allowed.args, Some(json!({"path": "a.txt"})));
+        assert_eq!(allowed.tool_result.as_deref(), Some("redacted"));
         assert_eq!(allowed.context.as_deref(), Some("checked"));
         let aliases = parse_success(
             HookEvent::PreToolUse,
