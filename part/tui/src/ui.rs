@@ -30,8 +30,7 @@ pub fn composer_height(state: &TuiState) -> u16 {
 }
 
 fn composer_height_for(state: &TuiState, area_width: u16) -> u16 {
-    let inner_width = area_width.saturating_sub(2) as usize;
-    let rows = composer_layout(&state.input, state.cursor, inner_width)
+    let rows = composer_layout(&state.input, state.cursor, area_width.max(1) as usize)
         .0
         .len()
         .max(1) as u16;
@@ -43,7 +42,7 @@ fn composer_height_for(state: &TuiState, area_width: u16) -> u16 {
         } else {
             1
         };
-    (rows + chip + 3).clamp(4, 9)
+    (rows + chip + 1).clamp(2, 8)
 }
 
 pub fn layout(
@@ -53,7 +52,7 @@ pub fn layout(
     sidebar_width: u16,
 ) -> PaneRects {
     let composer_height = composer_height
-        .clamp(3, 8)
+        .clamp(2, 8)
         .min(area.height.saturating_sub(5).max(3));
     let vertical = Layout::vertical([
         Constraint::Length(1),
@@ -190,7 +189,7 @@ fn draw_toast(frame: &mut Frame, state: &TuiState, transcript: Rect) {
     }
     let budget = (transcript.width.saturating_sub(2) as usize).max(8);
     let text = truncate_display(info, budget.saturating_sub(2));
-    let width = (text.chars().count() as u16 + 2).min(transcript.width);
+    let width = (display_width(&text) as u16 + 2).min(transcript.width);
     let toast = Rect::new(transcript.x, transcript.y + transcript.height - 1, width, 1);
     frame.render_widget(Clear, toast);
     frame.render_widget(
@@ -2734,10 +2733,15 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
-        format!("  {question}"),
+        format!("  {}", state.language.t("overlay.approval")),
         Style::default()
             .fg(theme.foreground)
             .add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!("  {question}"),
+        Style::default().fg(theme.foreground),
     )));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
@@ -5406,7 +5410,10 @@ mod tests {
         let mut frame = Frame::new(&mut buffer);
         draw(&mut frame, &mut state);
         let text = buffer_text(&buffer);
-        let toast_row = text.lines().nth(1).unwrap_or_default();
+        let toast_row = text
+            .lines()
+            .find(|line| line.contains('界'))
+            .unwrap_or_default();
         assert_eq!(toast_row.matches('界').count(), 3, "{toast_row:?}");
     }
 
