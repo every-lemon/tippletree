@@ -1174,8 +1174,8 @@ Evaluate the configured policy rules for one action and target
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `<ACTION>` | Action to evaluate: read, write, or exec |  |
-| `<TARGET>` | Path for read/write, or the command string for exec |  |
+| `<ACTION>` | Action to evaluate: read, write, exec, or net |  |
+| `<TARGET>` | Path for read/write, the command string for exec, or the host for net |  |
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 

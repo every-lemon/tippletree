@@ -307,3 +307,31 @@ silently loosens the policy:
   `warning: ignoring project policy <path>: <error>`; there is no cached copy
   because the file is in the repository and reviewed there.
 - With no org policy at all (never fetched), there is nothing to warn about.
+
+### Network allowlist
+
+Policy rules also cover outbound network tools: `action = "net"` matches the
+host of the URL an `http_request` or `web_fetch` call is about to reach, and
+the decision applies per layer exactly like the path and command rules (org,
+project, then user, with a later layer overriding an earlier rule of the same
+action and pattern).
+
+```toml
+[[policy.rules]]
+name = "github only"
+action = "net"
+pattern = "*.github.com"
+decision = "allow"
+
+[[policy.rules]]
+action = "net"
+pattern = "pastebin.com"
+decision = "deny"
+```
+
+Hosts are matched lowercased, so `API.GitHub.com` matches `*.github.com`;
+`*` matches every host, `*.example.com` matches any subdomain, and a plain
+`example.com` matches only that host. A rule that allows a host also allows
+its ports, because the port is not part of the matched target. Check a host
+with `tipple policy check net api.github.com` or try a URL with
+`tipple policy check net https://api.github.com/repos`.

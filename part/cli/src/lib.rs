@@ -1885,9 +1885,9 @@ pub struct PolicyCheckArgs {
 pub enum PolicyCheckAction {
     #[command(about = "Evaluate the configured policy rules for one action and target")]
     Check {
-        #[arg(help = "Action to evaluate: read, write, or exec")]
+        #[arg(help = "Action to evaluate: read, write, exec, or net")]
         action: String,
-        #[arg(help = "Path for read/write, or the command string for exec")]
+        #[arg(help = "Path for read/write, the command string for exec, or the host for net")]
         target: String,
         #[arg(
             long,
@@ -8246,7 +8246,7 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
             };
             let Some(parsed) = tipple_sandbox::PolicyAction::parse(&action) else {
                 return Output::error(format!(
-                    "tipple policy: unknown action `{action}` (use read, write, or exec)"
+                    "tipple policy: unknown action `{action}` (use read, write, exec, or net)"
                 ));
             };
             let home = std::env::var_os("HOME").map(PathBuf::from);
