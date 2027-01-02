@@ -254,6 +254,15 @@ fn canonical_key<'a, V>(entries: &'a BTreeMap<String, V>, name: &str) -> Option<
         .find(|key| key.as_str().eq_ignore_ascii_case(name))
 }
 
+fn prune_empty_root(root: &Path) {
+    let empty = fs::read_dir(root)
+        .map(|mut entries| entries.next().is_none())
+        .unwrap_or(false);
+    if empty {
+        let _ = fs::remove_dir(root);
+    }
+}
+
 fn remove_stale_dir(label: &str, path: &Path, keep: &Path) -> Result<(), String> {
     if !path.is_dir() {
         return Ok(());
@@ -421,6 +430,7 @@ pub fn remove_skill(config_dir: &Path, name: &str) -> Result<String, String> {
     if existed {
         fs::remove_dir_all(&dest)
             .map_err(|err| format!("cannot remove {}: {err}", dest.display()))?;
+        prune_empty_root(&skills_root(config_dir));
     }
     if let Some(key) = tracked {
         registry.skills.remove(&key);
@@ -535,6 +545,7 @@ pub fn remove_plugin(config_dir: &Path, name: &str) -> Result<String, String> {
     if existed {
         fs::remove_dir_all(&dest)
             .map_err(|err| format!("cannot remove {}: {err}", dest.display()))?;
+        prune_empty_root(&plugins_root(config_dir));
     }
     if let Some(key) = tracked {
         registry.plugins.remove(&key);
@@ -757,8 +768,36 @@ mod tests {
         let removed = remove_plugin(&config, "rust-review").unwrap();
         assert_eq!(removed, "removed plugin Rust-Review");
         assert!(!outcome.installed_dir.exists());
+        assert!(
+            !plugins_root(&config).exists(),
+            "empty plugins directory was left behind"
+        );
         assert!(list_plugins(&config).is_empty());
         assert!(remove_plugin(&config, "rust-review").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removing_one_of_two_plugins_keeps_the_plugins_root() {
+        let root = temp_root("plugin-root");
+        let config = root.join("config");
+        for name in ["alpha", "beta"] {
+            let source = root.join(name);
+            fs::create_dir_all(&source).unwrap();
+            fs::write(
+                source.join(MANIFEST_FILE),
+                format!("name = \"{name}\"\nversion = \"0.1.0\"\n"),
+            )
+            .unwrap();
+            let manifest = find_manifest(&source).unwrap();
+            install_plugin_tree(&config, &source, &manifest, "local", "abc", None, false).unwrap();
+        }
+
+        remove_plugin(&config, "alpha").unwrap();
+        assert!(plugins_root(&config).join("beta").is_dir());
+        let listed = list_plugins(&config);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "beta");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -782,6 +821,10 @@ mod tests {
         let removed = remove_skill(&config, "rust-review").unwrap();
         assert_eq!(removed, "removed skill Rust-Review");
         assert!(!dir.exists());
+        assert!(
+            !skills_root(&config).exists(),
+            "empty skills directory was left behind"
+        );
         assert!(InstallRegistry::load(&config).skills.is_empty());
         assert!(remove_skill(&config, "rust-review").is_err());
         let _ = fs::remove_dir_all(&root);
