@@ -93,9 +93,9 @@ pub fn rule_key(rule: &PolicyRuleConfig) -> String {
 
 pub fn effective_policy(layers: &[PolicyLayer], user: &PolicyConfig) -> EffectivePolicy {
     let mut ordered: Vec<LayeredRule> = Vec::new();
-    let mut preset = user.preset.clone();
-    let mut shell_allowlist_mode = user.shell_allowlist_mode;
-    let mut shell_allowlist = user.shell_allowlist.clone();
+    let mut preset = crate::PolicyPreset::default();
+    let mut shell_allowlist_mode = false;
+    let mut shell_allowlist: Vec<String> = Vec::new();
     let mut sources = Vec::new();
 
     for layer in layers {
@@ -114,6 +114,16 @@ pub fn effective_policy(layers: &[PolicyLayer], user: &PolicyConfig) -> Effectiv
         for rule in &layer.overlay.rules {
             apply_rule(&mut ordered, layer.source, &layer.origin, rule);
         }
+    }
+
+    if user.preset != crate::PolicyPreset::default() {
+        preset = user.preset;
+    }
+    if user.shell_allowlist_mode {
+        shell_allowlist_mode = true;
+    }
+    if !user.shell_allowlist.is_empty() {
+        shell_allowlist = user.shell_allowlist.clone();
     }
 
     for rule in &user.rules {
@@ -267,9 +277,39 @@ mod tests {
         let effective = effective_policy(&layers, &user);
         assert_eq!(effective.policy.preset, crate::PolicyPreset::Balanced);
         assert!(effective.policy.shell_allowlist_mode);
+        assert_eq!(effective.policy.shell_allowlist, vec!["ls".to_string()]);
+    }
+
+    #[test]
+    fn user_scalar_settings_win_over_weaker_layers() {
+        let layers = vec![PolicyLayer {
+            source: PolicySource::Org,
+            origin: "org.toml".to_string(),
+            overlay: PolicyOverlay {
+                preset: Some("strict".to_string()),
+                shell_allowlist_mode: Some(true),
+                shell_allowlist: Some(vec!["cargo test".to_string()]),
+                rules: Vec::new(),
+            },
+        }];
+        let default_user = PolicyConfig::default();
+        let untouched = effective_policy(&layers, &default_user);
+        assert_eq!(untouched.policy.preset, crate::PolicyPreset::Strict);
+        assert!(untouched.policy.shell_allowlist_mode);
         assert_eq!(
-            effective.policy.shell_allowlist,
+            untouched.policy.shell_allowlist,
             vec!["cargo test".to_string()]
+        );
+
+        let mut user = PolicyConfig::default();
+        user.preset = crate::PolicyPreset::Yolo;
+        user.shell_allowlist = vec!["git status".to_string()];
+        let overridden = effective_policy(&layers, &user);
+        assert_eq!(overridden.policy.preset, crate::PolicyPreset::Yolo);
+        assert!(overridden.policy.shell_allowlist_mode);
+        assert_eq!(
+            overridden.policy.shell_allowlist,
+            vec!["git status".to_string()]
         );
     }
 }

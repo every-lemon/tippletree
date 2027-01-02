@@ -657,6 +657,11 @@ impl Tool for CsvTool {
                     if !valid_op(op) {
                         return Err(ToolError::InvalidArgs(format!("unknown filter op: {op}")));
                     }
+                    if matches!(op.as_str(), "regex" | "matches") {
+                        regex::Regex::new(value).map_err(|err| {
+                            ToolError::InvalidArgs(format!("invalid filter regex: {err}"))
+                        })?;
+                    }
                     resolved.push((index, op.clone(), value.clone()));
                 }
                 let mut rows: Vec<Vec<String>> = dataset
@@ -839,6 +844,27 @@ mod tests {
             )
             .await;
         assert!(error.is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_regex_filter() {
+        let root = temp_dir("bad-regex");
+        std::fs::write(root.join("people.csv"), SAMPLE).unwrap();
+        let tool = CsvTool;
+        let ctx = ToolContext::new(&root);
+        let error = tool
+            .execute(
+                json!({
+                    "path": "people.csv",
+                    "action": "filter",
+                    "filters": [{"column": "team", "op": "regex", "value": "("}]
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("invalid filter regex"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

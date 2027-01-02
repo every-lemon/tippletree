@@ -1106,12 +1106,30 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         let Some(mut message) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
-        if message.get("method").and_then(Value::as_str) == Some("session/new") {
-            let requested = message
-                .get("params")
-                .and_then(|params| params.get("cwd"))
-                .and_then(Value::as_str);
-            match resolve_workspace_cwd(requested) {
+        let rpc_method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let mut cwd_supplied = false;
+        if let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) {
+            if let Some(requested) = params
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            {
+                match resolve_workspace_cwd(Some(&requested)) {
+                    Ok(cwd) => {
+                        params.insert("cwd".to_string(), json!(cwd));
+                    }
+                    Err(error) => {
+                        return write_json(&mut writer, 400, json!({"error": error})).await;
+                    }
+                }
+                cwd_supplied = true;
+            }
+        }
+        if rpc_method.as_deref() == Some("session/new") && !cwd_supplied {
+            match resolve_workspace_cwd(None) {
                 Ok(cwd) => {
                     if let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) {
                         params.insert("cwd".to_string(), json!(cwd));
@@ -2023,6 +2041,23 @@ mod tests {
         .await;
         assert_eq!(rejected.0, 400);
         assert!(rejected.1.contains("workspace root"));
+        let outside_scan = json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "commit/scan",
+            "params": {"cwd": parent}
+        })
+        .to_string();
+        let rejected_scan = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(&outside_scan),
+        )
+        .await;
+        assert_eq!(rejected_scan.0, 400);
+        assert!(rejected_scan.1.contains("workspace root"));
         let list = http_request(
             handle.addr,
             "GET",

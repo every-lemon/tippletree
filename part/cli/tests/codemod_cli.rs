@@ -331,3 +331,57 @@ fn codemod_renames_go_type_names() {
         "package main\n\ntype new_user struct{}\n\nfunc makeUser() new_user {\n\treturn new_user{}\n}\n"
     );
 }
+
+#[test]
+fn codemod_renames_rust_type_and_field_names() {
+    let root = temp_root("rust-types");
+    let project = root.join("project");
+    fs::write(
+        project.join("lib.rs"),
+        "struct old_user {\n    old_name: String,\n}\n\nfn load(u: &old_user) -> String {\n    u.old_name.clone()\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_name",
+            "--arg",
+            "to=new_name",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("lib.rs")).unwrap(),
+        "struct old_user {\n    new_name: String,\n}\n\nfn load(u: &old_user) -> String {\n    u.new_name.clone()\n}\n"
+    );
+    let root2 = temp_root("rust-types2");
+    let project2 = root2.join("project");
+    fs::write(
+        project2.join("lib.rs"),
+        "struct old_user {\n    name: String,\n}\n\nfn load(u: &old_user) -> String {\n    u.name.clone()\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root2,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_user",
+            "--arg",
+            "to=new_user",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project2.join("lib.rs")).unwrap(),
+        "struct new_user {\n    name: String,\n}\n\nfn load(u: &new_user) -> String {\n    u.name.clone()\n}\n"
+    );
+}
