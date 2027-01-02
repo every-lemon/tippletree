@@ -2430,7 +2430,7 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
-    #[command(about = "List, show, attach to, or kill background jobs")]
+    #[command(about = "List, show, attach to, wait for, or kill background jobs")]
     Jobs(JobsArgs),
     #[command(about = "Map the repository: ranked files with their symbols and dependencies")]
     Map(MapArgs),
