@@ -4601,15 +4601,15 @@ impl TuiState {
 
         match key.code {
             KeyCode::Esc => {
-                if !self.input.is_empty() {
-                    self.input.clear();
-                    self.cursor = 0;
-                } else if self.is_streaming() {
+                if self.is_streaming() {
                     self.status = Status::Idle;
                     if let Some(message) = self.messages.last_mut() {
                         message.streaming = false;
                     }
                     return vec![Effect::Interrupt];
+                } else if !self.input.is_empty() {
+                    self.input.clear();
+                    self.cursor = 0;
                 } else {
                     self.quit = true;
                     return vec![Effect::Quit];
@@ -7552,6 +7552,21 @@ mod tests {
         let effects = state.apply(key(KeyCode::Esc));
         assert_eq!(effects, vec![Effect::Quit]);
         assert!(state.quit);
+    }
+
+    #[test]
+    fn esc_interrupts_streaming_without_discarding_the_draft() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::Delta("partial".to_string()));
+        typed(&mut state, "next prompt");
+        let effects = state.apply(key(KeyCode::Esc));
+        assert_eq!(effects, vec![Effect::Interrupt]);
+        assert!(!state.is_streaming());
+        assert_eq!(state.input, "next prompt");
+        assert_eq!(state.cursor, 11);
+        state.apply(key(KeyCode::Esc));
+        assert_eq!(state.input, "");
     }
 
     #[test]
