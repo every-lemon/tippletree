@@ -65,3 +65,66 @@ impl Tool for RepoHealthTool {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn empty_workspace(label: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("tipple-repo-health-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn schema_and_permission_contract() {
+        let tool = RepoHealthTool;
+        assert_eq!(tool.name(), "repo_health");
+        assert_eq!(tool.default_permission(), Some(Permission::Allow));
+        let schema = tool.input_schema();
+        let properties = schema["properties"].as_object().expect("schema properties");
+        assert!(properties.contains_key("days"));
+        assert!(properties.contains_key("limit"));
+        assert!(properties.contains_key("skip_issues"));
+        assert!(schema.get("required").is_none());
+    }
+
+    #[tokio::test]
+    async fn reports_json_for_an_empty_workspace() {
+        let root = empty_workspace("empty");
+        let ctx = ToolContext::new(&root);
+        let output = (&RepoHealthTool as &dyn Tool)
+            .execute(json!({"skip_issues": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        let parsed: Value = serde_json::from_str(&output.content).expect("health JSON");
+        assert!(parsed.is_object());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn accepts_zero_and_large_numeric_options_without_panicking() {
+        let root = empty_workspace("options");
+        let ctx = ToolContext::new(&root);
+        for input in [
+            json!({"days": 0, "limit": 0, "skip_issues": true}),
+            json!({"days": 3650, "limit": 500, "skip_issues": true}),
+            json!({"days": "not-a-number", "skip_issues": true}),
+        ] {
+            let output = (&RepoHealthTool as &dyn Tool)
+                .execute(input.clone(), &ctx)
+                .await
+                .unwrap();
+            assert!(!output.is_error, "{input}");
+            assert!(
+                serde_json::from_str::<Value>(&output.content).is_ok(),
+                "{input}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

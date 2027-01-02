@@ -213,6 +213,14 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         }
         reports.push(report);
     }
+    let session_count = summaries
+        .iter()
+        .filter(|summary| {
+            reported
+                .iter()
+                .any(|workspace| same_workspace(&summary.cwd, workspace))
+        })
+        .count();
     let session_rows = scoped_session_rows(
         &summaries,
         &usage_by_session,
@@ -223,6 +231,7 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         "generated_at_ms": now_ms,
         "window_days": options.days,
         "workspaces": reports,
+        "session_count": session_count,
         "sessions": session_rows,
     })
 }
@@ -310,10 +319,15 @@ pub fn format_dashboard(value: &Value) -> String {
         .get("window_days")
         .and_then(Value::as_u64)
         .unwrap_or(90);
+    let session_count = value
+        .get("session_count")
+        .and_then(Value::as_u64)
+        .map(|count| count as usize)
+        .unwrap_or(sessions.len());
     let mut lines = vec![format!(
         "Workspace dashboard ({} workspaces, {} sessions, last {days} days)",
         workspaces.len(),
-        sessions.len()
+        session_count
     )];
     for report in &workspaces {
         let repo = report.get("repo").and_then(Value::as_str).unwrap_or("repo");
@@ -488,6 +502,28 @@ mod tests {
                 "requests": 2,
             }],
         })
+    }
+
+    #[test]
+    fn header_reports_the_in_window_session_count_when_rows_are_capped() {
+        let value = json!({
+            "window_days": 30,
+            "workspaces": [sample_report()],
+            "session_count": 40,
+            "sessions": [{
+                "id": "abc123",
+                "title": "Fix parser",
+                "cwd": "/tmp/demo",
+                "model": "claude",
+                "messages": 6,
+                "updated_at_ms": 1_700_000_000_000u64,
+                "cost_usd": 0.5,
+                "tokens": 1000,
+                "requests": 2,
+            }],
+        });
+        let text = format_dashboard(&value);
+        assert!(text.contains("Workspace dashboard (1 workspaces, 40 sessions, last 30 days)"));
     }
 
     #[test]
