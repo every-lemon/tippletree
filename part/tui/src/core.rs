@@ -71,7 +71,8 @@ pub enum CoreCommand {
     NewSession,
     ForkSession(Option<String>),
     ForkSessionAt {
-        message_index: usize,
+        user_messages: usize,
+        from_user: bool,
         label: Option<String>,
     },
     ResumeSession(String),
@@ -868,6 +869,28 @@ fn catalog_models() -> Vec<ModelOption> {
 fn repaired_history(mut messages: Vec<Message>) -> Vec<Message> {
     tipple_session::repair_interrupted(&mut messages);
     messages
+}
+
+fn fork_cutoff(messages: &[Message], user_messages: usize, from_user: bool) -> Option<usize> {
+    if user_messages == 0 {
+        return None;
+    }
+    let start = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| message.role == ProviderRole::User)
+        .nth(user_messages - 1)
+        .map(|(index, _)| index)?;
+    if from_user {
+        return Some(start + 1);
+    }
+    let next = messages
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, message)| message.role == ProviderRole::User)
+        .map(|(index, _)| index);
+    Some(next.unwrap_or(messages.len()))
 }
 
 fn to_restored(message: &Message) -> Option<RestoredMessage> {
@@ -1984,25 +2007,35 @@ impl Worker {
         }
     }
 
-    fn fork_session_at(&mut self, message_index: usize, label: Option<&str>) {
+    fn fork_session_at(&mut self, user_messages: usize, from_user: bool, label: Option<&str>) {
         let Some(session) = &self.session else {
             self.emit(AppEvent::Info(
                 "nothing to fork: no active session".to_string(),
             ));
             return;
         };
+        let state = match self.store.load(session.id()) {
+            Ok(state) => state,
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!("fork failed: {err}")));
+                return;
+            }
+        };
+        let Some(cutoff) = fork_cutoff(&state.messages, user_messages, from_user) else {
+            self.emit(AppEvent::TurnError(
+                "fork failed: the highlighted message is not in the session transcript".to_string(),
+            ));
+            return;
+        };
         match self
             .store
-            .fork_session_at_message(session.id(), message_index + 1, label)
+            .fork_session_at_message(session.id(), cutoff, label)
         {
             Ok(fork) => {
                 let label = fork.label.clone();
                 let id = fork.session.id().to_string();
                 self.resume_session(&id);
-                self.emit(AppEvent::Info(format!(
-                    "forked session as {label} from message {}",
-                    message_index + 1
-                )));
+                self.emit(AppEvent::Info(format!("forked session as {label}")));
             }
             Err(err) => self.emit(AppEvent::TurnError(format!("fork failed: {err}"))),
         }
@@ -2596,9 +2629,10 @@ async fn run_worker(
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ForkSession(label)) => worker.fork_session(label.as_deref()),
                 Some(CoreCommand::ForkSessionAt {
-                    message_index,
+                    user_messages,
+                    from_user,
                     label,
-                }) => worker.fork_session_at(message_index, label.as_deref()),
+                }) => worker.fork_session_at(user_messages, from_user, label.as_deref()),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::ResumeSessionAt { id, message_index }) => {
                     worker.resume_session_at(&id, Some(message_index))
@@ -3150,5 +3184,23 @@ mod tests {
         let listed = store.list().unwrap();
         assert_eq!(listed[0].title.as_deref(), Some("Build green"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fork_cutoff_keeps_the_whole_highlighted_turn() {
+        let messages = vec![
+            Message::user("first prompt"),
+            Message::assistant("calling tool"),
+            Message::new(ProviderRole::Tool, Vec::new()),
+            Message::assistant("final answer"),
+            Message::user("second prompt"),
+            Message::assistant("second answer"),
+        ];
+        assert_eq!(fork_cutoff(&messages, 1, true), Some(1));
+        assert_eq!(fork_cutoff(&messages, 1, false), Some(4));
+        assert_eq!(fork_cutoff(&messages, 2, true), Some(5));
+        assert_eq!(fork_cutoff(&messages, 2, false), Some(6));
+        assert_eq!(fork_cutoff(&messages, 0, false), None);
+        assert_eq!(fork_cutoff(&messages, 3, true), None);
     }
 }

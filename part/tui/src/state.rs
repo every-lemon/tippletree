@@ -1326,7 +1326,8 @@ pub enum Effect {
     NewSession,
     ForkSession(Option<String>),
     ForkSessionAt {
-        message_index: usize,
+        user_messages: usize,
+        from_user: bool,
         label: Option<String>,
     },
     ResumeSession(String),
@@ -5902,13 +5903,21 @@ impl TuiState {
                 let blocks = self.copy_blocks();
                 if let Some(block) = blocks.get(visual.cursor) {
                     let message_index = block.message_index;
-                    self.visual = None;
-                    if !self.session_id.trim().is_empty() {
-                        self.open_new_tab();
-                        return vec![Effect::ForkSessionAt {
-                            message_index,
-                            label: None,
-                        }];
+                    if let Some(message) = self.messages.get(message_index) {
+                        let from_user = message.role == Role::User;
+                        let user_messages = self.messages[..=message_index]
+                            .iter()
+                            .filter(|message| message.role == Role::User)
+                            .count();
+                        self.visual = None;
+                        if !self.session_id.trim().is_empty() && user_messages > 0 {
+                            self.open_new_tab();
+                            return vec![Effect::ForkSessionAt {
+                                user_messages,
+                                from_user,
+                                label: None,
+                            }];
+                        }
                     }
                 }
             }
@@ -9456,7 +9465,8 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::ForkSessionAt {
-                message_index: 1,
+                user_messages: 1,
+                from_user: false,
                 label: None
             }]
         );
@@ -9464,6 +9474,38 @@ mod tests {
         assert_eq!(state.session_tabs.len(), 2);
         assert_eq!(state.active_tab, 1);
         assert_eq!(state.session_tabs[0].session_id, "parent");
+    }
+
+    #[test]
+    fn visual_mode_forks_from_the_highlighted_prompt() {
+        let mut state = TuiState::new();
+        state.session_id = "parent".to_string();
+        state
+            .messages
+            .push(Message::new(Role::User, "first prompt"));
+        state
+            .messages
+            .push(Message::new(Role::Assistant, "first answer"));
+        state
+            .messages
+            .push(Message::new(Role::User, "second prompt"));
+        state
+            .messages
+            .push(Message::new(Role::Assistant, "second answer"));
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('v')));
+        state.apply(key(KeyCode::Char('k')));
+        state.apply(key(KeyCode::Char('k')));
+        assert_eq!(state.visual.as_ref().unwrap().cursor, 2);
+        let effects = state.apply(key(KeyCode::Char('f')));
+        assert_eq!(
+            effects,
+            vec![Effect::ForkSessionAt {
+                user_messages: 2,
+                from_user: true,
+                label: None
+            }]
+        );
     }
 
     #[test]
