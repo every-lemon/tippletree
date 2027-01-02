@@ -4373,8 +4373,16 @@ mod tests {
             Message::assistant("first answer"),
             Message::user("second question"),
         ];
+        let compact_agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model")
+                .with_routing(&routing)
+                .with_keep_recent_turns(1),
+            ".",
+        );
         let (sink, _summary_rx) = mpsc::unbounded_channel();
-        let outcome = agent.compact_now(&mut messages, &sink).await.unwrap();
+        let outcome = compact_agent.compact_now(&mut messages, &sink).await.unwrap();
         assert!(outcome.compacted);
         let requests = provider.requests();
         assert_eq!(requests.len(), 2);
