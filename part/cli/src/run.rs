@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -69,6 +70,7 @@ pub struct AgentSelection {
     pub read_only: bool,
     pub model: Option<String>,
     pub provider: Option<String>,
+    pub permissions: BTreeMap<String, Permission>,
 }
 
 pub const BUILTIN_AGENTS: [&str; 4] = ["general", "plan", "explore", "testgen"];
@@ -106,6 +108,7 @@ pub fn resolve_agent(
             read_only: kind.read_only(),
             model: None,
             provider: None,
+            permissions: BTreeMap::new(),
         });
     }
     let report = AgentLoader::from_env(cwd).load();
@@ -128,6 +131,7 @@ pub fn resolve_agent(
             read_only: agent.is_read_only(),
             model: agent.model.clone(),
             provider: agent.provider.clone(),
+            permissions: agent.permissions.clone(),
         });
     }
     let available: Vec<String> = report.names();
@@ -141,6 +145,9 @@ pub fn apply_agent_tools(
     tools: Arc<ToolRegistry>,
     selection: &AgentSelection,
 ) -> Arc<ToolRegistry> {
+    for (tool, permission) in &selection.permissions {
+        tools.sandbox().set_permission(tool.clone(), *permission);
+    }
     let include: Option<Vec<&str>> = match &selection.allowlist {
         Some(list) => Some(list.iter().map(String::as_str).collect()),
         None if selection.read_only => Some(vec!["read", "glob", "grep"]),
@@ -1194,5 +1201,31 @@ mod tests {
         let system = loop_config.system.unwrap();
         assert!(system.contains("plan mode"));
         assert!(system.contains("Available tools:"));
+    }
+
+    #[test]
+    fn custom_agent_permissions_are_applied_to_the_registry() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-primary-agent-perms-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let agents = dir.join(".tippletree").join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("reviewer.md"),
+            "---\nname: reviewer\ndescription: review\nmode: primary\npermissions:\n  shell: deny\n---\nReview code.\n",
+        )
+        .unwrap();
+        let selection = resolve_agent(&dir, Some("reviewer")).unwrap();
+        assert_eq!(selection.permissions.get("shell"), Some(&Permission::Deny));
+        let mut config = Config::default();
+        config.tools.default = Permission::Allow;
+        let tools = apply_agent_tools(tool_registry(&config), &selection);
+        assert_eq!(tools.permission_for("shell"), Permission::Deny);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

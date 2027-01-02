@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Custom primary agents now enforce their frontmatter `permissions` map in `tipple run`, chat, and the TUI, matching subagent behavior so a `shell: deny` override cannot be bypassed by the tool default.
 The tool-call audit log is now hash-chained: each entry carries the previous
 entry's hash and its own SHA-256 over the entry fields, so a rewritten or
 deleted line is detected. `tipple audit-log` reports the first broken line and

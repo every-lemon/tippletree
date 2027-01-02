@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1145,6 +1145,7 @@ impl Worker {
                 read_only: custom.is_read_only(),
                 provider: custom.provider.clone(),
                 model: custom.model.clone(),
+                permissions: custom.permissions.clone(),
             };
         }
         match SubagentType::parse(name) {
@@ -1156,6 +1157,7 @@ impl Worker {
                 read_only: true,
                 provider: None,
                 model: None,
+                permissions: BTreeMap::new(),
             },
             Some(SubagentType::Explore) => AgentSpec {
                 instructions: Some(
@@ -1165,6 +1167,7 @@ impl Worker {
                 read_only: true,
                 provider: None,
                 model: None,
+                permissions: BTreeMap::new(),
             },
             Some(SubagentType::Testgen) => AgentSpec {
                 instructions: Some(
@@ -1174,6 +1177,7 @@ impl Worker {
                 read_only: false,
                 provider: None,
                 model: None,
+                permissions: BTreeMap::new(),
             },
             _ => AgentSpec {
                 instructions: None,
@@ -1181,6 +1185,7 @@ impl Worker {
                 read_only: false,
                 provider: None,
                 model: None,
+                permissions: BTreeMap::new(),
             },
         }
     }
@@ -1193,6 +1198,9 @@ impl Worker {
             self.reviews.clone(),
         );
         let spec = self.resolve_agent_spec(name);
+        for (tool, permission) in &spec.permissions {
+            base.sandbox().set_permission(tool.clone(), *permission);
+        }
         let include: Option<Vec<&str>> = match &spec.allowlist {
             Some(list) => Some(list.iter().map(String::as_str).collect()),
             None if spec.read_only => Some(vec!["read", "glob", "grep"]),
@@ -2219,6 +2227,7 @@ struct AgentSpec {
     read_only: bool,
     provider: Option<String>,
     model: Option<String>,
+    permissions: BTreeMap<String, Permission>,
 }
 
 fn select_provider(config: &Config, available: &[String]) -> String {
@@ -2971,6 +2980,29 @@ mod tests {
             ),
         };
         assert!(hook_denied_notice(true, &other).is_none());
+    }
+
+    #[test]
+    fn custom_agent_permissions_apply_to_tui_tools() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut worker = Worker::new(Config::default(), tx);
+        worker.config.tools.default = Permission::Allow;
+        worker.custom_agents.push(AgentDefinition {
+            name: "locked".to_string(),
+            description: "locked agent".to_string(),
+            model: None,
+            provider: None,
+            role: None,
+            tools: None,
+            permissions: BTreeMap::from([("shell".to_string(), Permission::Deny)]),
+            mode: tipple_config::AgentMode::Primary,
+            prompt: "Do not run shell.".to_string(),
+            source: PathBuf::from("test"),
+        });
+        let spec = worker.resolve_agent_spec("locked");
+        assert_eq!(spec.permissions.get("shell"), Some(&Permission::Deny));
+        let tools = worker.agent_tools("locked");
+        assert_eq!(tools.permission_for("shell"), Permission::Deny);
     }
 
     #[test]
