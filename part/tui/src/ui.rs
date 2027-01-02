@@ -1757,7 +1757,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         (
             40u8,
             Span::styled(
-                format!("{} tok{sep}", state.tokens()),
+                format!("{} tok{sep}", compact_token_count(state.tokens())),
                 Style::default().fg(theme.muted),
             ),
         ),
@@ -6392,6 +6392,18 @@ mod tests {
         assert!(text.contains("update available: v0.0.2"));
         assert!(text.contains("run tipple update"));
     }
+    #[test]
+    fn status_bar_shows_session_token_and_cost_meter() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.input_tokens = 1200;
+        state.output_tokens = 300;
+        state.cost_micros = 3_000;
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("1.5k tok"), "{text}");
+        assert!(text.contains("$0.0030"), "{text}");
+    }
+
     #[test]
     fn status_bar_cost_uses_warning_and_error_colors() {
         let mut state = TuiState::new();
