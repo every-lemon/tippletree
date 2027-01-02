@@ -208,7 +208,11 @@ pub(crate) fn apply_hunks(
                 HunkLine::Remove(_) => None,
             })
             .collect();
-        let preferred = hunk.old_start.saturating_sub(1);
+        let preferred = if expected.is_empty() {
+            hunk.old_start
+        } else {
+            hunk.old_start.saturating_sub(1)
+        };
         let position = if expected.is_empty() {
             Some(preferred.min(lines.len()))
         } else if expected.len() > lines.len() {
@@ -401,6 +405,16 @@ mod tests {
         assert!(output.content.contains("deleted new.txt"));
         assert!(!dir.join("new.txt").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inserts_zero_context_additions_after_the_header_line() {
+        let patch = parse_patch("--- a/f.txt\n+++ b/f.txt\n@@ -2,0 +3 @@\n+X\n").unwrap();
+        let updated = apply_hunks("a\nb\nc\n", &patch[0].hunks, false).unwrap();
+        assert_eq!(updated, "a\nb\nX\nc\n");
+        let top = parse_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1 @@\n+first\n").unwrap();
+        let updated = apply_hunks("a\nb\n", &top[0].hunks, false).unwrap();
+        assert_eq!(updated, "first\na\nb\n");
     }
 
     #[tokio::test]

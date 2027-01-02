@@ -605,6 +605,8 @@ impl AgentLoop {
                 session_id: session_id.map(str::to_string),
                 args: crate::audit::summarize_args(args),
                 error: error.map(str::to_string),
+                prev_hash: String::new(),
+                hash: String::new(),
             },
         );
     }
@@ -2067,6 +2069,22 @@ impl AgentLoop {
                 biased;
                 _ = cancel.cancelled() => {
                     stop_reason = StopReason::Cancelled;
+                    for call in &pending_calls {
+                        let _ = sink.send(AgentEvent::ToolEnd {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                        });
+                        let tool_message = Message::new(
+                            Role::Tool,
+                            vec![Content::tool_result(
+                                call.id.clone(),
+                                "cancelled before the tool returned".to_string(),
+                                true,
+                            )],
+                        );
+                        messages.push(tool_message.clone());
+                        self.persist_message(sink, &tool_message);
+                    }
                     break 'turns;
                 }
                 results = async {
@@ -3297,6 +3315,71 @@ mod tests {
         assert!(events.iter().any(
             |event| matches!(event, AgentEvent::PermissionRequired { tool, .. } if tool == "echo")
         ));
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_tool_execution_closes_open_tool_calls() {
+        struct HangingTool;
+
+        #[async_trait::async_trait]
+        impl Tool for HangingTool {
+            fn name(&self) -> &str {
+                "hang"
+            }
+
+            fn description(&self) -> &str {
+                "never returns"
+            }
+
+            fn input_schema(&self) -> Value {
+                json!({"type": "object"})
+            }
+
+            async fn execute(
+                &self,
+                _input: Value,
+                _ctx: &ToolContext,
+            ) -> Result<ToolOutput, ToolError> {
+                std::future::pending::<Result<ToolOutput, ToolError>>().await
+            }
+        }
+
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![tool_events("call-1", "hang", json!({}))],
+        ));
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(HangingTool));
+        registry.set_permission("hang", Permission::Allow);
+        let agent = AgentLoop::new(provider, Arc::new(registry), LoopConfig::new("model"), ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel.clone());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::Cancelled);
+        let uses: Vec<String> = outcome
+            .messages
+            .iter()
+            .flat_map(|message| message.content.iter())
+            .filter_map(|block| match block {
+                Content::ToolUse { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let results: Vec<String> = outcome
+            .messages
+            .iter()
+            .flat_map(|message| message.content.iter())
+            .filter_map(|block| match block {
+                Content::ToolResult { tool_use_id, .. } => Some(tool_use_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(uses, vec!["call-1".to_string()]);
+        assert_eq!(results, uses);
     }
 
     #[tokio::test]
