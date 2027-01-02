@@ -9233,6 +9233,21 @@ fn config_command(args: ConfigArgs) -> Output {
                 Ok(changed) => changed,
                 Err(err) => return Output::error(format!("tipple config: {err}")),
             };
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let project_policy = if key.trim() == "policy.preset" {
+                config_commands::project_policy_preset_path(&cwd)
+            } else {
+                None
+            };
+            if let Some(path) = project_policy {
+                let preset = updated.policy.preset.label();
+                return match config_commands::set_project_policy_preset(&path, preset) {
+                    Ok(()) => {
+                        Output::ok(format!("{changed} (project policy {})\n", path.display()))
+                    }
+                    Err(err) => Output::error(format!("tipple config: {err}")),
+                };
+            }
             match tipple_config::save_to(&updated, &paths.config_file) {
                 Ok(()) => Output::ok(format!("{changed}\n")),
                 Err(err) => Output::error(format!("tipple config: {err}")),
