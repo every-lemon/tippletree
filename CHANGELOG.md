@@ -5,6 +5,11 @@
 First release of Tipple, a terminal coding agent.
 
 - Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
+`tui.toml` keeps a `notify_command` containing double quotes, backslashes, or
+newlines intact: the value is now escaped on save and unescaped on load, so
+saving the settings no longer strips the quoting from a command such as
+`notify-send "Build done"` or splits it across extra lines.
+
 - `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
