@@ -623,7 +623,7 @@ pub fn list_plugins(config_dir: &Path) -> Result<Vec<PluginSummary>, String> {
             }),
         }
     }
-    summaries
+    Ok(summaries)
 }
 
 #[cfg(test)]
