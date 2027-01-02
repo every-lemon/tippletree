@@ -22,20 +22,24 @@ if [ ! -f "$changelog" ]; then
   exit 1
 fi
 
-notes="$(awk -v tag="$tag" '
-  BEGIN {
-    version = tag; sub(/^v/, "", version)
-    base = version; sub(/-.*/, "", base)
-  }
-  /^## / {
-    heading = $0; sub(/^## /, "", heading)
-    split(heading, parts, " ")
-    if (!exact && parts[1] == version) { exact = 1; found = 1; print; next }
-    if (!exact && parts[1] == base) { found = 1; print; next }
-    if (found) exit
-  }
-  found { print }
-' "$changelog")"
+section() {
+  awk -v want="$1" '
+    /^## / {
+      heading = $0
+      sub(/^## /, "", heading)
+      split(heading, parts, " ")
+      printing = (parts[1] == want)
+    }
+    printing { print }
+  ' "$changelog"
+}
+
+version="${tag#v}"
+base="${version%%-*}"
+notes="$(section "$version")"
+if [ -z "$notes" ] && [ "$base" != "$version" ]; then
+  notes="$(section "$base")"
+fi
 
 if [ -z "$notes" ]; then
   exit 1
