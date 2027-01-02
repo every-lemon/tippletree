@@ -8933,12 +8933,15 @@ fn config_command(args: ConfigArgs) -> Output {
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
         Some(ConfigAction::Validate) => {
             let themes = tipple_tui::theme::theme_names();
-            let issues = config_commands::validate_config(
+            let mut issues = config_commands::validate_config(
                 &config,
                 &themes,
                 known_providers(),
                 &editor_program_exists,
             );
+            if let Ok(contents) = std::fs::read_to_string(&paths.config_file) {
+                issues.extend(config_commands::unknown_key_issues(&contents));
+            }
             let report = config_commands::format_validation_report(
                 &paths.config_file,
                 exists,

@@ -2100,6 +2100,68 @@ pub fn resolve_api_key_with(
         .map(str::to_string)
 }
 
+pub const CONFIG_TOP_LEVEL_KEYS: [&str; 43] = [
+    "approval_push",
+    "audit",
+    "auto_pr",
+    "budget",
+    "changelog",
+    "ci_watch",
+    "commit",
+    "compaction",
+    "config_version",
+    "databases",
+    "general",
+    "hooks",
+    "issue_pr",
+    "issues",
+    "keys",
+    "local",
+    "long_session",
+    "lsp",
+    "marketplace",
+    "mcp",
+    "multi_repo",
+    "policy",
+    "pr_review",
+    "providers",
+    "release",
+    "remote",
+    "review",
+    "review_bots",
+    "roles",
+    "routing",
+    "safe_mode",
+    "safeguard",
+    "second_opinion",
+    "secrets",
+    "semantic_search",
+    "sessions",
+    "subagents",
+    "sync",
+    "sync_server",
+    "teams",
+    "telemetry",
+    "tools",
+    "workspace",
+];
+
+pub fn unknown_config_keys(contents: &str) -> Vec<String> {
+    let Ok(value) = toml::from_str::<toml::Value>(contents) else {
+        return Vec::new();
+    };
+    let Some(table) = value.as_table() else {
+        return Vec::new();
+    };
+    let mut unknown: Vec<String> = table
+        .keys()
+        .filter(|key| !CONFIG_TOP_LEVEL_KEYS.contains(&key.as_str()))
+        .cloned()
+        .collect();
+    unknown.sort();
+    unknown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3019,5 +3081,41 @@ tier = "quality"
         let reparsed = parse(&rendered, std::path::Path::new("default.toml"))
             .expect("rendered config parses again");
         assert_eq!(reparsed, parsed);
+    }
+
+    #[test]
+    fn top_level_key_list_matches_the_config_struct() {
+        let rendered = toml::to_string(&Config::default()).expect("default config serializes");
+        let value: toml::Value = toml::from_str(&rendered).unwrap();
+        let mut serialized: Vec<String> = value
+            .as_table()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        serialized.sort();
+        let mut listed: Vec<String> = CONFIG_TOP_LEVEL_KEYS
+            .iter()
+            .map(|key| (*key).to_string())
+            .collect();
+        listed.sort();
+        assert_eq!(listed, serialized);
+    }
+
+    #[test]
+    fn unknown_config_keys_flags_only_unknown_sections() {
+        assert!(unknown_config_keys(
+            "config_version = 1\n[general]\ntheme = \"dark\"\n\n[policy]\npreset = \"strict\"\n"
+        )
+        .is_empty());
+        let unknown = unknown_config_keys(
+            "config_version = 1\n[tool]\ndefault = \"allow\"\n\n[general]\ntheme = \"dark\"\n",
+        );
+        assert_eq!(unknown, vec!["tool".to_string()]);
+        let unknown = unknown_config_keys(
+            "[provider.anthropic]\napi_key = \"x\"\n\n[[hooks.entries]]\nevent = \"agent_stop\"\ncommand = \"true\"\n",
+        );
+        assert_eq!(unknown, vec!["provider".to_string()]);
+        assert!(unknown_config_keys("not toml = = =").is_empty());
     }
 }

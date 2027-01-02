@@ -772,6 +772,13 @@ pub fn format_validation_report(
     out
 }
 
+pub fn unknown_key_issues(contents: &str) -> Vec<ConfigIssue> {
+    tipple_config::unknown_config_keys(contents)
+        .into_iter()
+        .map(|key| ConfigIssue::warning(key, "unknown config key (ignored)"))
+        .collect()
+}
+
 pub fn redacted_config(config: &Config) -> Config {
     let mut redacted = config.clone();
     for provider in redacted.providers.values_mut() {
@@ -1845,6 +1852,18 @@ mod tests {
 
     fn providers_ok(_: &str) -> bool {
         true
+    }
+
+    #[test]
+    fn unknown_top_level_keys_are_reported_as_warnings() {
+        let issues = unknown_key_issues(
+            "config_version = 1\n[tool]\ndefault = \"allow\"\n\n[general]\ntheme = \"dark\"\n",
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].key, "tool");
+        assert_eq!(issues[0].severity, Severity::Warning);
+        assert!(issues[0].line().contains("unknown config key"));
+        assert!(unknown_key_issues("[general]\ntheme = \"dark\"\n").is_empty());
     }
 
     #[test]
