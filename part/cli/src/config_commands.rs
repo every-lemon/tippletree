@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use glob::Pattern;
-use tipple_config::{profiles, Config, Permission, CONFIG_VERSION};
+use tipple_config::{profiles, Config, LspServerConfig, Permission, CONFIG_VERSION};
 use tipple_tui::fileopen::EditorCommand;
 use tipple_tui::keymap::{preset, Chord, Keymap, ACTIONS, PRESETS};
 
@@ -558,6 +558,26 @@ pub fn validate_config(
             issues.push(ConfigIssue::error(
                 format!("{key}.timeout_ms"),
                 "timeout must be greater than 0",
+            ));
+        }
+    }
+
+    for (index, server) in config.lsp.servers.iter().enumerate() {
+        let key = format!("lsp.servers[{index}]");
+        if server.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "LSP server needs a command",
+            ));
+        }
+        let usable_extension = server
+            .extensions
+            .iter()
+            .any(|extension| !extension.trim().trim_start_matches('.').is_empty());
+        if !usable_extension {
+            issues.push(ConfigIssue::error(
+                format!("{key}.extensions"),
+                "LSP server needs at least one file extension",
             ));
         }
     }
@@ -2298,6 +2318,55 @@ mod tests {
             "{joined}"
         );
         assert!(!joined.contains("mcp.servers.good"), "{joined}");
+    }
+
+    #[test]
+    fn validation_checks_lsp_server_entries() {
+        let mut config = Config::default();
+        config.lsp.servers = vec![
+            LspServerConfig {
+                command: "   ".to_string(),
+                extensions: vec!["rs".to_string()],
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "rust-analyzer".to_string(),
+                extensions: Vec::new(),
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "pyright-langserver".to_string(),
+                extensions: vec![" . ".to_string(), "".to_string()],
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "gopls".to_string(),
+                extensions: vec!["go".to_string()],
+                ..Default::default()
+            },
+        ];
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: lsp.servers[0].command: LSP server needs a command"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: lsp.servers[1].extensions: LSP server needs at least one file extension"
+            ),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: lsp.servers[2].extensions:"),
+            "{joined}"
+        );
+        assert!(!joined.contains("lsp.servers[3]"), "{joined}");
+        assert!(!joined.contains("lsp.servers[0].extensions"), "{joined}");
     }
 
     #[test]
