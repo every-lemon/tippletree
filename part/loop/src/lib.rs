@@ -51,8 +51,7 @@ pub use review_bots::{
 };
 pub use routing::{
     explain_role_routes, explain_task_type_routes, reasoning_budget, resolve_role_routes,
-    resolve_role_routes_with_policy, resolve_task_type_routes,
-    ModelRole, Route, RouteDecision,
+    resolve_role_routes_with_policy, resolve_task_type_routes, ModelRole, Route, RouteDecision,
 };
 pub use second_opinion::{
     append_override, collect_workspace_diff, log_override, override_log_path, reviewer_routes,
