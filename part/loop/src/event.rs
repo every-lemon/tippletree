@@ -161,7 +161,7 @@ mod tests {
                 text: "thinking".to_string(),
             },
             AgentEvent::StreamReset {
-                text: "hi".to_string(),
+                text: "partial".to_string(),
                 thinking: "thought".to_string(),
             },
             AgentEvent::ToolStart {
@@ -274,7 +274,7 @@ mod tests {
             text: "hi".to_string(),
             thinking: "thought".to_string(),
         })
-        .expect("struct variant serializes");
+        .expect("stream reset serializes to a value");
         assert_eq!(
             reset,
             serde_json::json!({"StreamReset": {"text": "hi", "thinking": "thought"}})

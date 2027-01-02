@@ -10352,6 +10352,25 @@ mod tests {
     }
 
     #[test]
+    fn readme_lists_every_subcommand() {
+        let readme =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"))
+                .unwrap();
+        let command = Cli::command();
+        let missing: Vec<&str> = command
+            .get_subcommands()
+            .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
+            .map(|sub| sub.get_name())
+            .filter(|name| !readme.contains(&format!("tipple {name}")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "README command table is missing: {}",
+            missing.join(", ")
+        );
+    }
+
+    #[test]
     fn help_lists_subcommands_and_run_flags() {
         let output = run(["tipple", "--help"]);
         assert_eq!(output.code, 0);
