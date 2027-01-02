@@ -72,6 +72,34 @@ fn audit_log_prints_entries_and_filters_by_tool() {
 }
 
 #[test]
+fn audit_log_export_respects_the_tool_filter() {
+    let root = temp_root("export-tool");
+    let log = root.join("audit.jsonl");
+    write_config(&root, &format!("[audit]\npath = \"{}\"\n", log.display()));
+    let lines = [
+        r#"{"ts_ms":1,"tool":"shell","decision":"allow","args":"{}"}"#,
+        r#"{"ts_ms":2,"tool":"write","decision":"deny","args":"{}"}"#,
+    ];
+    fs::write(&log, lines.join("\n") + "\n").unwrap();
+
+    let exported = run_tipple(&root, &["audit-log", "--tool", "shell", "--export", "-"]);
+    assert!(exported.status.success());
+    let text = String::from_utf8_lossy(&exported.stdout);
+    let tools: Vec<String> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            serde_json::from_str::<serde_json::Value>(line).expect("exported line is json")["tool"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(tools, vec!["shell".to_string()], "export: {text}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn audit_log_verify_json_reports_intact_and_broken_chains() {
     let root = temp_root("verify-json");
     let log = root.join("audit.jsonl");
