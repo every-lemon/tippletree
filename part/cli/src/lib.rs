@@ -9392,6 +9392,9 @@ fn config_command(args: ConfigArgs) -> Output {
                 Err(err) => Output::error(format!("tipple config: {err}")),
             }
         }
+        Some(ConfigAction::Unset { key, json }) => {
+            config_commands::unset_config_key(&paths.config_file, &key, json)
+        }
     }
 }
 

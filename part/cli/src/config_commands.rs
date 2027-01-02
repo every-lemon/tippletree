@@ -1911,7 +1911,9 @@ fn update_sparse_config(
     for (change_path, new_value) in changes {
         match new_value {
             Some(value) => set_toml_path(&mut overlay, &change_path, value),
-            None => remove_toml_path(&mut overlay, &change_path),
+            None => {
+                remove_toml_path(&mut overlay, &change_path);
+            }
         }
     }
     let rendered = toml::to_string_pretty(&overlay).map_err(|err| err.to_string())?;
