@@ -128,7 +128,7 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
         out.push_str(&format!("kept existing {path}\n"));
     }
     out.push_str(
-        "templates: see examples/ in https://github.com/TippleTree/tippletree for agents, commands, env recipes, and a commented config.toml\n",
+        "templates: see examples/ in https://github.com/TippleTree/tippleagent for agents, commands, env recipes, and a commented config.toml\n",
     );
     Ok(out)
 }
@@ -201,7 +201,7 @@ mod tests {
         assert!(out.contains("initialized TippleTree project\n"));
         assert!(out.contains("created "));
         assert!(
-            out.contains("templates: see examples/ in https://github.com/TippleTree/tippletree")
+            out.contains("templates: see examples/ in https://github.com/TippleTree/tippleagent")
         );
         for relative in [
             ".tippletree/agents",

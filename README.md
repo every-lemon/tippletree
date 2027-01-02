@@ -16,7 +16,7 @@ configuration, interactive TUI, one-shot CLI, and in-place self-updater.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TippleTree/tippletree/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/TippleTree/tippleagent/main/scripts/install.sh | sh
 ```
 
 The installer picks the release archive for the machine it runs on (Linux or

@@ -6,7 +6,7 @@ section: utils
 priority: optional
 maintainer: Every Lemon
 vendor: Every Lemon
-homepage: https://github.com/TippleTree/tippletree
+homepage: https://github.com/TippleTree/tippleagent
 license: MIT
 description: |
   TippleTree terminal coding agent.

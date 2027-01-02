@@ -1361,7 +1361,7 @@ Changelog generation for `tipple changelog`.
 ```toml
 [changelog]
 file = "CHANGELOG.md"
-repo_url = "https://github.com/TippleTree/tippletree"
+repo_url = "https://github.com/TippleTree/tippleagent"
 ```
 
 ### `[release]`

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="TippleTree/tippletree"
+REPO="TippleTree/tippleagent"
 PREFIX="${HOME}/.local/bin"
 VERSION=""
 
