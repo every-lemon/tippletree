@@ -1,23 +1,23 @@
  ✻ Tipple │ ●1 New session                             [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 
-                                                 ████
-                                                 ▀██▀
-                                              ▄███  ███▄
-                                              ▀███  ███▀
-                                            ▄██▄ ▄██▄ ▄██▄
-                                            ███▀ ████ ▀███
+                                                 ▄▄
+                                                ████
+                                               ██████
+                                              ████████
+                                             ██████████
+                                             ██████████
+                                              ▀██████▀
+                                                ▀▀▀▀
+                                    ▄█    ██            ██    █▄
+                                    ▀██   ▀███▄▄▄▄▄▄▄▄███▀   ██▀
+                                     ▀███▄▄  ▀▀▀▀▀▀▀▀▀▀  ▄▄███▀
+                                        ▀▀█████▄▄▄▄▄▄█████▀▀
+                                             ▀▀▀▀▀▀▀▀▀▀
 
   >_ Tipple (v0.0.1-beta.1)
      /home/dev/tippletree
 
   Type a prompt · / commands · @ files · Ctrl+P palette · ? help
-
-
-
-
-
-
-
 
 
 
