@@ -7013,10 +7013,10 @@ impl TuiState {
     fn insert_str(&mut self, text: &str) {
         let mut chars = self.chars();
         let pos = self.cursor.min(chars.len());
-        for (offset, ch) in text.chars().enumerate() {
-            chars.insert(pos + offset, ch);
-        }
-        self.rebuild(chars, pos + text.chars().count());
+        let inserted: Vec<char> = text.chars().collect();
+        let count = inserted.len();
+        chars.splice(pos..pos, inserted);
+        self.rebuild(chars, pos + count);
     }
 
     fn backspace(&mut self) {
@@ -7875,6 +7875,22 @@ mod tests {
         );
         assert!(!state.is_streaming());
         assert!(state.messages.is_empty());
+    }
+
+    #[test]
+    fn paste_inserts_a_large_payload_in_the_middle_of_the_draft() {
+        let mut state = TuiState::new();
+        state.set_input("head tail");
+        state.cursor = 5;
+        let payload: String = "x".repeat(120_000);
+        let started = std::time::Instant::now();
+        state.apply(Event::Paste(payload.clone()));
+        let elapsed = started.elapsed();
+        assert_eq!(state.input.chars().count(), 9 + 120_000);
+        assert!(state.input.starts_with("head xxxxxxxxxx"));
+        assert!(state.input.ends_with("xxxx tail"));
+        assert_eq!(state.cursor, 5 + 120_000);
+        assert!(elapsed.as_secs() < 2, "paste took {elapsed:?}");
     }
 
     #[test]
