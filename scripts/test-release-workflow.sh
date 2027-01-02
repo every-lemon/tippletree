@@ -55,6 +55,23 @@ for job in ("cross", "cross-nightly"):
     if not excludes_prs:
         raise SystemExit(f"FAIL: the `{job}` job runs on pull requests: {condition}")
 
+# Two jobs that write the same rust-cache key fight over one entry, so every
+# job must key its cache differently.
+job = None
+keys = {}
+for line in ci.splitlines():
+    if line.startswith("  ") and not line.startswith("   ") and line.rstrip().endswith(":"):
+        job = line.strip().rstrip(":")
+    stripped = line.strip()
+    if stripped.startswith("key:") and "hashFiles" in stripped:
+        expression = stripped[len("key:") :].strip()
+        previous = keys.get(expression)
+        if previous and previous != job:
+            raise SystemExit(
+                f"FAIL: `{previous}` and `{job}` share the cache key {expression}"
+            )
+        keys[expression] = job
+
 release = (root / ".github/workflows/release.yml").read_text()
 marker = "      - name: Publish GitHub release"
 index = release.find(marker)
