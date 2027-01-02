@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "binary_bytes": 0,
-  "startup_ms": 0,
-  "rss_kb": 0,
+  "binary_bytes": null,
+  "startup_ms": null,
+  "rss_kb": null,
   "regression_pct": 15,
   "workloads": {}
 }
