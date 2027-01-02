@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 176" width="420" height="176" role="img" aria-label="Tipple">
+  <title>Tipple wordmark</title>
+  <g id="wordmark" transform="translate(19 8)" fill="none" stroke="#0D1F1A" stroke-width="20" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 10 56 H 42"/>
+    <path d="M 20 20 V 88 Q 20 108 40 108 H 46"/>
+    <circle cx="80" cy="20" r="10" fill="#0D1F1A" stroke="none"/>
+    <path d="M 80 56 V 108"/>
+    <path d="M 114 56 V 140"/>
+    <circle cx="140" cy="82" r="26"/>
+    <path d="M 200 56 V 140"/>
+    <circle cx="226" cy="82" r="26"/>
+    <path d="M 286 22 V 108"/>
+    <path d="M 320 82 H 372"/>
+    <path d="M 372 82 A 26 26 0 1 0 362.71 101.92"/>
+  </g>
+</svg>
