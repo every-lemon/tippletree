@@ -4,6 +4,11 @@
 
 First release of Tipple, a terminal coding agent.
 
+- Plugin hook commands now resolve to an absolute script path even when the
+  config directory was given as a relative path, so the hook finds its script
+  when it runs with the workspace root as its working directory; plugin hook
+  discovery also stops skipping such hooks as missing files.
+
 - Running a saved HTTP request with a run-time `body`, `json`, or `form` in the `http_request` tool now replaces the saved request's body kind instead of failing with `send only one of json, form, or body`.
 - Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
 `tui.toml` keeps a `notify_command` containing double quotes, backslashes, or

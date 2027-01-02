@@ -179,6 +179,8 @@ impl PluginManifest {
     }
 
     pub fn hook_entries(&self, plugin_dir: &Path) -> Vec<HookEntry> {
+        let plugin_dir = absolutize(plugin_dir);
+        let plugin_dir = plugin_dir.as_path();
         let mut entries = Vec::new();
         for hook in &self.hooks {
             let Some(event) = HookEvent::parse(&hook.event) else {
@@ -203,6 +205,16 @@ impl PluginManifest {
             });
         }
         entries
+    }
+}
+
+fn absolutize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    match std::env::current_dir() {
+        Ok(cwd) => cwd.join(path),
+        Err(_) => path.to_path_buf(),
     }
 }
 
@@ -435,6 +447,49 @@ mod tests {
         disabled.plugins.get_mut("kit").unwrap().enabled = false;
         disabled.save(&cfg).unwrap();
         assert!(plugin_hooks(&cfg).is_empty());
+    }
+
+    #[test]
+    fn plugin_hook_commands_are_absolute_for_a_relative_config_dir() {
+        let relative = format!(
+            "target/tipple-plugin-hooks-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let cfg = PathBuf::from(&relative);
+        let plugin_dir = cfg.join(PLUGINS_DIR).join("kit");
+        fs::create_dir_all(plugin_dir.join("hooks")).unwrap();
+        fs::write(
+            plugin_dir.join(MANIFEST_FILE),
+            "name = \"kit\"\nversion = \"1.0.0\"\n[[hooks]]\nevent = \"session_start\"\ncommand = \"hooks/start.sh\"\n",
+        )
+        .unwrap();
+        fs::write(plugin_dir.join("hooks").join("start.sh"), "#!/bin/sh\n").unwrap();
+        let mut registry = InstallRegistry::default();
+        registry.plugins.insert(
+            "kit".to_string(),
+            InstalledPlugin {
+                source: "https://example.invalid/kit.git".to_string(),
+                commit: "abc123".to_string(),
+                enabled: true,
+                git_ref: None,
+                version: "1.0.0".to_string(),
+            },
+        );
+        registry.save(&cfg).unwrap();
+        let hooks = plugin_hooks(&cfg);
+        assert_eq!(hooks.len(), 1);
+        let script = hooks[0].command.trim_matches('\'');
+        assert!(
+            Path::new(script).is_absolute(),
+            "hook command must be absolute: {}",
+            hooks[0].command
+        );
+        assert!(script.ends_with("hooks/start.sh"), "{script}");
+        let _ = fs::remove_dir_all(&cfg);
     }
 
     #[test]
