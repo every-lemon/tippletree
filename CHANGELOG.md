@@ -695,6 +695,7 @@ approval gate.
 
 ### TUI
 
+- The settings shortcut no longer fires while the model picker is open.
 - Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
 - Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
