@@ -188,4 +188,27 @@ case "$out" in
 esac
 [ -x "$beta_prefix/tipple" ] || fail "prerelease tipple binary not installed"
 
+windows_shim="$tmp/windows-shim"
+mkdir -p "$windows_shim"
+cat > "$windows_shim/uname" <<'SHIM'
+#!/bin/sh
+case "$1" in
+  -s) echo MINGW64_NT ;;
+  -m) echo x86_64 ;;
+  *) /usr/bin/uname "$@" ;;
+esac
+SHIM
+chmod +x "$windows_shim/uname"
+if ! out="$(PATH="$windows_shim:$PATH" sh "$installer" --help 2>&1)"; then
+  fail "--help failed on an unsupported platform: $out"
+fi
+case "$out" in
+  *"Install Tipple from GitHub releases."*) ;;
+  *) fail "--help did not print usage on an unsupported platform: $out" ;;
+esac
+case "$out" in
+  *"unsupported operating system"*) fail "--help reported an unsupported platform instead of printing usage" ;;
+  *) ;;
+esac
+
 echo "install.sh fixtures passed"
