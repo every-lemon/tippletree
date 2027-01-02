@@ -103,7 +103,9 @@ callers without a browser. Tasks run FIFO with one concurrent worker: each
 creates a fresh session and sends its `prompt` through the app-server, updating
 the record from `queued` to `running` to `completed`, `failed`, or `canceled`.
 Prompts over 64 KiB are rejected with `413`, and up to 32 tasks may wait in the
-queue before `POST /tasks` returns `429`. `DELETE /tasks/<id>` cancels a queued
+queue before `POST /tasks` returns `429`. An optional `cwd` must resolve to an
+existing directory inside the server's working directory; paths outside the
+workspace are rejected with `400`. `DELETE /tasks/<id>` cancels a queued
 task immediately (the worker skips it), or interrupts a running task by sending
 `session/cancel` to its session and marking it `canceled` once the turn stops;
 finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
