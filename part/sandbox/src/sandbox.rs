@@ -612,8 +612,11 @@ impl Sandbox {
                 '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '`'
             )
         });
-        if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.starts_with('$') {
+        if trimmed.is_empty() || trimmed.starts_with('-') {
             return None;
+        }
+        if trimmed.contains('$') || trimmed.contains('`') {
+            return Some(format!("cannot resolve write path in safe mode: {trimmed}"));
         }
         let expanded = if trimmed == "~" {
             self.home_dir
@@ -1436,6 +1439,11 @@ mod tests {
             "mv --target-directory=/tmp file",
             "mv -t /tmp file",
             "cp -t ~/ file",
+            "echo hi > $HOME/outside.txt",
+            "echo hi > ${HOME}/outside.txt",
+            "echo hi > src/$(pwd)/out.txt",
+            "touch $HOME/pwned.txt",
+            "cp file $HOME/outside.txt",
             "dd if=/dev/zero of=/dev/sda",
         ] {
             assert_eq!(
