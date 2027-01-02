@@ -109,10 +109,37 @@ pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     select_binary_asset_for(assets, &os, &arch)
 }
 
+fn libc_matches(name: &str, musl: bool) -> bool {
+    if musl {
+        name.contains("musl")
+    } else {
+        !name.contains("musl")
+    }
+}
+
 pub fn select_binary_asset_for<'a>(
     assets: &'a [ReleaseAsset],
     os: &str,
     arch: &str,
+) -> Option<&'a ReleaseAsset> {
+    select_binary_asset_for_env(assets, os, arch, cfg!(target_env = "musl"))
+}
+
+pub fn select_binary_asset_for_env<'a>(
+    assets: &'a [ReleaseAsset],
+    os: &str,
+    arch: &str,
+    musl: bool,
+) -> Option<&'a ReleaseAsset> {
+    pick_binary_asset(assets, os, arch, Some(musl))
+        .or_else(|| pick_binary_asset(assets, os, arch, None))
+}
+
+fn pick_binary_asset<'a>(
+    assets: &'a [ReleaseAsset],
+    os: &str,
+    arch: &str,
+    musl: Option<bool>,
 ) -> Option<&'a ReleaseAsset> {
     let mut archive_fallback = None;
     for asset in assets {
@@ -122,6 +149,11 @@ pub fn select_binary_asset_for<'a>(
         }
         if !asset_matches_platform(&name, os, arch) {
             continue;
+        }
+        if let Some(musl) = musl {
+            if !libc_matches(&name, musl) {
+                continue;
+            }
         }
         let is_archive = name.ends_with(".tar.gz")
             || name.ends_with(".tgz")
@@ -148,12 +180,36 @@ pub fn select_checksum_asset_for<'a>(
     os: &str,
     arch: &str,
 ) -> Option<&'a ReleaseAsset> {
+    select_checksum_asset_for_env(assets, os, arch, cfg!(target_env = "musl"))
+}
+
+pub fn select_checksum_asset_for_env<'a>(
+    assets: &'a [ReleaseAsset],
+    os: &str,
+    arch: &str,
+    musl: bool,
+) -> Option<&'a ReleaseAsset> {
+    pick_checksum_asset(assets, os, arch, Some(musl))
+        .or_else(|| pick_checksum_asset(assets, os, arch, None))
+}
+
+fn pick_checksum_asset<'a>(
+    assets: &'a [ReleaseAsset],
+    os: &str,
+    arch: &str,
+    musl: Option<bool>,
+) -> Option<&'a ReleaseAsset> {
     let mut fallback = None;
     for asset in assets {
         let name = asset.name.to_ascii_lowercase();
         let is_checksum = is_checksum_name(&name) || name.ends_with(".sha256");
         if !is_checksum {
             continue;
+        }
+        if let Some(musl) = musl {
+            if !libc_matches(&name, musl) {
+                continue;
+            }
         }
         if asset_matches_platform(&name, os, arch) {
             return Some(asset);
@@ -485,6 +541,40 @@ mod tests {
         assert_eq!(binary.name, "tipple-linux-x86_64.tar.gz");
         let checksum = select_checksum_asset(&release.assets).unwrap();
         assert_eq!(checksum.name, "tipple-linux-x86_64.tar.gz.sha256");
+    }
+
+    #[test]
+    fn selects_the_linux_archive_matching_the_libc() {
+        let assets = vec![
+            asset("tipple-linux-x86_64-musl.tar.gz"),
+            asset("tipple-linux-x86_64-musl.tar.gz.sha256"),
+            asset("tipple-linux-x86_64.tar.gz"),
+            asset("tipple-linux-x86_64.tar.gz.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for_env(&assets, "linux", "x86_64", false)
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            select_checksum_asset_for_env(&assets, "linux", "x86_64", false)
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64.tar.gz.sha256"
+        );
+        assert_eq!(
+            select_binary_asset_for_env(&assets, "linux", "x86_64", true)
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64-musl.tar.gz"
+        );
+        assert_eq!(
+            select_checksum_asset_for_env(&assets, "linux", "x86_64", true)
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64-musl.tar.gz.sha256"
+        );
     }
 
     #[test]
