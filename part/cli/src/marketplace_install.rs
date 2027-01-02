@@ -768,6 +768,30 @@ pub async fn update_plugin(
     }
 }
 
+fn invalid_entry_outcome(
+    index: &tipple_config::LenientIndex,
+    registry: &tipple_config::InstallRegistry,
+    name: &str,
+) -> Option<UpdateOutcome> {
+    if tipple_config::find_entry(&index.valid, name).is_some() {
+        return None;
+    }
+    let (_, reason) = index
+        .invalid
+        .iter()
+        .find(|(entry, _)| entry.eq_ignore_ascii_case(name))?;
+    Some(UpdateOutcome {
+        name: name.to_string(),
+        status: UpdateStatus::Failed(reason.clone()),
+        installed: registry
+            .plugins
+            .get(name)
+            .map(|record| record.version.clone())
+            .unwrap_or_default(),
+        available: String::new(),
+    })
+}
+
 pub fn format_update_outcomes(outcomes: &[UpdateOutcome]) -> String {
     if outcomes.is_empty() {
         return "no installed plugins to update\n".to_string();
@@ -815,10 +839,11 @@ pub fn format_update_outcomes(outcomes: &[UpdateOutcome]) -> String {
 }
 
 pub async fn marketplace_update(name: Option<&str>, index: Option<&str>, json: bool) -> Output {
-    let index = match crate::marketplace_commands::configured_index_verified(index, None).await {
-        Ok(index) => index,
-        Err(err) => return Output::error(format!("tipple plugins: {err}")),
-    };
+    let index =
+        match crate::marketplace_commands::configured_index_verified_lenient(index, None).await {
+            Ok(index) => index,
+            Err(err) => return Output::error(format!("tipple plugins: {err}")),
+        };
     let config_dir = tipple_config::paths().config_dir;
     let registry = tipple_config::InstallRegistry::load(&config_dir);
     let names: Vec<String> = match name {
@@ -839,7 +864,11 @@ pub async fn marketplace_update(name: Option<&str>, index: Option<&str>, json: b
     };
     let mut outcomes = Vec::new();
     for plugin in &names {
-        outcomes.push(update_plugin(&config_dir, &index, plugin).await);
+        if let Some(failed) = invalid_entry_outcome(&index, &registry, plugin) {
+            outcomes.push(failed);
+            continue;
+        }
+        outcomes.push(update_plugin(&config_dir, &index.valid, plugin).await);
     }
     if json {
         let items: Vec<serde_json::Value> = outcomes

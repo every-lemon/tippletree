@@ -172,7 +172,9 @@ impl JobRegistry {
     }
 
     fn next_id(&self) -> String {
-        let base = format!("job-{:x}-{:x}", now_ms(), std::process::id());
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let base = format!("job-{:x}-{:x}-{:x}", now_ms(), std::process::id(), sequence);
         if !self.record_path(&base).exists() {
             return base;
         }
@@ -586,6 +588,17 @@ mod tests {
             (String::new(), 5)
         );
         assert_eq!(registry.clear_finished().unwrap(), 0);
+    }
+
+    #[test]
+    fn next_id_is_unique_for_back_to_back_calls() {
+        let (_root, registry) = registry("unique-ids");
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..64 {
+            let id = registry.next_id();
+            assert!(valid_id(&id), "{id}");
+            assert!(seen.insert(id.clone()), "duplicate job id {id}");
+        }
     }
 
     #[test]

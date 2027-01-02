@@ -136,11 +136,14 @@ a running task receives `session/cancel`, and shutdown waits briefly for the
 turn to stop before forcing any remaining running task to `canceled`.
 
 Pending tasks are journaled to `<state dir>/headless-tasks.json` while `queued`
-or `running`. If the server stops before they finish (for example a crash or
-`SIGKILL`), the next startup loads that journal, marks each interrupted task
-`failed` with "server restarted before the task finished", logs how many were
-recovered, and clears the journal. Completed, failed, and canceled tasks are
-not persisted across restarts.
+or `running`; the journal is rewritten only on task state transitions (enqueue,
+cancel, and terminal outcomes), not on streamed events. If the server stops
+before they finish (for example a crash or `SIGKILL`), the next startup loads
+that journal, marks interrupted (`queued`/`running`) tasks `failed` with
+"server restarted before the task finished", logs how many were recovered, and
+clears the journal. Records already `canceled` in the journal stay canceled and
+are never re-enqueued. Completed, failed, and canceled tasks are not persisted
+across restarts.
 
 ## Approval forwarding to a phone
 

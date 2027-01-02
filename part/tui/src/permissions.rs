@@ -41,6 +41,14 @@ pub fn argument_details(tool: &str, input: &str) -> Vec<(String, String)> {
             details.push((label.to_string(), text.to_string()));
         }
     };
+    if tool == "safeguard" || value.get("safeguard").and_then(Value::as_bool) == Some(true) {
+        push("tool", string_arg(&value, &["tool"]));
+        push("rule", string_arg(&value, &["rule"]));
+        push("category", string_arg(&value, &["category"]));
+        push("reason", string_arg(&value, &["reason"]));
+        push("alternative", string_arg(&value, &["alternative"]));
+        return details;
+    }
     match tool {
         "shell" => {
             push("command", string_arg(&value, &["command"]));
