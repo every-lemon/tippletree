@@ -56,6 +56,10 @@ command they wrap; `xargs` always asks.
   apply to it, so those tools can no longer run an arbitrary command past the
   approval gate.
 
+- `tipple dashboard` and its HTML report now list only sessions whose working
+  directory is inside one of the reported workspaces, so a single-repository
+  dashboard no longer pulls in the newest sessions from unrelated repositories
+  on the machine.
 - Dashboard HTML escapes everything it renders from a report: a dependency
   lockfile path or a coverage tool name containing `<`, `>` or `&` is written
   as escaped text instead of markup, so a repository path can no longer inject
@@ -1029,3 +1033,4 @@ approval gate.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
 - `repo_map` now skips symlinked directories and files when it walks the workspace, so a link pointing outside it no longer pulls outside source files and symbols into the map.
+- `tipple serve --web` throttles `POST /api/login`: after five failed attempts inside a minute the endpoint answers `429` with `Retry-After` and stops comparing tokens for 30 seconds, and a successful login clears the failure count.
