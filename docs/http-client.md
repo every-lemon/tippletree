@@ -125,6 +125,10 @@ A secret reference is one of:
 An unknown reference is an error naming the refs that do exist, so the agent
 never silently sends an empty credential.
 
+`auth` replaces any `headers` entry with the same name regardless of casing, so
+a request that sets `authorization` in `headers` and also `auth` sends one
+`Authorization` header, not two.
+
 ## Redaction
 
 Secrets never reach the transcript, tool output, or logs:
