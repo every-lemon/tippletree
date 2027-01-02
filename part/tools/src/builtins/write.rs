@@ -54,7 +54,8 @@ impl Tool for WriteTool {
         if let Some(parent) = full_path.parent() {
             fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
         }
-        fs::write(&full_path, content).map_err(|err| ToolError::Io(err.to_string()))?;
+        tipple_sandbox::write_file_no_follow(&full_path, content.as_bytes())
+            .map_err(|err| ToolError::Io(err.to_string()))?;
         ctx.record_content(&full_path, content);
         let display = ToolDisplay::new(ToolKind::Write, path_to_display(&full_path))
             .with_preview(first_lines(content, 20));

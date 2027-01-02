@@ -5,6 +5,15 @@
 First release of TippleTree, a terminal coding agent.
 
 - Safeguard confirmation prompts now name the actual tool that triggered the finding instead of the generic `safeguard` label, while still showing the rule, category, reason, and alternative in the TUI and server approval payloads.
+- File write tools open the checked path with `O_NOFOLLOW` on Unix
+  (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
+  path check makes the write fail instead of landing outside the workspace.
+
+Shell allowlist mode now looks through wrapper programs (`env`, `nice`,
+`nohup`, `timeout`, `stdbuf`, `time`, `command`, `exec`) and requires the wrapped
+command to match an entry, so listing `env` or `timeout` no longer allows any
+command they wrap; `xargs` always asks.
+
 - Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
 - A model-supplied `command` override passed to `lint`, `coverage`,
@@ -114,6 +123,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- HTTP header validation: header names with characters outside the HTTP token
+  set and header values carrying control characters, newlines, or non-ASCII
+  text are now rejected up front with the offending header named, instead of
+  failing inside the HTTP client at send time.
 - HTTP auth headers replace case-variant duplicates: when a request sets both a
   header in `headers` and `auth` for the same name with different casing (for
   example `authorization` plus bearer auth, or `x-api-key` plus header auth),
@@ -133,6 +146,7 @@ approval gate.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- Panic hook can no longer abort the process: the hook body runs inside `catch_unwind` and falls back to the previous (default) hook when the crash report cannot be written or anything in the hook fails, and it writes its note with a failure-tolerant `writeln!` so a closed stderr cannot turn a panic into a double-panic abort.
 - Crash report log tail is read bounded: the panic hook seeks to the last 8 KB of the log file instead of reading the whole file into memory, so a large log (for example a `[general] log_file` pointing at a multi-gigabyte file) can no longer stall or exhaust memory while a crash report is being written.
 - Crash report retention: writing a new panic report prunes older `crash-*.log` files so only the newest 20 are kept; `tipple crash-report --list` shows the newest first.
 - `tipple crash-report`: prints the last panic report written under `<state dir>/logs/crash-*.log`, with `--path` for just the file path, `--list [--limit N]` for recent reports newest first, and `--json` for the report with its path and size; it exits 1 with `no crash report found` when there is none.
@@ -163,6 +177,8 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple remote run --target <unknown>` now reports a usage error (exit 2) naming the expected targets instead of treating the invalid option value as a handled failure (exit 1).
+- `tipple container run` with an empty command now exits `2` (bad usage) like `tipple remote run` and the CLI exit-code convention in docs/commands.md, instead of `1`.
 - Container sandbox command timeouts kill the whole process group: docker build/run/exec commands are isolated in their own process group and a timed-out command kills that group, so child processes spawned by a timed-out container command no longer survive the timeout.
 - Session files migrate on open: loading a session written before the schema `version` field (or at an older version) rewrites its header to the current version atomically, keeping every message and event line; if the file cannot be rewritten the session still loads.
 - Persistent shell `cwd` overrides fail cleanly: a `cwd` that does not exist now exits with status 2 and skips the command instead of warning and running it in the previous directory, and the session stays usable afterward.
@@ -642,6 +658,7 @@ approval gate.
 
 ### TUI
 
+- Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
 - Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
 - Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.
 - Session picker rows truncate long session titles and metadata with an ellipsis inside the overlay border instead of overflowing or clipping.

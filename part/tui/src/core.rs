@@ -518,6 +518,7 @@ impl Tool for GatedTool {
                 self.inner.name().to_string(),
                 format!("permission denied for tool {}", self.inner.name()),
             )),
+            Permission::Ask if ctx.hook_allow => self.inner.execute(input, ctx).await,
             Permission::Ask => {
                 let rx = self.approvals.request(self.inner.name(), &input);
                 match rx.await {

@@ -112,7 +112,19 @@ impl ShellAllowlist {
     }
 
     fn match_segment(&self, segment: &str) -> Option<String> {
-        let tokens = strip_env_assignments(tokenize(segment)?);
+        let mut tokens = strip_env_assignments(tokenize(segment)?);
+        loop {
+            match unwrap_wrapper(&tokens) {
+                Wrapper::NotWrapper => break,
+                Wrapper::AlwaysAsk => return None,
+                Wrapper::Inner(inner) => {
+                    tokens = strip_env_assignments(inner);
+                    if tokens.is_empty() {
+                        return None;
+                    }
+                }
+            }
+        }
         if tokens.is_empty() {
             return None;
         }
@@ -148,6 +160,67 @@ fn contains_glob(entry: &str) -> bool {
     entry
         .chars()
         .any(|character| matches!(character, '*' | '?' | '[' | ']'))
+}
+
+enum Wrapper {
+    NotWrapper,
+    AlwaysAsk,
+    Inner(Vec<String>),
+}
+
+fn wrapper_takes_value(program: &str, option: &str) -> bool {
+    match program {
+        "timeout" => matches!(option, "-s" | "-k" | "--signal" | "--kill-after"),
+        "nice" => option == "-n",
+        "stdbuf" => matches!(option, "-i" | "-o" | "-e"),
+        "env" => matches!(option, "-u" | "-C" | "--unset" | "--chdir" | "-S"),
+        "time" => matches!(option, "-f" | "-o" | "--format" | "--output"),
+        _ => false,
+    }
+}
+
+fn unwrap_wrapper(tokens: &[String]) -> Wrapper {
+    let Some(first) = tokens.first() else {
+        return Wrapper::NotWrapper;
+    };
+    let program = first.rsplit('/').next().unwrap_or(first);
+    if program == "xargs" {
+        return Wrapper::AlwaysAsk;
+    }
+    if !matches!(
+        program,
+        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "time" | "command" | "exec"
+    ) {
+        return Wrapper::NotWrapper;
+    }
+    let mut index = 1;
+    while index < tokens.len() {
+        let token = tokens[index].as_str();
+        if token == "--" {
+            index += 1;
+            break;
+        }
+        if token.starts_with('-') && token.len() > 1 {
+            index += if wrapper_takes_value(program, token) {
+                2
+            } else {
+                1
+            };
+            continue;
+        }
+        if program == "env" && is_env_assignment(token) {
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    if program == "timeout" && index < tokens.len() && !tokens[index].starts_with('-') {
+        index += 1;
+    }
+    if index >= tokens.len() {
+        return Wrapper::AlwaysAsk;
+    }
+    Wrapper::Inner(tokens[index..].to_vec())
 }
 
 fn strip_env_assignments(mut tokens: Vec<String>) -> Vec<String> {
@@ -521,6 +594,45 @@ mod tests {
             decision(&list_without_sudo, "sudo apt-get update"),
             Some(PolicyDecision::Ask)
         );
+    }
+
+    #[test]
+    fn wrapper_programs_match_the_wrapped_command_not_the_wrapper() {
+        let list = allowlist(&["cargo test", "env", "timeout", "nice", "xargs"]);
+        for command in [
+            "env rm -rf /",
+            "env FOO=1 rm -rf /",
+            "timeout 5 sh -c 'rm -rf /'",
+            "nice -n 10 rm -rf /",
+            "xargs rm",
+            "env",
+            "timeout 30",
+            "command rm -rf /",
+        ] {
+            assert_eq!(
+                decision(&list, command),
+                Some(PolicyDecision::Ask),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            decision(&list, "timeout 30 cargo test --all"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "env cargo test"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "nice -n 5 cargo test"),
+            Some(PolicyDecision::Allow)
+        );
+        let scoped = allowlist(&["cargo test"]);
+        assert_eq!(
+            decision(&scoped, "env cargo test"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(decision(&scoped, "env rm -rf /"), Some(PolicyDecision::Ask));
     }
 
     #[test]

@@ -61,7 +61,7 @@ const RECIPES: &[Recipe] = &[
         args: &["from", "to"],
         query: |language| {
             match language {
-            "go" => Some("[(identifier) (field_identifier)] @target"),
+            "go" => Some("[(identifier) (field_identifier) (type_identifier)] @target"),
             "typescript" => Some(
                 "[(identifier) (property_identifier) (shorthand_property_identifier) (shorthand_property_identifier_pattern) (type_identifier)] @target",
             ),

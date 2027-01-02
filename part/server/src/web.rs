@@ -549,7 +549,7 @@ fn session_id_from_response(value: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-fn resolve_task_cwd(cwd: Option<&str>) -> Result<String, String> {
+fn resolve_workspace_cwd(cwd: Option<&str>) -> Result<String, String> {
     let root = std::env::current_dir()
         .and_then(|path| path.canonicalize())
         .map_err(|_| "workspace root is unavailable".to_string())?;
@@ -1070,9 +1070,27 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         if !authorized(&req, &bridge.token) {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
-        let Some(message) = req.body_json() else {
+        let Some(mut message) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
+        if message.get("method").and_then(Value::as_str) == Some("session/new") {
+            let requested = message
+                .get("params")
+                .and_then(|params| params.get("cwd"))
+                .and_then(Value::as_str);
+            match resolve_workspace_cwd(requested) {
+                Ok(cwd) => {
+                    if let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) {
+                        params.insert("cwd".to_string(), json!(cwd));
+                    } else {
+                        message["params"] = json!({"cwd": cwd});
+                    }
+                }
+                Err(error) => {
+                    return write_json(&mut writer, 400, json!({"error": error})).await;
+                }
+            }
+        }
         match bridge.rpc(message).await {
             Ok(Some(response)) => return write_json(&mut writer, 200, response).await,
             Ok(None) => return write_json(&mut writer, 202, json!({"ok": true})).await,
@@ -1293,7 +1311,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
                 )
                 .await;
             }
-            let cwd = match resolve_task_cwd(body.get("cwd").and_then(Value::as_str)) {
+            let cwd = match resolve_workspace_cwd(body.get("cwd").and_then(Value::as_str)) {
                 Ok(cwd) => cwd,
                 Err(error) => {
                     return write_json(&mut writer, 400, json!({"error": error})).await;
@@ -1901,11 +1919,36 @@ mod tests {
             "POST",
             "/api/rpc",
             Some("test-token"),
-            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}"#),
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"."}}"#),
         )
         .await;
         assert_eq!(create.0, 200);
         assert!(create.1.contains("sessionId"));
+        let parent = std::env::current_dir()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let outside = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "session/new",
+            "params": {"cwd": parent}
+        })
+        .to_string();
+        let rejected = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(&outside),
+        )
+        .await;
+        assert_eq!(rejected.0, 400);
+        assert!(rejected.1.contains("workspace root"));
         let list = http_request(
             handle.addr,
             "GET",
@@ -1990,7 +2033,7 @@ mod tests {
             "POST",
             "/api/rpc",
             Some("test-token"),
-            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}"#),
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"."}}"#),
         )
         .await;
         let create_json: Value = serde_json::from_str(&create.1).unwrap();
@@ -2057,7 +2100,7 @@ mod tests {
             "POST",
             "/api/rpc",
             Some("test-token"),
-            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}"#),
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"."}}"#),
         )
         .await;
         let create_json: Value = serde_json::from_str(&create.1).unwrap();
