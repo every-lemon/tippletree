@@ -477,6 +477,22 @@ fn connect_hub(paths: &Paths, url: &str, token: &str, workspace: Option<String>)
     }
 }
 
+fn hub_token(config: &tipple_config::Config, lookup: &dyn Fn(&str) -> Option<String>) -> String {
+    lookup("TIPPLETREE_SYNC_TOKEN")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            config
+                .sync_server
+                .token
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
 fn hub_client(paths: &Paths) -> Result<crate::sync_hub::HubClient, String> {
     let config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
     let url = config
@@ -487,16 +503,11 @@ fn hub_client(paths: &Paths) -> Result<crate::sync_hub::HubClient, String> {
         .ok_or_else(|| {
             "no sync hub configured; run `tipple sync connect <url> <token>` first".to_string()
         })?;
-    let token = config
-        .sync_server
-        .token
-        .clone()
-        .or_else(|| std::env::var("TIPPLETREE_SYNC_TOKEN").ok())
-        .unwrap_or_default();
-    if token.trim().is_empty() {
+    let token = hub_token(&config, &|key| std::env::var(key).ok());
+    if token.is_empty() {
         return Err("no sync hub token configured".to_string());
     }
-    crate::sync_hub::HubClient::new(&url, token.trim(), &config.sync_server.workspace)
+    crate::sync_hub::HubClient::new(&url, &token, &config.sync_server.workspace)
 }
 
 fn hub_context(paths: &Paths, config: &tipple_config::Config) -> SyncContext {
@@ -1386,6 +1397,30 @@ mod tests {
         assert!(!merged.contains("<redacted>"));
         assert!(merged.contains("http://hub.local:8787"));
         assert!(merged.contains("team"));
+    }
+
+    #[test]
+    fn env_sync_token_overrides_the_stored_hub_token() {
+        let mut config = tipple_config::Config::default();
+        config.sync_server.token = Some("stored-token".to_string());
+        assert_eq!(
+            hub_token(&config, &|key| {
+                assert_eq!(key, "TIPPLETREE_SYNC_TOKEN");
+                Some("env-token".to_string())
+            }),
+            "env-token"
+        );
+        assert_eq!(
+            hub_token(&config, &|_| Some("   ".to_string())),
+            "stored-token"
+        );
+        assert_eq!(hub_token(&config, &|_| None), "stored-token");
+        let empty = tipple_config::Config::default();
+        assert_eq!(hub_token(&empty, &|_| None), "");
+        assert_eq!(
+            hub_token(&empty, &|_| Some(" env-token ".to_string())),
+            "env-token"
+        );
     }
 
     #[test]
