@@ -105,7 +105,10 @@ the record from `queued` to `running` to `completed`, `failed`, or `canceled`.
 Prompts over 64 KiB are rejected with `413`, and up to 32 tasks may wait in the
 queue before `POST /tasks` returns `429`. An optional `cwd` must resolve to an
 existing directory inside the server's working directory; paths outside the
-workspace are rejected with `400`. `DELETE /tasks/<id>` cancels a queued
+workspace are rejected with `400`. The same confinement applies to any `cwd`
+parameter sent through `POST /api/rpc` (for example `session/new`,
+`commit/scan`, `pr/create`, or `issue/list`), so web clients cannot open a
+session or run a repository operation in a directory outside the workspace. `DELETE /tasks/<id>` cancels a queued
 task immediately (the worker skips it), or interrupts a running task by sending
 `session/cancel` to its session and marking it `canceled` once the turn stops;
 finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
@@ -142,10 +145,12 @@ approval triggers a push so the phone can answer without a terminal:
 Opening the link on the phone renders `/approve`, a small mobile page that
 fetches the pending approval through `/api/approval` and offers **Approve
 once**, **Always allow**, and **Deny**. The response is relayed to the same
-app-server approval gate, so the waiting tool call continues immediately, the
-desktop modal closes, and the transcript gets an `approval answered from
-phone` note. SSE events `approval/pending`, `approval/pushed`, and
-`approval/resolved` carry the same state to connected clients.
+app-server approval gate, so the waiting tool call continues immediately and
+the desktop modal closes. SSE events `approval/pending`, `approval/pushed`,
+and `approval/resolved` carry the same state to connected clients; the
+`approval/resolved` params carry the `source` that answered it (`phone` for
+the approval page, `web` for the browser client, `timeout` for the expiry
+deny, or the source passed on the request).
 
 ```toml
 [approval_push]

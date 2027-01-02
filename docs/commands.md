@@ -339,7 +339,9 @@ and absolute paths outside the workspace are replaced with `[REDACTED]` or
 `[path]`.
 
 Only the newest 20 crash reports are kept; older files are removed when a new
-report is written. `tipple crash-report` prints the last report, `--path` prints only its path,
+report is written. If the report cannot be written (for example a read-only
+state directory) the hook falls back to the standard panic message, and a
+closed stderr never turns the panic into an abort. `tipple crash-report` prints the last report, `--path` prints only its path,
 `--list` lists recent reports newest first (`--limit N`, default 5), and
 `--json` emits the report with its path and size. `tipple doctor` shows the
 log directory and the last crash file if present.
@@ -908,7 +910,9 @@ commits since the latest tag (or `--from`) with `tipple changelog`, and renders
 GitHub-ready release notes with a compare link when `--repo-url` is known.
 
 Without `--apply` the plan is printed and nothing is written. With `--apply`
-the manifest version is rewritten, the changelog section is inserted under the
+the manifest version is rewritten (workspace crates get the same version in
+`Cargo.lock`, so a `--locked` build still works), the changelog section is
+inserted under the
 `# Changelog` title (any stale `## Unreleased` block is dropped, since its
 entries are in the new section), `--notes-file` is written when given, the
 changed files are committed, and the tag is created. Applying refuses to run on
@@ -1725,7 +1729,7 @@ the pull requests linked to one another.
 
 | Flag | Meaning |
 | --- | --- |
-| `--repo <path>` | repository directory (repeatable; defaults to `[multi_repo] repos`) |
+| `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
 | `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
@@ -1742,6 +1746,13 @@ a pull request titled from the prompt with the prompt in its body. Once every
 repository has a pull request, each body gets a `### Linked pull requests`
 list naming the others, updated through `gh pr edit`. A repository whose run
 exits non-zero is reported and skipped for pull request creation.
+
+When a workspace manifest is present it drives the run: `tipple multi` without
+`--repo` targets every manifest repository, and `--repo <name>` picks entries
+by name. Before the prompt runs, each repository checks out its manifest
+branch (creating it from `workspace.base` when it does not exist yet), and the
+pull request targets that branch on top of `workspace.base`. A repository
+whose branch cannot be checked out is reported and skipped.
 
 ### Workspace manifest
 

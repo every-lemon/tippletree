@@ -227,9 +227,7 @@ pub fn classify_error(message: &str, provider: Option<&str>) -> FriendlyError {
         return FriendlyError {
             class: ErrorClass::Auth,
             headline: format!("{provider_name} rejected the API key"),
-            action: format!(
-                "update your key with `tipple keys`/auth: `tipple auth set {provider_name} <key>` or set {env_name}"
-            ),
+            action: format!("run `tipple auth set {provider_name} <key>` or set {env_name}"),
             raw,
             action_key: Some('a'),
             action_label: Some("auth help".to_string()),
@@ -297,6 +295,11 @@ mod tests {
         assert_eq!(error.class.exit_code(), 3);
         assert!(error.action.contains("tipple auth set anthropic"));
         assert!(error.action.contains("ANTHROPIC_API_KEY"));
+        assert_eq!(
+            error.action,
+            "run `tipple auth set anthropic <key>` or set ANTHROPIC_API_KEY"
+        );
+        assert!(!error.action.contains("tipple keys"));
         assert_eq!(error.action_key, Some('a'));
     }
 

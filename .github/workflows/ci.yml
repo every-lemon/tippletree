@@ -61,6 +61,11 @@ jobs:
           name: docs-site
           path: site
           if-no-files-found: error
+      - name: Performance budgets (informative)
+        continue-on-error: true
+        run: |
+          cargo build --release -p tipple-cli --bin tipple
+          python3 scripts/perf-budget.py --binary target/release/tipple
 
   cross:
     name: check ${{ matrix.target }}

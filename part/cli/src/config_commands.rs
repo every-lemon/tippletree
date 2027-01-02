@@ -449,6 +449,39 @@ pub fn validate_config(
         }
     }
 
+    for (index, server) in config.lsp.servers.iter().enumerate() {
+        let key = format!("lsp.servers[{index}]");
+        if server.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "LSP server needs a command",
+            ));
+        }
+        if !server
+            .extensions
+            .iter()
+            .any(|extension| !extension.trim().trim_start_matches('.').is_empty())
+        {
+            issues.push(ConfigIssue::error(
+                format!("{key}.extensions"),
+                "LSP server needs at least one file extension",
+            ));
+        }
+    }
+
+    if !config.compaction.threshold.is_finite()
+        || config.compaction.threshold <= 0.0
+        || config.compaction.threshold > 1.0
+    {
+        issues.push(ConfigIssue::error(
+            "compaction.threshold",
+            format!(
+                "compaction threshold must be a fraction between 0 and 1, got {}",
+                config.compaction.threshold
+            ),
+        ));
+    }
+
     for (index, hook) in config.hooks.entries.iter().enumerate() {
         let key = format!("hooks.entries[{index}]");
         if hook.command.trim().is_empty() {
@@ -1529,6 +1562,118 @@ fn profile_ok(stdout: String) -> Output {
     }
 }
 
+fn update_profile_scalar(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+) -> Result<String, String> {
+    let before = tipple_config::load_from(path).map_err(|err| err.to_string())?;
+    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let mut overlay: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
+    if !overlay.is_table() {
+        return Err("profile must be a TOML table of config overrides".to_string());
+    }
+    let mut after = before.clone();
+    let changed = apply_config_set(&mut after, key, value, themes, providers)?;
+    after.general.profile = None;
+    let before_value = toml::Value::try_from(&before).map_err(|err| err.to_string())?;
+    let after_value = toml::Value::try_from(&after).map_err(|err| err.to_string())?;
+    let mut changes = Vec::new();
+    collect_toml_changes(&before_value, &after_value, &mut Vec::new(), &mut changes);
+    for (change_path, new_value) in changes {
+        match new_value {
+            Some(value) => set_toml_path(&mut overlay, &change_path, value),
+            None => remove_toml_path(&mut overlay, &change_path),
+        }
+    }
+    let rendered = toml::to_string_pretty(&overlay).map_err(|err| err.to_string())?;
+    std::fs::write(path, rendered).map_err(|err| err.to_string())?;
+    Ok(changed)
+}
+
+fn collect_toml_changes(
+    before: &toml::Value,
+    after: &toml::Value,
+    path: &mut Vec<String>,
+    changes: &mut Vec<(Vec<String>, Option<toml::Value>)>,
+) {
+    match (before, after) {
+        (toml::Value::Table(before_table), toml::Value::Table(after_table)) => {
+            for (key, before_value) in before_table {
+                match after_table.get(key) {
+                    Some(after_value) if after_value != before_value => {
+                        path.push(key.clone());
+                        collect_toml_changes(before_value, after_value, path, changes);
+                        path.pop();
+                    }
+                    None => {
+                        let mut removed = path.clone();
+                        removed.push(key.clone());
+                        changes.push((removed, None));
+                    }
+                    _ => {}
+                }
+            }
+            for (key, after_value) in after_table {
+                if !before_table.contains_key(key) {
+                    let mut added = path.clone();
+                    added.push(key.clone());
+                    changes.push((added, Some(after_value.clone())));
+                }
+            }
+        }
+        _ if before != after => changes.push((path.clone(), Some(after.clone()))),
+        _ => {}
+    }
+}
+
+fn set_toml_path(root: &mut toml::Value, path: &[String], value: toml::Value) {
+    let Some((last, parents)) = path.split_last() else {
+        *root = value;
+        return;
+    };
+    let mut current = root;
+    for key in parents {
+        if !current.is_table() {
+            *current = toml::Value::Table(toml::Table::new());
+        }
+        let Some(table) = current.as_table_mut() else {
+            return;
+        };
+        if !table.contains_key(key) {
+            table.insert(key.clone(), toml::Value::Table(toml::Table::new()));
+        }
+        let Some(next) = table.get_mut(key) else {
+            return;
+        };
+        current = next;
+    }
+    if !current.is_table() {
+        *current = toml::Value::Table(toml::Table::new());
+    }
+    if let Some(table) = current.as_table_mut() {
+        table.insert(last.clone(), value);
+    }
+}
+
+fn remove_toml_path(root: &mut toml::Value, path: &[String]) {
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
+    let mut current = root;
+    for key in parents {
+        let Some(next) = current.as_table_mut().and_then(|table| table.get_mut(key)) else {
+            return;
+        };
+        current = next;
+    }
+    if let Some(table) = current.as_table_mut() {
+        table.remove(last);
+    }
+}
+
 pub fn profile_command(action: Option<ProfileAction>) -> Output {
     let paths = tipple_config::paths();
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -1668,25 +1813,16 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
             if !path.is_file() {
                 return profile_error(format!("profile `{name}` not found at {}", path.display()));
             }
-            let mut profile_config = match tipple_config::load_from(&path) {
-                Ok(config) => config,
-                Err(err) => return profile_error(err.to_string()),
-            };
             let themes = tipple_tui::theme::theme_names();
-            let changed = match apply_config_set(
-                &mut profile_config,
+            match update_profile_scalar(
+                &path,
                 &key,
                 &value,
                 &themes,
                 tipple_provider::known_providers(),
             ) {
-                Ok(changed) => changed,
-                Err(err) => return profile_error(err),
-            };
-            profile_config.general.profile = None;
-            match tipple_config::save_to(&profile_config, &path) {
-                Ok(()) => profile_ok(format!("{changed} in profile {name}\n")),
-                Err(err) => profile_error(err.to_string()),
+                Ok(changed) => profile_ok(format!("{changed} in profile {name}\n")),
+                Err(err) => profile_error(err),
             }
         }
     }
@@ -1709,6 +1845,56 @@ mod tests {
 
     fn providers_ok(_: &str) -> bool {
         true
+    }
+
+    #[test]
+    fn profile_set_preserves_sparse_overlay_and_only_changes_requested_key() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-profile-set-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("work.toml");
+        std::fs::write(
+            &path,
+            "[general]\ntheme = \"forest\"\n\n[budget]\nsession_usd = 2.5\n",
+        )
+        .unwrap();
+
+        update_profile_scalar(
+            &path,
+            "general.default_model",
+            "gpt-5",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        let raw: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(raw["general"]["theme"].as_str(), Some("forest"));
+        assert_eq!(raw["budget"]["session_usd"].as_float(), Some(2.5));
+        assert_eq!(raw["general"]["default_model"].as_str(), Some("gpt-5"));
+        assert!(raw.get("config_version").is_none());
+        assert!(raw.get("providers").is_none());
+
+        update_profile_scalar(
+            &path,
+            "general.default_model",
+            "unset",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        let raw: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(raw["general"]["theme"].as_str(), Some("forest"));
+        assert_eq!(raw["budget"]["session_usd"].as_float(), Some(2.5));
+        assert!(raw["general"].get("default_model").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1862,6 +2048,81 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_lsp_servers() {
+        let mut config = Config::default();
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "  ".to_string(),
+            args: Vec::new(),
+            extensions: vec!["rs".to_string()],
+            env: Default::default(),
+        });
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "rust-analyzer".to_string(),
+            args: Vec::new(),
+            extensions: vec![" . ".to_string()],
+            env: Default::default(),
+        });
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "rust-analyzer".to_string(),
+            args: Vec::new(),
+            extensions: vec!["rs".to_string()],
+            env: Default::default(),
+        });
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: lsp.servers[0].command: LSP server needs a command"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: lsp.servers[1].extensions: LSP server needs at least one file extension"
+            ),
+            "{joined}"
+        );
+        assert!(!joined.contains("lsp.servers[2]"), "{joined}");
+    }
+
+    #[test]
+    fn validation_checks_compaction_threshold() {
+        let mut config = Config::default();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(!issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
+
+        config.compaction.threshold = 1.5;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains(
+                "error: compaction.threshold: compaction threshold must be a fraction between 0 and 1"
+            ),
+            "{joined}"
+        );
+
+        config.compaction.threshold = 0.0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
+
+        config.compaction.threshold = 1.0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(!issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
     }
 
     #[test]

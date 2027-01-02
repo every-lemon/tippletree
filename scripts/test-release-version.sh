@@ -63,6 +63,17 @@ case "$out" in *"tag v0.3.0 does not match manifest version 0.2.0"*) ;; *) fail 
 expect_exit 0 "$check" v1.4.0 "$package" > /dev/null
 expect_exit 1 "$check" v1.4.1 "$package" > /dev/null
 
+beta="$tmp/beta.toml"
+cat > "$beta" <<'EOF'
+[workspace.package]
+version = "0.0.1-beta.1"
+EOF
+
+out="$(expect_exit 0 "$check" v0.0.1-beta.1 "$beta")"
+case "$out" in *"release version 0.0.1-beta.1 matches"*) ;; *) fail "unexpected prerelease output: $out" ;; esac
+expect_exit 1 "$check" v0.0.1 "$beta" > /dev/null
+expect_exit 1 "$check" v0.0.1-beta.2 "$beta" > /dev/null
+
 expect_exit 2 "$check" v0.2.0 "$member" > /dev/null
 expect_exit 2 "$check" v0.2.0 "$tmp/missing.toml" > /dev/null
 expect_exit 2 "$check" > /dev/null

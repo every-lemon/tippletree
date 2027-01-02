@@ -2630,7 +2630,7 @@ pub struct MultiArgs {
     pub prompt: Vec<String>,
     #[arg(
         long = "repo",
-        help = "Repository directory (repeatable; defaults to [multi_repo] repos)"
+        help = "Manifest repository name or directory (repeatable; defaults to the manifest repos, then [multi_repo] repos)"
     )]
     pub repos: Vec<PathBuf>,
     #[arg(long, help = "Do not open pull requests after each run")]
@@ -9015,6 +9015,17 @@ async fn remote_command(args: RemoteArgs) -> Output {
             if text.trim().is_empty() {
                 return Output::usage("tipple remote run: command must not be empty".to_string());
             }
+            if let Some(target) = &target {
+                let normalized = tipple_tools::remote::normalize_target(target);
+                if !normalized.is_empty()
+                    && !tipple_tools::remote::TARGETS.contains(&normalized.as_str())
+                {
+                    return Output::usage(format!(
+                        "tipple remote run: unknown target `{target}` (expected {})",
+                        tipple_tools::remote::TARGETS.join(", ")
+                    ));
+                }
+            }
             let root = cwd
                 .as_deref()
                 .map(resolve_cli_cwd)
@@ -9846,19 +9857,28 @@ mod tests {
     fn version_prints_name_and_version() {
         let output = run(["tipple", "--version"]);
         assert_eq!(output.code, 0);
-        assert_eq!(output.stdout, "tippletree 0.0.1");
+        assert_eq!(
+            output.stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn short_version_flag_matches_long() {
-        assert_eq!(run(["tipple", "-V"]).stdout, "tippletree 0.0.1");
+        assert_eq!(
+            run(["tipple", "-V"]).stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn invoked_as_tt_keeps_behaviour() {
         let output = run(["tt", "--version"]);
         assert_eq!(output.code, 0);
-        assert_eq!(output.stdout, "tippletree 0.0.1");
+        assert_eq!(
+            output.stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
@@ -9912,6 +9932,14 @@ mod tests {
         let output = run(["tipple", "--nope"]);
         assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--nope"));
+    }
+
+    #[test]
+    fn unknown_remote_target_reports_usage_exit_code() {
+        let output = run(["tipple", "remote", "run", "--target", "bogus", "echo", "hi"]);
+        assert_eq!(output.code, 2);
+        assert!(output.stderr.contains("unknown target"));
+        assert!(output.stdout.is_empty());
     }
 
     #[test]
