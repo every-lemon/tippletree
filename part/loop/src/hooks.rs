@@ -351,7 +351,9 @@ async fn run_hook(
 }
 
 fn decode_hook_output(bytes: &[u8], truncated: bool) -> String {
-    let mut text = String::from_utf8_lossy(bytes).trim().to_string();
+    let mut text = clean_hook_text(&String::from_utf8_lossy(bytes))
+        .trim()
+        .to_string();
     if truncated {
         if !text.is_empty() {
             text.push('\n');
@@ -441,6 +443,45 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
         .and_then(Value::as_str)
         .map(str::to_string);
     Ok(reply)
+}
+
+fn clean_hook_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\u{1b}' => match chars.peek() {
+                Some('[') => {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\u{7}' {
+                            break;
+                        }
+                        if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            },
+            '\n' | '\t' => out.push(ch),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 async fn read_capped<R: AsyncRead + Unpin>(reader: Option<R>, max_bytes: usize) -> (Vec<u8>, bool) {
@@ -1019,6 +1060,51 @@ mod tests {
         );
         assert_eq!(outcome.reports[0].status, HookStatus::Pass);
         assert_eq!(outcome.reports[0].event, HookEvent::SessionStart);
+    }
+
+    #[tokio::test]
+    async fn hook_output_has_terminal_control_sequences_stripped() {
+        let dir = TempDir::new("control-strip");
+        let sandbox = sandbox(&dir);
+        let engine = HookEngine::new(vec![entry(
+            HookEvent::PreToolUse,
+            "",
+            "printf '\\033[2J\\033[Hblocked clear\\033]0;title\\007' >&2\nexit 2",
+            5_000,
+        )]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "write",
+                json!({"tool_name": "write"}),
+                &sandbox,
+            )
+            .await;
+        let reason = outcome.denied.expect("denied");
+        assert_eq!(reason, "blocked clear");
+        assert!(!outcome.reports[0]
+            .message
+            .clone()
+            .unwrap_or_default()
+            .contains('\u{1b}'));
+
+        let noisy = HookEngine::new(vec![entry(
+            HookEvent::SessionStart,
+            "",
+            "printf 'kept \\033[31mred\\033[0m text\\n'",
+            5_000,
+        )]);
+        let outcome = noisy
+            .run(
+                HookEvent::SessionStart,
+                None,
+                HookEvent::SessionStart.as_str(),
+                json!({"recent_context": []}),
+                &sandbox,
+            )
+            .await;
+        assert_eq!(outcome.context, vec!["kept red text".to_string()]);
     }
 
     #[tokio::test]

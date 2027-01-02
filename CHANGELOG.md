@@ -5,6 +5,11 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI and commands
+Hook stdout and stderr are now cleaned of terminal control sequences before
+they become a block reason, warning, or injected context, so a hook that
+prints ANSI colour codes, cursor moves, or OSC titles can no longer corrupt
+the TUI render or the CLI report.
+
 The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
 `documented_allowlist_guarantees_hold` test pins every documented guarantee.
