@@ -40,6 +40,7 @@ pub struct HookReport {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HookOutcome {
     pub denied: Option<String>,
+    pub allowed: bool,
     pub args: Option<Value>,
     pub context: Vec<String>,
     pub warnings: Vec<String>,
@@ -54,6 +55,7 @@ pub struct HookEngine {
 #[derive(Debug, Clone, Default)]
 struct HookReply {
     blocked: Option<String>,
+    allowed: bool,
     args: Option<Value>,
     context: Option<String>,
 }
@@ -130,6 +132,9 @@ impl HookEngine {
                 .to_string();
             match run_hook(entry, event, session_id, &target_name, &request, sandbox).await {
                 Ok(reply) => {
+                    if reply.allowed {
+                        outcome.allowed = true;
+                    }
                     if let Some(args) = reply.args {
                         current_args = Some(args.clone());
                         outcome.args = Some(args);
@@ -308,6 +313,7 @@ async fn run_hook(
             };
             Ok(HookReply {
                 blocked: Some(reason),
+                allowed: false,
                 args: None,
                 context: None,
             })
@@ -334,6 +340,7 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
     if stdout.is_empty() {
         return Ok(HookReply {
             blocked: None,
+            allowed: false,
             args: None,
             context: None,
         });
@@ -342,12 +349,14 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
         if matches!(event, HookEvent::SessionStart | HookEvent::UserPromptSubmit) {
             return Ok(HookReply {
                 blocked: None,
+                allowed: false,
                 args: None,
                 context: Some(stdout.to_string()),
             });
         }
         return Ok(HookReply {
             blocked: None,
+            allowed: false,
             args: None,
             context: None,
         });
@@ -355,6 +364,7 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
     let Some(object) = value.as_object() else {
         return Ok(HookReply {
             blocked: None,
+            allowed: false,
             args: None,
             context: None,
         });
@@ -362,7 +372,8 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
     let mut reply = HookReply::default();
     if let Some(decision) = object.get("decision").and_then(Value::as_str) {
         match decision.trim().to_ascii_lowercase().as_str() {
-            "allow" | "pass" | "" => {}
+            "allow" | "pass" => reply.allowed = true,
+            "" => {}
             "deny" | "block" => {
                 let reason = object
                     .get("reason")
@@ -552,6 +563,7 @@ mod tests {
         )
         .unwrap();
         assert!(allowed.blocked.is_none());
+        assert!(allowed.allowed);
         assert_eq!(allowed.args, Some(json!({"path": "a.txt"})));
         assert_eq!(allowed.context.as_deref(), Some("checked"));
         let aliases = parse_success(
