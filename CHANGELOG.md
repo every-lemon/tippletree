@@ -892,3 +892,9 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
+
+### Late additions
+
+- The shell allowlist section of `docs/policy.md` now names `&` and `&&` among the segment separators and says what the glob match compares against, and a `documented_allowlist_guarantees_hold` test pins every documented guarantee.
+- screen next to the retried answer: the agent emits `StreamReset` carrying the text already committed by earlier auto-continued requests of the same turn before retrying or falling back, the TUI and web UI replace the streaming bubble with that text, the `tipple serve` protocol adds a `message/reset` notification, and the replay transcript drops the abandoned text.
+- `repo_map` now skips symlinked directories and files when it walks the workspace, so a link pointing outside it no longer pulls outside source files and symbols into the map.
