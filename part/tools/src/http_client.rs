@@ -303,6 +303,18 @@ fn redirect_policy(
     })
 }
 
+fn decode_body(bytes: &[u8], truncated: bool) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(err) => {
+            if truncated && err.error_len().is_none() {
+                return String::from_utf8_lossy(&bytes[..err.valid_up_to()]).to_string();
+            }
+            format!("[binary body: {} bytes; not valid UTF-8]", bytes.len())
+        }
+    }
+}
+
 fn describe_request_error(err: reqwest::Error) -> String {
     let mut message = format!("request failed: {err}");
     let mut source = std::error::Error::source(&err);
@@ -431,7 +443,7 @@ pub async fn send_with_policy(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let text = String::from_utf8_lossy(&bytes).to_string();
+    let text = decode_body(&bytes, truncated);
     let body = redact_secrets(&text, &secrets);
     redacted_headers.sort();
     redacted_headers.dedup();
@@ -952,6 +964,59 @@ mod tests {
             response.body
         );
         assert!(!format_response(&response).contains("header-api-key-value"));
+    }
+
+    fn serve_bytes(body: &'static [u8], content_type: &'static str) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn binary_response_body_is_summarised_instead_of_mangled() {
+        let port = serve_bytes(
+            &[0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00, 0x10],
+            "image/png",
+        );
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/image.png"),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "[binary body: 8 bytes; not valid UTF-8]");
+        assert!(!response.body.contains('\u{fffd}'));
+        assert!(format_response(&response).contains("[binary body: 8 bytes"));
+    }
+
+    #[tokio::test]
+    async fn truncated_utf8_body_keeps_its_valid_prefix() {
+        let mut bytes: Vec<u8> = vec![b'a'; 255];
+        bytes.extend_from_slice("\u{e9}".as_bytes());
+        let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let port = serve_bytes(leaked, "text/plain");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/text"),
+            max_body_bytes: Some(256),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert!(response.truncated);
+        assert_eq!(response.body.len(), 255);
+        assert!(response.body.chars().all(|c| c == 'a'));
     }
 
     #[test]

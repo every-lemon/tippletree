@@ -157,4 +157,7 @@ Text output shows the status line, the final URL, the response headers, and the
 body (JSON bodies are pretty-printed). `format: "json"` returns the same data as
 `status`, `url`, `headers`, `body`, `truncated`, and `redacted_headers`.
 A non-2xx response is returned as normal output with its status so the agent can
-read and branch on it.
+read and branch on it. A body that is not valid UTF-8 (an image or archive, for
+example) is summarised as `[binary body: N bytes; not valid UTF-8]` instead of
+being decoded into replacement characters; a UTF-8 body cut mid-character by
+`max_body_bytes` keeps the valid prefix.

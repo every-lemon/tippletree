@@ -127,6 +127,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Non-UTF-8 HTTP response bodies are summarised: a binary body is returned as
+  `[binary body: N bytes; not valid UTF-8]` instead of being decoded into
+  replacement characters in the transcript, while a UTF-8 body truncated in the
+  middle of a character keeps its valid prefix.
 - Sensitive request header values are redacted: a credential sent as
   `Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or `API-Key`
   in `headers` is now replaced with `***` in the response headers, body, and
