@@ -134,9 +134,9 @@ mod tests {
         let todos = session_todos(&[todo("a", "pending", &["b"]), todo("b", "pending", &["a"])]);
         let output = todo_report("s1", &todos, false);
         assert!(
-            output.stdout.contains("dependency cycle"),
+            output.stderr.contains("dependency cycle"),
             "{}",
-            output.stdout
+            output.stderr
         );
     }
 }
