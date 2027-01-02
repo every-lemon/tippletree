@@ -1048,7 +1048,9 @@ impl Server {
         let client = Self::client_info(&params);
         let label = Self::client_label(&params);
         let attached = self.attached.entry(session_id.clone()).or_default();
-        attached.push(client.clone());
+        if !attached.iter().any(|item| item == &client) {
+            attached.push(client.clone());
+        }
         let count = attached.len();
         let note = format!(
             "client {label} attached to this session (owner pid {} on {}); prompts are last-writer-wins",
@@ -1225,8 +1227,6 @@ impl Server {
         let count = if let Some(list) = self.attached.get_mut(&session_id) {
             if let Some(index) = list.iter().position(|item| item == &client) {
                 list.remove(index);
-            } else if !list.is_empty() {
-                list.pop();
             }
             list.len()
         } else {
@@ -3374,6 +3374,61 @@ mod tests {
             .await;
         assert_eq!(detached["result"]["detached"], true);
         assert_eq!(detached["result"]["attachedClients"], 0);
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn repeated_attach_and_foreign_detach_keep_attached_clients_accurate() {
+        let dir = temp_dir("attach-count");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        let attached_client = json!({"label": "attach", "pid": 2, "host": "test"});
+        let first = client
+            .request(
+                3,
+                "session/attach",
+                json!({"sessionId": session_id, "client": attached_client}),
+            )
+            .await;
+        assert_eq!(first["result"]["attachedClients"], 1, "{first}");
+        let second = client
+            .request(
+                4,
+                "session/attach",
+                json!({"sessionId": session_id, "client": attached_client}),
+            )
+            .await;
+        assert_eq!(second["result"]["attachedClients"], 1, "{second}");
+        let foreign = client
+            .request(
+                5,
+                "session/detach",
+                json!({
+                    "sessionId": session_id,
+                    "client": {"label": "other", "pid": 3, "host": "test"}
+                }),
+            )
+            .await;
+        assert_eq!(foreign["result"]["attachedClients"], 1, "{foreign}");
+        let detached = client
+            .request(
+                6,
+                "session/detach",
+                json!({"sessionId": session_id, "client": attached_client}),
+            )
+            .await;
+        assert_eq!(detached["result"]["attachedClients"], 0, "{detached}");
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);
