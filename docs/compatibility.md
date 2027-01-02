@@ -25,6 +25,12 @@ archive layout (`tipple` or `tipple.exe`, licence/README/CHANGELOG, `docs/`,
 | Linux x86_64 (musl, static) | `tipple-linux-x86_64-musl.tar.gz` | `cargo check --workspace` nightly on `ubuntu-latest`; release build checked to be statically linked |
 | macOS (Intel and Apple silicon, universal) | `tipple-macos-universal.tar.gz` | `cargo check --workspace` on every push to main for aarch64 and nightly for both arches on `macos-latest`; release build lipos the two arches and checks both are present |
 | Windows x86_64 (MSVC) | `tipple-windows-x86_64.zip` | `cargo check --workspace` on every push to main and nightly on `windows-latest`; release build |
+| Windows aarch64 (MSVC) | `tipple-windows-aarch64.zip` | `cargo check --workspace` nightly on `windows-latest`; release build on `windows-11-arm` |
+
+Linux `.deb` and `.rpm` packages (nfpm) and a Windows installer (Inno Setup)
+are produced by the release workflow and checked there: the deb is installed
+and run, the rpm's metadata and file list are inspected, and the installer is
+run silently before the installed `tipple.exe --version` is checked.
 
 Not covered automatically yet: a real end-to-end run on Windows or macOS
 (`tipple run`, TUI), the `tipple update` path on Windows (it replaces a
