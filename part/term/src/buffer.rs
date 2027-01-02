@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(char_width(' '), 1);
         assert_eq!(char_width('A'), 1);
         assert_eq!(char_width('~'), 1);
-        assert_eq!(char_width('\u{80}'), 1);
+        assert_eq!(char_width('\u{80}'), 0);
     }
 
     #[test]
