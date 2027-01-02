@@ -1956,9 +1956,11 @@ tipple skills remove deploy
 
 ## `tipple mock`
 
-Serve canned HTTP responses from a route table for tests and offline runs. The
-table lives in `.tippletree/mock-routes.toml` unless a path is passed; see
-[http-client.md](http-client.md) for the fields.
+Serve canned HTTP responses from a route table for tests and offline runs. It is
+the same mock server as `tipple http mock`, with defaults for the project table:
+the file lives in `.tippletree/mock-routes.toml` unless a path is passed, and
+both `[[route]]` and `[[routes]]` table names are accepted. See
+[http-client.md](http-client.md) for the fields and matching rules.
 
 | Command | What it does |
 | --- | --- |
