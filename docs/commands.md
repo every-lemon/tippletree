@@ -1566,14 +1566,16 @@ tipple sessions import anthropic.json --format anthropic
 
 ### `tipple sessions fork <id>`
 
-Copy a session into an independent fork up to a chosen user turn (the whole
-transcript by default), keeping the cwd, model, and agent mode. The fork gets
-its own id and label and records its origin; the parent transcript gets a
-`fork` custom event naming the child, turn, and label.
+Copy a session into an independent fork up to a chosen user turn or message
+(the whole transcript by default), keeping the cwd, model, and agent mode. The
+fork gets its own id and label and records its origin; the parent transcript
+gets a `fork` custom event naming the child, turn, message index (for
+`--at-message`), and label.
 
 | Flag | Meaning |
 | --- | --- |
 | `--at-turn <n>` | keep only the first `n` user turns (default: all turns) |
+| `--at-message <n>` | fork after message `n` (1-based) to branch from any point in the transcript; conflicts with `--at-turn` |
 | `--name <label>` | label for the fork (alias `--label`; default `fork-<n>`) |
 
 ### `tipple sessions forks <id>`
@@ -1588,6 +1590,7 @@ id, label, last assistant answer, files changed, token usage, and cost.
 
 ```sh
 tipple sessions fork 1a2cd91e9c3f34405 --at-turn 2 --name plan-b
+tipple sessions fork 1a2cd91e9c3f34405 --at-message 5 --name try-other-patch
 tipple sessions forks 1a2cd91e9c3f34405
 tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
 ```

@@ -253,6 +253,7 @@ Fork a session into an independent branch
 | --- | --- | --- |
 | `<ID>` | Session id to fork |  |
 | `--at-turn <N>` | Fork after this user turn (defaults to the current end) |  |
+| `--at-message <N>` | Fork after this message index, counted from 1 |  |
 | `--name <LABEL>` | Label for the fork |  |
 
 ### `tipple sessions forks`
