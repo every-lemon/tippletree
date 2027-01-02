@@ -112,13 +112,18 @@ fn scrub_assignment(line: &str) -> String {
         Some(rest) => ("export ", rest),
         None => ("", trimmed),
     };
-    let Some((key, value)) = candidate.split_once('=') else {
+    let Some((key, raw_value)) = candidate.split_once('=') else {
         return line.to_string();
     };
     let key = key.trim();
+    let value = raw_value.trim();
+    let quoted = value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\''))
+            || (value.starts_with('`') && value.ends_with('`')));
     if key.is_empty()
         || value.is_empty()
-        || value.contains(char::is_whitespace)
+        || (value.contains(char::is_whitespace) && !quoted)
         || !key
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
@@ -397,6 +402,13 @@ mod tests {
 
         let plain = summarize_args(&serde_json::json!({"command": "cargo test --workspace"}));
         assert_eq!(plain, "{\"command\":\"cargo test --workspace\"}");
+
+        let quoted = summarize_args(&serde_json::json!({
+            "command": "PASSWORD='correct horse battery staple' OPENAI_API_KEY=\"sk-proj-abc123\""
+        }));
+        assert!(!quoted.contains("correct horse battery staple"), "{quoted}");
+        assert!(!quoted.contains("sk-proj-abc123"), "{quoted}");
+        assert!(quoted.contains("[redacted]"), "{quoted}");
     }
 
     #[test]
