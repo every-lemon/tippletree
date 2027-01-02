@@ -94,6 +94,7 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `{"id", "decision": "resolved"}` or `{"id", "decision": "override", "reason"}`; a missing `id`, any other decision, or an empty override reason returns `400` |
 | `POST /api/prompt` | required | Convenience prompt submission through `session/prompt` |
 | `GET /api/status` | required | Server version, default model/provider, active jobs, and task counts |
+| `GET /metrics` | required | Prometheus text metrics for task counts, task latency, terminal outcomes, and token usage |
 | `POST /tasks` | required | Queue a headless task with `{"prompt", "cwd"}`; returns `202` with a `queued` task record |
 | `GET /tasks` | required | List queued and finished headless tasks |
 | `GET /tasks/<id>` | required | Read one task: `status`, `sessionId`, `result`, or `error` |
@@ -115,6 +116,16 @@ must be the same origin as the connection (the matching loopback origin, or
 with `403` `host not allowed` or `origin not allowed`, so a page served from
 another site cannot drive the API even though it can reach the port, and no
 route answers with `Access-Control-Allow-Origin`.
+
+### Prometheus metrics
+
+`GET /metrics` serves Prometheus text exposition format (authenticated like the
+other API routes, e.g. `Authorization: Bearer <token>`). It reports current
+headless task counts (`tipple_tasks{status=...}`), terminal outcome counters
+(`tipple_tasks_finished_total{status=...}`), task latency summary
+(`tipple_task_latency_seconds_sum` / `_count`) measured from worker start to
+terminal state, and token counters (`tipple_task_tokens_total{direction=...}`)
+from completed task usage.
 
 ### Headless tasks
 
