@@ -1777,7 +1777,7 @@ the pull requests linked to one another.
 | `--no-pr` | run the prompt without opening pull requests |
 | `--json` | emit one object: `failed` (true when any repository run or pull request failed), `report`, and `repos` with `repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error` |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
-| `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
+| `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory up to the filesystem root) |
 
 ```sh
 tipple multi "rename the retry flag to attempts" --repo ../api --repo ../web
