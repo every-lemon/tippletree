@@ -160,6 +160,10 @@ legacy records.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- HTTP response headers are capped: a response carrying more than 64 headers or
+  more than 8 KiB of header text is truncated with a `headers (first N shown,
+  the rest omitted)` marker and `headers_truncated: true`, in both the tool and
+  `tipple http run`.
 - `tipple http run` guards private targets: loopback, private, and link-local
   addresses (including the `169.254.169.254` metadata address) are refused with
   a message naming the host, and `--allow-private` opts back in for local mock
