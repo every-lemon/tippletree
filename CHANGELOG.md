@@ -146,6 +146,11 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Saved HTTP requests keep run-time overrides: when `http_request` runs a
+  saved request by name, headers, query parameters, timeout, redirect and body
+  fields supplied in the call now override the saved values instead of being
+  ignored, and a run-time header replaces a saved header with the same name in
+  any casing.
 - Non-UTF-8 HTTP response bodies are summarised: a binary body is returned as
   `[binary body: N bytes; not valid UTF-8]` instead of being decoded into
   replacement characters in the transcript, while a UTF-8 body truncated in the
