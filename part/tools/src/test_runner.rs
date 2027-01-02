@@ -607,6 +607,118 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
     }
 }
 
+fn parse_node_tap(output: &str) -> Option<ParsedTests> {
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut skipped = 0usize;
+    let mut failures: Vec<TestFailure> = Vec::new();
+    let mut active: Option<usize> = None;
+    let mut error_block: Option<usize> = None;
+    let mut saw_tap = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("TAP version") {
+            saw_tap = true;
+            continue;
+        }
+        if trimmed.starts_with("ok ") || trimmed.starts_with("not ok ") {
+            let failed_case = trimmed.starts_with("not ok ");
+            let rest = if failed_case {
+                &trimmed[7..]
+            } else {
+                &trimmed[3..]
+            };
+            let rest = rest.trim();
+            let without_number = match rest.find(' ') {
+                Some(index) => rest[index..].trim_start(),
+                None => rest,
+            };
+            let name = without_number
+                .strip_prefix("- ")
+                .unwrap_or(without_number)
+                .trim()
+                .to_string();
+            let directive = name.to_ascii_lowercase();
+            if directive.contains("# skip") || directive.contains("# todo") {
+                skipped += 1;
+                active = None;
+                continue;
+            }
+            if failed_case {
+                failed += 1;
+                failures.push(TestFailure {
+                    name,
+                    file: None,
+                    line: None,
+                    message: String::new(),
+                });
+                active = Some(failures.len() - 1);
+            } else {
+                passed += 1;
+                active = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("# ") {
+            if let Some(rest) = trimmed.strip_prefix("# pass ") {
+                if let Ok(count) = rest.trim().parse::<usize>() {
+                    passed = passed.max(count);
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("# skip ") {
+                if let Ok(count) = rest.trim().parse::<usize>() {
+                    skipped = skipped.max(count);
+                }
+            }
+            continue;
+        }
+        if let Some(index) = active {
+            if let Some(rest) = trimmed.strip_prefix("location:") {
+                let value = rest.trim().trim_matches('\'');
+                if let Some((path, position)) = value.rsplit_once(':') {
+                    let line_number = position
+                        .split(':')
+                        .next()
+                        .and_then(|value| value.parse::<u32>().ok());
+                    if let Some(failure) = failures.get_mut(index) {
+                        failure.file = Some(path.to_string());
+                        failure.line = line_number;
+                    }
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("error:") {
+                let detail = rest.trim();
+                if detail == "|-" || detail.is_empty() {
+                    error_block = Some(index);
+                } else if let Some(failure) = failures.get_mut(index) {
+                    failure.message = clip(detail, 600);
+                }
+            } else if let Some(index) = error_block {
+                if !trimmed.is_empty() && trimmed != "..." {
+                    if let Some(failure) = failures.get_mut(index) {
+                        failure.message = clip(trimmed, 600);
+                    }
+                    error_block = None;
+                }
+            } else if trimmed == "..." {
+                active = None;
+            }
+        }
+    }
+    if !saw_tap || (passed == 0 && failed == 0 && skipped == 0) {
+        return None;
+    }
+    for failure in failures.iter_mut() {
+        if failure.message.is_empty() {
+            failure.message = "node test failed".to_string();
+        }
+    }
+    Some(ParsedTests {
+        passed: Some(passed),
+        failed,
+        ignored: Some(skipped),
+        failures,
+    })
+}
+
 fn parse_unittest(output: &str) -> Option<ParsedTests> {
     let mut ran: Option<usize> = None;
     let mut failures = 0usize;
@@ -876,6 +988,9 @@ fn parse_any(output: &str) -> ParsedTests {
     let go = parse_go_tests(output);
     if go.failed > 0 || go.passed.unwrap_or(0) > 0 {
         return go;
+    }
+    if let Some(tap) = parse_node_tap(output) {
+        return tap;
     }
     parse_pytest(output)
 }
@@ -1262,6 +1377,33 @@ mod tests {
         assert_eq!(parsed.passed, Some(2));
         assert_eq!(parsed.ignored, Some(2));
         assert_eq!(parsed.failed, 0);
+    }
+
+    #[test]
+    fn parses_node_tap_output() {
+        let green = "TAP version 13\n# Subtest: adds numbers\nok 1 - adds numbers\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# skipped 0\n";
+        let parsed = parse_any(green);
+        assert_eq!(parsed.failed, 0);
+        assert_eq!(parsed.passed, Some(1));
+        assert!(parsed.failures.is_empty());
+
+        let red = "TAP version 13\n# Subtest: adds numbers\nok 1 - adds numbers\n# Subtest: fails\nnot ok 2 - fails\n  ---\n  duration_ms: 0.31\n  location: '/tmp/demo.test.js:5:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    expected 1 to equal 2\n  code: 'ERR_ASSERTION'\n  ...\n1..2\n# tests 2\n# pass 1\n# fail 1\n# skipped 0\n";
+        let parsed = parse_any(red);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.passed, Some(1));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "fails");
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("/tmp/demo.test.js")
+        );
+        assert_eq!(parsed.failures[0].line, Some(5));
+        assert_eq!(parsed.failures[0].message, "expected 1 to equal 2");
+
+        let skipped = parse_any("TAP version 13\nok 1 - adds # SKIP\nnot ok 2 - fails\n# tests 2\n# pass 0\n# fail 1\n# skipped 1\n");
+        assert_eq!(skipped.ignored, Some(1));
+        assert_eq!(skipped.failed, 1);
+        assert!(parse_node_tap("random output\nnot ok 1 - nope\n").is_none());
     }
 
     #[test]
