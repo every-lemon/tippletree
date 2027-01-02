@@ -65,7 +65,7 @@ use crate::run::{
 #[derive(Parser, Debug)]
 #[command(
     name = "tipple",
-    about = "TippleTree coding agent",
+    about = "Tipple coding agent",
     disable_version_flag = true,
     arg_required_else_help = false
 )]
@@ -2354,7 +2354,7 @@ pub enum Command {
     Replay(ReplayArgs),
     #[command(about = "Inspect and resolve merge conflicts")]
     Conflicts(ConflictsArgs),
-    #[command(about = "Initialize project or global TippleTree files")]
+    #[command(about = "Initialize project or global Tipple files")]
     Init(InitArgs),
     #[command(
         about = "Import CLAUDE.md, Cursor, AGENTS.md, Codex, and Copilot files into TIPPLE.md and config"
@@ -2586,7 +2586,7 @@ pub struct NotifyArgs {
     #[arg(
         long,
         value_name = "TITLE",
-        help = "Notification title (default TippleTree)"
+        help = "Notification title (default Tipple)"
     )]
     pub title: Option<String>,
     #[arg(help = "Notification body")]
@@ -3409,6 +3409,8 @@ pub enum JobsAction {
         id: String,
         #[arg(long, default_value_t = 30, help = "Output lines to show")]
         tail: usize,
+        #[arg(long, help = "Emit the job and output tail as JSON")]
+        json: bool,
     },
     #[command(about = "Follow a job's output until it finishes")]
     Attach {
@@ -3481,7 +3483,7 @@ impl Output {
 
 pub fn splash() -> String {
     format!(
-        "{}\nTippleTree interactive terminal UI\nRun `tipple` in a terminal for the TUI, or `tipple --help` for available commands.",
+        "{}\nTipple interactive terminal UI\nRun `tipple` in a terminal for the TUI, or `tipple --help` for available commands.",
         tipple_tui::banner()
     )
 }
@@ -4014,7 +4016,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
     let mut stderr = io::stderr().lock();
     let _ = writeln!(
         stdout,
-        "TippleTree chat · session {session_label} · model {} · agent {}",
+        "Tipple chat · session {session_label} · model {} · agent {}",
         runtime.model, runtime.agent.name
     );
     let _ = writeln!(stdout, "Type /help for commands, Ctrl+D to exit.\n");
@@ -4230,10 +4232,19 @@ fn jobs_command(args: JobsArgs) -> Output {
             }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
-        JobsAction::Show { id, tail } => match registry.get(&id) {
+        JobsAction::Show { id, tail, json } => match registry.get(&id) {
             Ok(Some(record)) => {
                 let raw = registry.tail(&id, 512 * 1024).unwrap_or_default();
-                Output::ok(format_job_show(&record, &tail_job_lines(&raw, tail)))
+                let shown = tail_job_lines(&raw, tail);
+                if json {
+                    let mut payload = job_record_json(&record);
+                    if let Some(map) = payload.as_object_mut() {
+                        map.insert("output".to_string(), serde_json::Value::String(shown));
+                    }
+                    Output::ok(format!("{payload}\n"))
+                } else {
+                    Output::ok(format_job_show(&record, &shown))
+                }
             }
             Ok(None) => Output::error(format!("tipple jobs: no background job with id {id}")),
             Err(err) => Output::error(format!("tipple jobs: {err}")),
@@ -4319,11 +4330,7 @@ fn jobs_watch(
                 code = 1;
             }
             if notify {
-                out.push_str(&crate::notify::push_notification(
-                    "TippleTree job",
-                    &line,
-                    true,
-                ));
+                out.push_str(&crate::notify::push_notification("Tipple job", &line, true));
             }
         }
         let running: Vec<&tipple_jobs::JobRecord> = records
@@ -8397,7 +8404,7 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
             Ok(handle) => handle,
             Err(err) => return Output::error(format!("tipple: serve --web failed: {err}")),
         };
-        eprintln!("TippleTree Web UI: {}", handle.url());
+        eprintln!("Tipple Web UI: {}", handle.url());
         return match handle.task.await {
             Ok(Ok(())) => Output::ok(String::new()),
             Ok(Err(err)) => Output::error(format!("tipple: serve --web failed: {err}")),
@@ -9276,7 +9283,7 @@ async fn dashboard_serve_command(args: DashboardServeArgs) -> Output {
         task.abort();
         return Output::ok(format!("{url}\n"));
     }
-    println!("TippleTree dashboard: {url}");
+    println!("Tipple dashboard: {url}");
     println!("Local only (127.0.0.1). Press Ctrl+C to stop.");
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let _ = tokio::signal::ctrl_c().await;
@@ -10519,7 +10526,7 @@ mod tests {
     fn bare_invocation_prints_splash() {
         let output = run(["tipple"]);
         assert_eq!(output.code, 0);
-        assert!(output.stdout.contains("TippleTree"));
+        assert!(output.stdout.contains("Tipple"));
         assert!(output.stdout.contains("protocol v"));
         assert!(output.stdout.contains("tipple --help"));
         assert!(!output.stdout.contains("placeholder"));

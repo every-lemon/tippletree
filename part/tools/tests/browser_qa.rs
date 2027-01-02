@@ -138,7 +138,7 @@ async fn browser_qa_loop_types_clicks_asserts_and_captures_screenshots() {
         return;
     }
     assert!(!navigated.is_error, "{}", navigated.content);
-    assert!(navigated.content.contains("TippleTree browser QA fixture"));
+    assert!(navigated.content.contains("Tipple browser QA fixture"));
 
     let viewport = run_tool(
         &registry,

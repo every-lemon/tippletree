@@ -5,6 +5,10 @@
 First release of TippleTree, a terminal coding agent.
 
 - Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
+- `scripts/check-exit-codes.sh` no longer reports success when nothing was
+  surveyed: a failing `tipple --help`, an empty command listing, or every
+  command being skipped now exits 2 instead of `checked 0 commands, 0
+  mismatches`, and a fixture test covers those paths in CI.
 - Tool-call audit records are written under a process-wide lock, so
   concurrent agents sharing one audit log no longer read the same tail hash
   and append two records claiming the same predecessor, which made
@@ -161,6 +165,10 @@ legacy records.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- HTTP response headers are capped: a response carrying more than 64 headers or
+  more than 8 KiB of header text is truncated with a `headers (first N shown,
+  the rest omitted)` marker and `headers_truncated: true`, in both the tool and
+  `tipple http run`.
 - `tipple http run` guards private targets: loopback, private, and link-local
   addresses (including the `169.254.169.254` metadata address) are refused with
   a message naming the host, and `--allow-private` opts back in for local mock

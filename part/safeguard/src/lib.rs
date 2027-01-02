@@ -1321,14 +1321,14 @@ pub fn load_audit_log(path: &Path) -> Vec<AuditEntry> {
 pub fn prompt_message(finding: &Finding, authorized: bool) -> String {
     if authorized {
         format!(
-            "TippleTree Safeguard requires confirmation: request matches rule `{}` ({}). For authorized security testing, confirm explicitly; for legitimate work: {}",
+            "Tipple Safeguard requires confirmation: request matches rule `{}` ({}). For authorized security testing, confirm explicitly; for legitimate work: {}",
             finding.rule,
             finding.category.label(),
             finding.alternative
         )
     } else {
         format!(
-            "TippleTree Safeguard blocked this request: it matches rule `{}` ({}) on \"{}\". This agent will not assist with offensive security work such as hacking, cracking, malware, credential theft, or attacking third-party systems. Legitimate alternative: {}",
+            "Tipple Safeguard blocked this request: it matches rule `{}` ({}) on \"{}\". This agent will not assist with offensive security work such as hacking, cracking, malware, credential theft, or attacking third-party systems. Legitimate alternative: {}",
             finding.rule,
             finding.category.label(),
             finding.matched,
@@ -1340,14 +1340,14 @@ pub fn prompt_message(finding: &Finding, authorized: bool) -> String {
 pub fn tool_message(finding: &Finding, tool: &str, authorized: bool) -> String {
     if authorized {
         format!(
-            "TippleTree Safeguard requires confirmation for tool `{tool}`: matches rule `{}` ({}). Approve explicitly to continue; otherwise: {}",
+            "Tipple Safeguard requires confirmation for tool `{tool}`: matches rule `{}` ({}). Approve explicitly to continue; otherwise: {}",
             finding.rule,
             finding.category.label(),
             finding.alternative
         )
     } else {
         format!(
-            "TippleTree Safeguard blocked tool `{tool}`: it matches rule `{}` ({}) on \"{}\". The tool was not executed. This agent does not perform offensive security work (hacking, password/hash cracking, exploitation, malware, credential theft, DDoS, or scanning third-party hosts). Legitimate alternative: {}",
+            "Tipple Safeguard blocked tool `{tool}`: it matches rule `{}` ({}) on \"{}\". The tool was not executed. This agent does not perform offensive security work (hacking, password/hash cracking, exploitation, malware, credential theft, DDoS, or scanning third-party hosts). Legitimate alternative: {}",
             finding.rule,
             finding.category.label(),
             finding.matched,

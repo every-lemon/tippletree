@@ -117,7 +117,7 @@ fn serve_guards_requests_and_returns_dashboard_json_and_html() {
     reader.read_line(&mut line).expect("read banner");
     let url = line
         .trim()
-        .trim_start_matches("TippleTree dashboard: ")
+        .trim_start_matches("Tipple dashboard: ")
         .to_string();
     assert!(url.starts_with("http://127.0.0.1:"), "{line}");
     assert!(url.contains("token=test-token"), "{line}");
@@ -130,7 +130,7 @@ fn serve_guards_requests_and_returns_dashboard_json_and_html() {
         &format!("GET /?token=test-token HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
     );
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
-    assert!(page.contains("TippleTree dashboard"));
+    assert!(page.contains("Tipple dashboard"));
     assert!(page.contains("Set-Cookie: tipple_dashboard=test-token"));
 
     let unauthorized = http_get(
