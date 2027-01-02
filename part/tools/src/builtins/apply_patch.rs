@@ -183,6 +183,7 @@ pub(crate) fn apply_hunks(
 ) -> Result<String, String> {
     let mut had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
     let mut delta: i64 = 0;
+    let ending = if uses_crlf(content) { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = if content.is_empty() {
         Vec::new()
     } else {
@@ -190,7 +191,7 @@ pub(crate) fn apply_hunks(
             .strip_suffix('\n')
             .unwrap_or(content)
             .split('\n')
-            .map(str::to_string)
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
             .collect()
     };
     for hunk in hunks {
@@ -248,11 +249,17 @@ pub(crate) fn apply_hunks(
             had_trailing = true;
         }
     }
-    let mut result = lines.join("\n");
+    let mut result = lines.join(ending);
     if had_trailing && !result.is_empty() {
-        result.push('\n');
+        result.push_str(ending);
     }
     Ok(result)
+}
+
+fn uses_crlf(content: &str) -> bool {
+    let crlf = content.matches("\r\n").count();
+    let newlines = content.matches('\n').count();
+    crlf > 0 && crlf * 2 >= newlines
 }
 
 enum PlannedFile {
@@ -508,6 +515,39 @@ mod tests {
         let patch = parse_patch("--- a/f.txt\n+++ b/f.txt\n@@ -9,0 +10,1 @@\n+X\n").unwrap();
         let error = apply_hunks("a\nb\n", &patch[0].hunks, false).unwrap_err();
         assert!(error.contains("hunk context not found"), "{error}");
+    }
+
+    #[test]
+    fn applies_hunks_to_crlf_files_and_keeps_crlf_endings() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,2 @@\n alpha\n+inserted\n@@ -8,1 +9,1 @@\n-alpha\n+ALPHA\n",
+        )
+        .unwrap();
+        let original =
+            "alpha\r\nbeta\r\ngamma\r\npad\r\npad\r\npad\r\npad\r\nalpha\r\nbeta\r\ngamma\r\n";
+        let updated = apply_hunks(original, &patch[0].hunks, false).unwrap();
+        assert_eq!(
+            updated,
+            "alpha\r\ninserted\r\nbeta\r\ngamma\r\npad\r\npad\r\npad\r\npad\r\nALPHA\r\nbeta\r\ngamma\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn patches_a_crlf_file_without_converting_its_line_endings() {
+        let dir = temp_dir("crlf");
+        let file = dir.join("win.txt");
+        fs::write(&file, "alpha\r\nbeta\r\ngamma\r\n").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch =
+            "--- a/win.txt\n+++ b/win.txt\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n";
+        let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "alpha\r\nBETA\r\ngamma\r\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
