@@ -9712,19 +9712,28 @@ mod tests {
     fn version_prints_name_and_version() {
         let output = run(["tipple", "--version"]);
         assert_eq!(output.code, 0);
-        assert_eq!(output.stdout, "tippletree 0.0.1");
+        assert_eq!(
+            output.stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn short_version_flag_matches_long() {
-        assert_eq!(run(["tipple", "-V"]).stdout, "tippletree 0.0.1");
+        assert_eq!(
+            run(["tipple", "-V"]).stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
     fn invoked_as_tt_keeps_behaviour() {
         let output = run(["tt", "--version"]);
         assert_eq!(output.code, 0);
-        assert_eq!(output.stdout, "tippletree 0.0.1");
+        assert_eq!(
+            output.stdout,
+            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
