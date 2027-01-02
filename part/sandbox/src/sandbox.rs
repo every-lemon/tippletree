@@ -573,8 +573,8 @@ impl Sandbox {
         } else {
             self.workspace_root.join(&expanded)
         };
-        let normalized = normalize_lexical(&candidate);
-        if normalized.starts_with(&self.workspace_root) {
+        let resolved = canonicalize_best(&normalize_lexical(&candidate));
+        if resolved.starts_with(&self.workspace_root) {
             None
         } else {
             Some(format!(
@@ -1380,6 +1380,33 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_mode_blocks_symlinked_write_targets() {
+        let dir = TempDir::new("safe-mode-symlink");
+        let workspace = dir.path.join("workspace");
+        let outside = dir.path.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join("link")).unwrap();
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &workspace);
+        for command in [
+            "echo hi > link/out.txt",
+            "echo hi >> link/out.txt",
+            "tee link/out.txt",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Deny,
+                "{command}"
+            );
+        }
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "echo hi >> src/out.txt"})),
+            Decision::Allow
+        );
     }
 
     #[test]

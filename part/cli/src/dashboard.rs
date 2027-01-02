@@ -160,11 +160,12 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         skip_issues: options.skip_issues,
         ..HealthOptions::default()
     };
-    let (summaries, usage_by_session, session_rows) =
-        collect_sessions(options.session_limit, options.days);
+    let (summaries, usage_by_session, _) = collect_sessions(options.session_limit, options.days);
     let mut reports = Vec::new();
+    let mut reported: Vec<String> = Vec::new();
     for path in &workspace_paths(paths) {
         let workspace = canonical_string(path);
+        reported.push(workspace.clone());
         let mut report = health::collect(path, &health_options).await;
         let matching: Vec<&SessionSummary> = summaries
             .iter()
@@ -212,6 +213,12 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         }
         reports.push(report);
     }
+    let session_rows = scoped_session_rows(
+        &summaries,
+        &usage_by_session,
+        &reported,
+        options.session_limit,
+    );
     json!({
         "generated_at_ms": now_ms,
         "window_days": options.days,
@@ -268,6 +275,24 @@ fn summary_line(report: &Value) -> String {
     format!(
         "{test_files} test files / {test_cases} cases | coverage {coverage} | {deps} deps ({lock}) | issues {issues}"
     )
+}
+
+fn scoped_session_rows(
+    summaries: &[SessionSummary],
+    usage_by_session: &BTreeMap<String, (f64, u64, u64)>,
+    workspaces: &[String],
+    limit: usize,
+) -> Vec<Value> {
+    summaries
+        .iter()
+        .filter(|summary| {
+            workspaces
+                .iter()
+                .any(|workspace| same_workspace(&summary.cwd, workspace))
+        })
+        .take(limit.max(1))
+        .map(|summary| session_row(summary, usage_by_session.get(&summary.id)))
+        .collect()
 }
 
 pub fn format_dashboard(value: &Value) -> String {
@@ -386,10 +411,30 @@ fn escape_html(text: &str) -> String {
 }
 
 pub fn render_html(value: &Value, reports: &[Value]) -> String {
-    let sessions = value
+    let workspaces: Vec<&str> = reports
+        .iter()
+        .filter_map(|report| {
+            report
+                .get("workspace")
+                .and_then(Value::as_str)
+                .or_else(|| report.get("path").and_then(Value::as_str))
+        })
+        .collect();
+    let sessions: Vec<Value> = value
         .get("sessions")
         .and_then(Value::as_array)
-        .cloned()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|session| {
+                    let cwd = session.get("cwd").and_then(Value::as_str).unwrap_or("");
+                    workspaces
+                        .iter()
+                        .any(|workspace| same_workspace(cwd, workspace))
+                })
+                .cloned()
+                .collect()
+        })
         .unwrap_or_default();
     let mut rows = String::new();
     for session in &sessions {
@@ -531,6 +576,42 @@ mod tests {
     }
 
     #[test]
+    fn report_sessions_are_limited_to_the_reported_workspaces() {
+        let root = fixture_root("scope");
+        let day = 86_400_000u64;
+        let now_ms = 20_000 * day + 1_000;
+        write_session(
+            &root,
+            "inside",
+            "/work/repo",
+            "Inside",
+            &[message_event(now_ms - 1_000)],
+        );
+        write_session(
+            &root,
+            "outside",
+            "/work/other",
+            "Outside",
+            &[message_event(now_ms - 500)],
+        );
+        let store = SessionStore::new(root.join("sessions"));
+        let ledger = UsageLedger::new(root.join("ledger.jsonl"));
+        let (summaries, usage, all_rows) = collect_sessions_from(&store, &ledger, 10, 30, now_ms);
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(all_rows.len(), 2);
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/work/repo".to_string()], 10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "inside");
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/work".to_string()], 10);
+        assert_eq!(rows.len(), 2);
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/elsewhere".to_string()], 10);
+        assert!(rows.is_empty());
+    }
+
+    #[test]
     fn session_totals_match_raw_session_usage_and_day_window() {
         let root = fixture_root("sessions");
         let day = 86_400_000u64;
@@ -601,6 +682,45 @@ mod tests {
         assert_eq!(all_rows.len(), 2);
         assert_eq!(all_rows[1]["cost_usd"], rows[1]["cost_usd"]);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn html_report_lists_only_sessions_from_the_requested_workspaces() {
+        let value = json!({
+            "generated_at_ms": 1_700_000_000_000u64,
+            "window_days": 90,
+            "workspaces": [sample_report()],
+            "sessions": [
+                {
+                    "id": "here",
+                    "title": "Fix parser",
+                    "cwd": "/tmp/demo",
+                    "model": "claude",
+                    "messages": 6,
+                    "updated_at_ms": 1_700_000_000_000u64,
+                    "cost_usd": 0.5,
+                    "tokens": 1000,
+                    "requests": 2,
+                },
+                {
+                    "id": "elsewhere",
+                    "title": "Other repo work",
+                    "cwd": "/tmp/elsewhere",
+                    "model": "claude",
+                    "messages": 3,
+                    "updated_at_ms": 1_700_000_000_000u64,
+                    "cost_usd": 0.9,
+                    "tokens": 400,
+                    "requests": 1,
+                },
+            ],
+        });
+        let html = render_html(&value, &[sample_report()]);
+        assert!(html.contains("Fix parser"), "{html}");
+        assert!(
+            !html.contains("Other repo work"),
+            "a workspace report must not list another workspace's sessions"
+        );
     }
 
     #[test]

@@ -39,15 +39,18 @@ transport for editors and IDEs.
 - **Sessions** — list saved sessions, resume one, or start a new session.
 - **Transcript** — streams `message/delta`, `reasoning/delta`, tool rows,
   usage updates, and turn completion/completion errors over SSE. A
-  `message/reset` drops the partial text of an attempt that failed mid-stream
-  before the retry is streamed. Tool output
+  `message/reset` replaces the streaming bubble with the text the turn had
+  already committed, dropping the partial text of an attempt that failed
+  mid-stream before the retry is streamed. Tool output
   is collapsible and rendered with `textContent`, never `innerHTML`.
 - **Composer** — Enter sends, Shift+Enter inserts a newline, and image
   attachments are sent as base64 data to the existing `session/prompt`
   method.
 - **Approvals** — `permission/request` opens a modal with Approve once,
   Always allow, and Deny; the response is relayed to the same app-server
-  approval gate used by the TUI.
+  approval gate used by the TUI. Concurrent requests arrive as one
+  `permission/batchRequest` and open a per-item modal whose decisions are
+  posted together as `{"decisions": {...}}`.
 - **Review mode** — when `[review].enabled = true` and `auto_approve = false`,
   `write` and `edit` changes arrive as `review/request` events with hunk
   approve/reject controls before the change lands.
@@ -77,7 +80,7 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
 | `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
-| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny` |
+| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}` |
 | `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
 | `GET /api/approval?id=<id>` | required | Read one forwarded approval (`approvalId`, `tool`, `input`, `status`, `decision`, `url`) |
 | `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}` |
@@ -125,7 +128,10 @@ task immediately (the worker skips it), or interrupts a running task by sending
 `session/cancel` to its session and marking it `canceled` once the turn stops;
 finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
 `GET /tasks/<id>/events`, which filters the shared event stream to the task's
-session and replays missed events from `Last-Event-ID`. `GET /api/status`
+session and replays missed events. Without `Last-Event-ID` the task stream
+replays its full history from the start, so connecting after completion still
+returns every event; the stream closes once the task reaches `completed`,
+`failed`, or `canceled`. `GET /api/status`
 reports `tasks` counts by state. The server binds to `127.0.0.1` by default and
 every `/tasks` route requires a bearer token, so exposing it beyond localhost
 follows the same rules as the UI.
@@ -149,10 +155,12 @@ across restarts.
 
 Every `permission/request` that reaches the web server is also registered as a
 forwarded approval with its own short id (`apr-N`) and an approval URL built
-from the server address (or `[approval_push] public_url`). The desktop client
-keeps working as before and its approval modal now shows the phone link and
-the push status; the app-server approval gate accepts an answer from either
-client, whichever arrives first.
+from the server address (or `[approval_push] public_url`). Each item of a
+batched `permission/batchRequest` is registered the same way with its own
+short id and link, and answering one item resolves only that item in the
+batch. The desktop client keeps working as before and its approval modal now
+shows the phone link and the push status; the app-server approval gate accepts
+an answer from either client, whichever arrives first.
 
 When `[approval_push] enabled = true` and `url` is set, each forwarded
 approval triggers a push so the phone can answer without a terminal:
