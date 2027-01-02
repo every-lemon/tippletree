@@ -38,6 +38,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - Analysis tools: `repo_map`, `hotspots`, `test_impact`, `impact`, `code_search`, `semantic_search`, and tree-sitter symbol indexing.
 - Package, test, and build tools: `test_run`, `package_projects`/`package_add`/`package_remove`, `lint`, `coverage`, `dependency_audit`, `fix_build`, `runtime_detect`, `toolchain_bootstrap`, and `sql`/`csv` data tools.
 - `http_request` client with JSON/form/text bodies, timeout and redirect controls, secret-referenced auth, redaction, saved requests with placeholders, and a local `tipple http mock`/`tipple mock serve` server.
+- Zero HTTP timeouts are rejected: `timeout_secs = 0` fails with `timeout_secs must be at least 1 second` instead of being clamped to one second.
 - Git and issue tooling: git branch/PR/rebase/merge/worktree/reset tools, issue-tracker tools for GitHub and Linear, auto-PR with generated narratives, `tipple pr review`, `tipple ci watch`, and commit secret scanning.
 - Tool argument validation against every tool's JSON schema before permissions resolve, and tool output compression/spooling for oversized results.
 - Project guidance via `TIPPLE.md`, `.tippletree/review.md` checklists, environment recipes, and memory entries.
@@ -139,14 +140,14 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - Keybinding presets (`vim`, `emacs`, `chrome`), remappable keys, `/memory`, `/usage`, `/explain`, visual copy mode, transcript find, and `/sessions` picker.
 - Notifications and sound: OSC 777 notices and bells on long-turn completion or approval requests while unfocused, `tipple notify`, and `TIPPLETREE_NOTIFY_COMMAND`.
 - Interface i18n for English, Spanish, German, and French; `/screen-reader` mode; `NO_COLOR` rendering.
-- TUI fixes: the settings shortcut stays inert under the model picker, session picker, and slash-command palette; approval queue ordering, stale error toasts, model-picker clamping, session-picker truncation, composer history draft restore, cursor display columns, and search-result clamping.
+- TUI fixes: the settings shortcut stays inert under the model picker, session picker, and slash-command palette; reloading skills closes the skill picker when no skills remain and clamps its selection; approval queue ordering, stale error toasts, model-picker clamping, session-picker truncation, composer history draft restore, cursor display columns, and search-result clamping.
 
 ### Documentation, release, and CI
 
 - Every guide under `docs/` linked from the README index, with `tipple docs check` keeping commands, reference docs, and links in sync.
 - `docs/whats-new.md` summarizes the first beta release for release notes.
 - Release workflow builds Linux (x86_64/aarch64), macOS (aarch64/x86_64), and Windows x86_64 archives with checksums and `SHA256SUMS`; `install.sh` verifies and installs them.
-- Self-updater with staged `--apply-update`/`--verify-update`, checksum verification, atomic swap, rollback on failed child, Windows replacement path, and 128 MiB download cap.
+- Self-updater with staged `--apply-update`/`--verify-update`, checksum verification, atomic swap, rollback on failed child, startup recovery for a leftover `<binary>.backup`, Windows replacement path, and 128 MiB download cap.
 - CI: fmt, clippy, tests, docs reference drift, core panic hardening, release/install/checksum fixtures, compatibility matrix, docs site artifact, informative performance budgets, and scheduled flake-hunt/soak workflows.
 - Hardening and bounds: bounded web request headers, DAP framing, archive extraction, crash log tails, tool output spool, and explicit allowlist for `scripts/check-core-panics.py` crates.
 - Performance baseline runner with checked-in `perf/budgets.json`, `tipple perf sample` perf/timing wrappers, and faster prompt-injection scanning.
