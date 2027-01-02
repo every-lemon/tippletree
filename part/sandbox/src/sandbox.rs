@@ -458,6 +458,7 @@ impl Sandbox {
             | "docs_lookup"
             | "http_request"
             | "sql"
+            | "db_query"
             | "preview"
             | "package_add"
             | "package_remove"
@@ -1375,6 +1376,7 @@ mod tests {
             "issue_triage",
             "http_request",
             "sql",
+            "db_query",
             "preview",
         ] {
             assert_eq!(sandbox.resolve(tool, &json!({})), Decision::Deny, "{tool}");

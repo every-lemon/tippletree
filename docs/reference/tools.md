@@ -15,6 +15,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `code_search` | from config | Search the workspace's tree-sitter symbol index: ranked matches across symbols, file paths, and content lines, rebuilt incrementally |
 | `coverage` | allow | Run the project coverage tool (cargo llvm-cov, pytest-cov, go cover, jest coverage, or a configured command) and summarise line coverage |
 | `csv` | from config | Analyze a CSV file: column summaries with types and numeric stats, preview rows, or filter, sort, and project rows |
+| `db_query` | from config | Run a read-only SQL query against a SQLite or PostgreSQL database: a [databases.<name>] connection from config.toml, a SQLite file path, or a postgres:// URL; writes are refused and calls follow the configured tool policy |
 | `debug_breakpoint` | allow | Set, clear, or list breakpoints in the active debug session |
 | `debug_inspect` | allow | Inspect a debug session: stack frames, local variables, evaluate an expression, or manage watches |
 | `debug_launch` | from config | Launch a debug session (LLDB for Rust/C/C++, debugpy for Python, js-debug for Node) and return the session id |
