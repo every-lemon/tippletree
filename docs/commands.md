@@ -2717,7 +2717,7 @@ List and run tree-sitter migration recipes that rewrite AST nodes instead of
 raw text. `tipple codemod run` prints a unified diff per changed file by
 default and only writes files when `--apply` is passed. Built-in recipes are
 `rename-identifier` (Rust, Python, TypeScript, Go), `rename-macro` (Rust
-macro invocations), and `rename-method` (method calls in all four languages).
+macro invocations), and `rename-method` (methods and their call sites in all four languages).
 Overlapping targets or unknown placeholders fail without writing anything.
 
 ```sh
