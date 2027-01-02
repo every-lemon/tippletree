@@ -590,7 +590,7 @@ impl SessionStore {
         };
         let mut state = parse_state(id, &contents)?;
         if state.schema_version < SESSION_SCHEMA_VERSION {
-            let _lock = lock_session(&path)?;
+            let _lock = lock_session(&path).ok();
             let fresh = fs::read_to_string(&path).unwrap_or_else(|_| contents.clone());
             let migrated = migrate_contents(&fresh);
             if replace_contents(&path, &migrated).is_ok() {
