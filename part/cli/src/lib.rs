@@ -963,6 +963,13 @@ pub enum SessionsAction {
         )]
         at_turn: Option<usize>,
         #[arg(
+            long,
+            value_name = "N",
+            conflicts_with = "at_turn",
+            help = "Fork after this message index, counted from 1"
+        )]
+        at_message: Option<usize>,
+        #[arg(
             long = "name",
             alias = "label",
             value_name = "LABEL",
@@ -6879,8 +6886,17 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     Err(err) => sessions_error(err),
                 };
             }
-            SessionsAction::Fork { id, at_turn, name } => {
-                match store.fork_session(&id, at_turn, name.as_deref()) {
+            SessionsAction::Fork {
+                id,
+                at_turn,
+                at_message,
+                name,
+            } => {
+                let forked = match at_message {
+                    Some(index) => store.fork_session_at_message(&id, index, name.as_deref()),
+                    None => store.fork_session(&id, at_turn, name.as_deref()),
+                };
+                match forked {
                     Ok(fork) => Output::ok(format!(
                         "forked session {id} -> {} ({}, turn {}, {} message{})\n",
                         fork.session.id(),
@@ -12025,6 +12041,50 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn sessions_fork_accepts_an_at_message_index() {
+        match Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "fork",
+            "abc",
+            "--at-message",
+            "5",
+            "--name",
+            "mid",
+        ])
+        .expect("parse fork")
+        .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Fork {
+                    id,
+                    at_turn,
+                    at_message,
+                    name,
+                }) => {
+                    assert_eq!(id, "abc");
+                    assert_eq!(at_turn, None);
+                    assert_eq!(at_message, Some(5));
+                    assert_eq!(name.as_deref(), Some("mid"));
+                }
+                _ => panic!("expected fork"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        assert!(Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "fork",
+            "abc",
+            "--at-turn",
+            "1",
+            "--at-message",
+            "2",
+        ])
+        .is_err());
+    }
+
     fn sessions_diff_subcommand_parses_and_formats() {
         match Cli::try_parse_from([
             "tipple",
