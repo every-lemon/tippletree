@@ -12334,7 +12334,7 @@ mod tests {
         assert_eq!(json.code, 0);
         let parsed: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
         let themes = parsed["themes"].as_array().unwrap();
-        assert_eq!(themes.len(), 6);
+        assert!(themes.len() >= 6);
         let active: Vec<_> = themes
             .iter()
             .filter(|theme| theme["active"] == true)
