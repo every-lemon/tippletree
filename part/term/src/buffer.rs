@@ -26,6 +26,9 @@ impl Attrs {
 
 pub fn char_width(ch: char) -> usize {
     let code = ch as u32;
+    if code < 0x80 {
+        return usize::from(code >= 0x20 && code != 0x7f);
+    }
     if ch.is_control()
         || (0x0300..=0x036f).contains(&code)
         || (0x0483..=0x0489).contains(&code)
@@ -398,6 +401,13 @@ mod tests {
         assert_eq!(width, 2);
         let accent: usize = "e\u{0301}".chars().map(char_width).sum();
         assert_eq!(accent, 1);
+        assert_eq!(char_width('\u{0}'), 0);
+        assert_eq!(char_width('\u{1f}'), 0);
+        assert_eq!(char_width('\u{7f}'), 0);
+        assert_eq!(char_width(' '), 1);
+        assert_eq!(char_width('A'), 1);
+        assert_eq!(char_width('~'), 1);
+        assert_eq!(char_width('\u{80}'), 1);
     }
 
     #[test]
