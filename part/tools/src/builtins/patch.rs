@@ -54,7 +54,7 @@ fn count_changes(file: &PatchFile) -> (usize, usize) {
 }
 
 fn read_existing(path: &Path) -> Result<Option<String>, String> {
-    match fs::read_to_string(path) {
+    match tipple_sandbox::read_to_string_no_follow(path) {
         Ok(content) => Ok(Some(content)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.to_string()),
@@ -505,6 +505,22 @@ impl Tool for PatchTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn read_existing_refuses_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("tipple-patch-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.txt");
+        fs::write(&target, "content").unwrap();
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = read_existing(&link).unwrap_err();
+        assert!(err.contains("Too many levels of symbolic links"), "{err}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "content");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

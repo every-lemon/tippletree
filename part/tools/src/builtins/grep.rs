@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use glob::Pattern;
@@ -111,7 +110,7 @@ impl Tool for GrepTool {
                     continue;
                 }
             }
-            let bytes = match fs::read(&full_path) {
+            let bytes = match tipple_sandbox::read_file_no_follow(&full_path) {
                 Ok(bytes) => bytes,
                 Err(_) => continue,
             };
