@@ -11072,7 +11072,7 @@ mod tests {
     #[test]
     fn doctor_command_runs_and_reports() {
         let output = run(["tipple", "doctor"]);
-        assert!(output.stdout.contains("tippletree doctor"));
+        assert!(output.stdout.contains("tipple doctor"));
         assert!(output.stdout.contains("state dir"));
         assert!(output.code == 0 || output.code == 1);
     }
