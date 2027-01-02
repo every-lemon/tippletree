@@ -426,7 +426,7 @@ pub fn write_crash_report(
         path = dir.join(format!("crash-{stamp}-{}.log", std::process::id()));
     }
     let mut report = String::new();
-    report.push_str("TippleTree crash report\n");
+    report.push_str("Tipple crash report\n");
     report.push_str(&format!("version: {}\n", tipple_core::version_string()));
     report.push_str(&format!("platform: {}\n", platform_label()));
     report.push_str(&format!("time: {}\n", format_timestamp(SystemTime::now())));
@@ -687,7 +687,7 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .starts_with("crash-"));
-        assert!(report.contains("TippleTree crash report"));
+        assert!(report.contains("Tipple crash report"));
         assert!(report.contains("version: tippletree"));
         assert!(report.contains(&format!("platform: {}", platform_label())));
         assert!(report.contains("location: src/main.rs:10:5"));

@@ -36,11 +36,11 @@ pub fn notify_command(args: NotifyArgs) -> Output {
         .title
         .clone()
         .filter(|title| !title.trim().is_empty())
-        .unwrap_or_else(|| "TippleTree".to_string());
+        .unwrap_or_else(|| "Tipple".to_string());
     let body = args.message.join(" ");
     let body = body.trim().to_string();
     let body = if body.is_empty() {
-        "TippleTree".to_string()
+        "Tipple".to_string()
     } else {
         body
     };
@@ -98,8 +98,8 @@ mod tests {
 
     #[test]
     fn interactive_notification_uses_osc_777_and_bell() {
-        let text = format_notification("TippleTree", "done; now", true, true);
-        assert_eq!(text, "\x07\x1b]777;notify;TippleTree;done  now\x07");
+        let text = format_notification("Tipple", "done; now", true, true);
+        assert_eq!(text, "\x07\x1b]777;notify;Tipple;done  now\x07");
     }
 
     #[test]
@@ -111,8 +111,8 @@ mod tests {
     #[test]
     fn non_interactive_notification_prints_plain_text() {
         assert_eq!(
-            format_notification("TippleTree", "all done", false, true),
-            "TippleTree: all done\n"
+            format_notification("Tipple", "all done", false, true),
+            "Tipple: all done\n"
         );
     }
 
