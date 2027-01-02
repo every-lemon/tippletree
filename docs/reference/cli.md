@@ -144,6 +144,20 @@ List available models
 | `--roles` | Show the configured model role table |  |
 | `--routes` | Show resolved model routes with the reason each was chosen |  |
 
+## `tipple provider`
+
+Probe provider health: latency, model list, and quota
+
+### `tipple provider status`
+
+Probe each configured provider for latency, model list, and quota
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<PROVIDER>` | Only probe this provider |  |
+| `--json` | Print the probe result as JSON |  |
+| `--timeout-ms <TIMEOUT_MS>` | Give up on a provider that does not answer within this many milliseconds | `10000` |
+
 ## `tipple auth`
 
 Manage provider authentication

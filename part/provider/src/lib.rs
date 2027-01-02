@@ -50,7 +50,7 @@ pub use retry::{RetryPolicy, RetryingProvider};
 pub use sigv4::{sign_headers, AwsCredentials};
 pub use sse::{SseEvent, SseParser};
 pub use types::{
-    ChatRequest, Content, Message, ModelInfo, ProviderError, ProviderWaitNotice, Role, StopReason,
-    StreamEvent, TokenUsage, ToolDef,
+    ChatRequest, Content, Message, ModelInfo, ProviderError, ProviderProbe, ProviderQuota,
+    ProviderWaitNotice, Role, StopReason, StreamEvent, TokenUsage, ToolDef,
 };
 pub use vertex::{service_account_jwt, VertexProvider};

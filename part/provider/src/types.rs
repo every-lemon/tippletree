@@ -214,6 +214,52 @@ impl ModelInfo {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderQuota {
+    pub requests_limit: Option<u64>,
+    pub requests_remaining: Option<u64>,
+    pub tokens_limit: Option<u64>,
+    pub tokens_remaining: Option<u64>,
+}
+
+impl ProviderQuota {
+    pub fn is_empty(&self) -> bool {
+        self.requests_limit.is_none()
+            && self.requests_remaining.is_none()
+            && self.tokens_limit.is_none()
+            && self.tokens_remaining.is_none()
+    }
+
+    pub fn summary(&self) -> String {
+        fn pair(label: &str, remaining: Option<u64>, limit: Option<u64>) -> Option<String> {
+            if remaining.is_none() && limit.is_none() {
+                return None;
+            }
+            let show = |value: Option<u64>| {
+                value
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "?".to_string())
+            };
+            Some(format!("{label} {}/{}", show(remaining), show(limit)))
+        }
+
+        [
+            pair("requests", self.requests_remaining, self.requests_limit),
+            pair("tokens", self.tokens_remaining, self.tokens_limit),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderProbe {
+    pub models: Vec<ModelInfo>,
+    pub quota: Option<ProviderQuota>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChatRequest {
     pub model: String,

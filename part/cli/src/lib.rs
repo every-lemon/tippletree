@@ -35,6 +35,7 @@ pub mod mock_commands;
 pub mod multi_commands;
 pub mod notify;
 pub mod perf_commands;
+pub mod provider_commands;
 pub mod replay_commands;
 pub mod run;
 pub mod safeguard_commands;
@@ -2386,6 +2387,29 @@ pub struct InitArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ProviderArgs {
+    #[command(subcommand)]
+    pub action: Option<ProviderAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProviderAction {
+    #[command(about = "Probe each configured provider for latency, model list, and quota")]
+    Status {
+        #[arg(help = "Only probe this provider")]
+        provider: Option<String>,
+        #[arg(long, help = "Print the probe result as JSON")]
+        json: bool,
+        #[arg(
+            long,
+            default_value_t = crate::provider_commands::DEFAULT_TIMEOUT_MS,
+            help = "Give up on a provider that does not answer within this many milliseconds"
+        )]
+        timeout_ms: u64,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct LocalArgs {
     #[command(subcommand)]
     pub action: Option<LocalAction>,
@@ -2459,6 +2483,8 @@ pub enum Command {
     Chat(ChatArgs),
     #[command(about = "List available models")]
     Models(ModelsArgs),
+    #[command(about = "Probe provider health: latency, model list, and quota")]
+    Provider(ProviderArgs),
     #[command(about = "Manage provider authentication")]
     Auth(AuthArgs),
     #[command(about = "List, search, export, import, or prune saved sessions")]
@@ -10613,6 +10639,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Run(_)) => "run",
         Some(Command::Chat(_)) => "chat",
         Some(Command::Models(_)) => "models",
+        Some(Command::Provider(_)) => "provider",
         Some(Command::Auth(_)) => "auth",
         Some(Command::Sessions(_)) => "sessions",
         Some(Command::Pr(_)) => "pr",
@@ -10718,6 +10745,21 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Sessions(args)) => with_runtime(sessions_command(args)),
         Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),
         Some(Command::Models(args)) => models_command(args),
+        Some(Command::Provider(args)) => {
+            let (provider, json, timeout_ms) = match args.action {
+                Some(ProviderAction::Status {
+                    provider,
+                    json,
+                    timeout_ms,
+                }) => (provider, json, timeout_ms),
+                None => (None, false, provider_commands::DEFAULT_TIMEOUT_MS),
+            };
+            with_runtime(provider_commands::provider_status_command(
+                provider.as_deref(),
+                json,
+                timeout_ms,
+            ))
+        }
         Some(Command::Auth(args)) => match args.action {
             None | Some(AuthAction::Status) => auth_status_command(),
             Some(AuthAction::Set { provider, key }) => auth_set_command(&provider, key),

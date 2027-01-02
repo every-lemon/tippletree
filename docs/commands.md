@@ -1321,6 +1321,23 @@ tipple models routes
 tipple models --routes
 ```
 
+## `tipple provider status [provider]`
+
+Probe each configured provider with a model-list request and report whether it
+answered, how long it took in milliseconds, how many models it returned, and
+the remaining rate-limit quota when the provider reports it in response
+headers (`x-ratelimit-*` for OpenAI-compatible, `anthropic-ratelimit-*` for
+Anthropic). Pass a provider name to probe just that one. `--json` prints the
+same fields as JSON, and `--timeout-ms` caps how long a probe waits before
+reporting a timeout.
+
+```sh
+tipple provider status
+tipple provider status anthropic
+tipple provider status --json
+tipple provider status openai --timeout-ms 5000
+```
+
 ## `tipple auth`
 
 | Command | Meaning |
