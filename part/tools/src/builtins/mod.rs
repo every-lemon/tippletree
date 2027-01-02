@@ -54,6 +54,21 @@ use std::sync::Arc;
 use crate::registry::Tool;
 use todo::TodoList;
 
+/// Creates `parent` when it does not exist yet, naming the directory in any
+/// failure so a patch that cannot land reports where it got stuck.
+pub(crate) fn ensure_parent_dir(parent: &std::path::Path) -> Result<(), String> {
+    match std::fs::metadata(parent) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err(format!(
+            "cannot create {}: parent path is a file",
+            parent.display()
+        )),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create {}: {err}", parent.display())),
+        Err(err) => Err(format!("cannot access {}: {err}", parent.display())),
+    }
+}
+
 pub fn all_builtin_tools() -> Vec<Arc<dyn Tool>> {
     let todo_list = TodoList::new();
     all_builtin_tools_with_todo(&todo_list)

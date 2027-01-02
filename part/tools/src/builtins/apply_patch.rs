@@ -335,7 +335,7 @@ fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, Str
             content,
         } => {
             if let Some(parent) = resolved.parent() {
-                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
+                crate::builtins::ensure_parent_dir(parent).map_err(ToolError::Io)?;
             }
             tipple_sandbox::write_file_no_follow(&resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
@@ -359,7 +359,7 @@ fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, Str
             content,
         } => {
             if let Some(parent) = new_resolved.parent() {
-                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
+                crate::builtins::ensure_parent_dir(parent).map_err(ToolError::Io)?;
             }
             tipple_sandbox::write_file_no_follow(&new_resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
@@ -619,6 +619,33 @@ mod tests {
 
         let escaping_via_patch = tool.execute(json!({"patch": "not a patch"}), &ctx).await;
         assert!(escaping_via_patch.is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_missing_parent_directory_is_created_or_named() {
+        let dir = temp_dir("parent");
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+
+        let nested = "--- /dev/null\n+++ b/nested/deep/new.txt\n@@ -0,0 +1,1 @@\n+hi\n";
+        let output = tool.execute(json!({"patch": nested}), &ctx).await.unwrap();
+        assert!(!output.is_error);
+        assert_eq!(
+            fs::read_to_string(dir.join("nested/deep/new.txt")).unwrap(),
+            "hi\n"
+        );
+
+        fs::write(dir.join("blocker"), "file").unwrap();
+        let blocked = "--- /dev/null\n+++ b/blocker/new.txt\n@@ -0,0 +1,1 @@\n+hi\n";
+        let error = tool
+            .execute(json!({"patch": blocked}), &ctx)
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("cannot create"), "{message}");
+        assert!(message.contains("blocker"), "{message}");
+        assert!(message.contains("parent path is a file"), "{message}");
         let _ = fs::remove_dir_all(&dir);
     }
 

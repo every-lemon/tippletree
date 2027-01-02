@@ -321,16 +321,14 @@ fn apply_all(changes: &[FileChange], ctx: &ToolContext) -> Result<usize, String>
     for step in steps {
         let outcome = match &step.op {
             StepOp::Write(content) => {
-                if let Some(parent) = step.path.parent() {
-                    if let Err(err) = fs::create_dir_all(parent) {
-                        Err(err.to_string())
-                    } else {
-                        tipple_sandbox::write_file_no_follow(&step.path, content.as_bytes())
-                            .map_err(|err| err.to_string())
-                    }
-                } else {
-                    tipple_sandbox::write_file_no_follow(&step.path, content.as_bytes())
-                        .map_err(|err| err.to_string())
+                let ready = match step.path.parent() {
+                    Some(parent) => crate::builtins::ensure_parent_dir(parent),
+                    None => Ok(()),
+                };
+                match ready {
+                    Err(err) => Err(err),
+                    Ok(()) => tipple_sandbox::write_file_no_follow(&step.path, content.as_bytes())
+                        .map_err(|err| err.to_string()),
                 }
             }
             StepOp::Remove => match fs::remove_file(&step.path) {
@@ -565,6 +563,44 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("three.txt")).unwrap(),
             "other\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_blocked_parent_directory_is_named_in_the_error() {
+        let dir = temp_dir("parent");
+        fs::write(dir.join("blocker"), "file").unwrap();
+        let patch = "--- /dev/null\n+++ b/blocker/new.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("cannot create"),
+            "{}",
+            output.content
+        );
+        assert!(output.content.contains("blocker"), "{}", output.content);
+        assert!(
+            output.content.contains("parent path is a file"),
+            "{}",
+            output.content
+        );
+        assert!(dir.join("blocker").is_file());
+        assert!(!dir.join("blocker/new.txt").exists());
+
+        let nested = "--- /dev/null\n+++ b/nested/deep/new.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let applied = PatchTool
+            .execute(json!({"patch": nested, "apply": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!applied.is_error);
+        assert_eq!(
+            fs::read_to_string(dir.join("nested/deep/new.txt")).unwrap(),
+            "new file\n"
         );
         let _ = fs::remove_dir_all(&dir);
     }

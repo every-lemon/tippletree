@@ -60,6 +60,12 @@ the tool reports:
 patch failed: blocked.txt: Is a directory (os error 21); rolled back 1 step(s), no files changed
 ```
 
+A missing parent directory for a new file is created, as `write` and
+`git apply` do; when it cannot be created the error names the directory, for
+example `blocker/new.txt: cannot create /work/repo/blocker: parent path is a
+file; rolled back 0 step(s), no files changed`. `apply_patch` creates missing
+parents the same way and reports the same `cannot create <dir>: ...` error.
+
 Successful patches return `applied N file(s) (M step(s))` followed by the same
 review that a preview shows.
 

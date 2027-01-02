@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+`apply_patch` and `patch` now create a missing parent directory for a new file
+and, when it cannot be created, name it in the error
+(`cannot create <dir>: parent path is a file` for a file in the way, or the OS
+error), instead of surfacing a bare `File exists` or the file label alone.
+
 The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
 `documented_allowlist_guarantees_hold` test pins every documented guarantee.
