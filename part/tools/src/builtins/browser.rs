@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -348,6 +348,28 @@ fn context_switching(message: &str) -> bool {
     lower.contains("execution context was destroyed")
         || lower.contains("cannot find context")
         || lower.contains("cannot find default execution context")
+}
+
+fn write_screenshot(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("screenshot.png");
+    let tmp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        PROFILE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    if let Err(err) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.to_string());
+    }
+    std::fs::rename(&tmp, path).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        err.to_string()
+    })
 }
 
 fn js_string(value: &str) -> String {
@@ -1026,10 +1048,7 @@ impl Tool for BrowserTool {
                 let full_path = ctx
                         .check_path(target, PathMode::Write)
                         .map_err(|err| err.to_string())?;
-                if let Some(parent) = full_path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                std::fs::write(&full_path, &bytes).map_err(|err| err.to_string())?;
+                write_screenshot(&full_path, &bytes)?;
                 let mut images = Vec::new();
                 if let Ok(image) = tipple_provider::ImageContent::from_file(
                     full_path.to_string_lossy().to_string(),
@@ -1072,6 +1091,43 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn screenshot_write_is_atomic_and_leaves_no_partial_file() {
+        let dir = temp_dir("shot");
+        let target = dir.join("shot.png");
+        write_screenshot(&target, b"png-bytes").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"png-bytes");
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name != "shot.png")
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+
+        let blocked = dir.join("blocked.png");
+        std::fs::create_dir_all(&blocked).unwrap();
+        assert!(write_screenshot(&blocked, b"partial").is_err());
+        assert!(
+            blocked.is_dir(),
+            "a failed rename must not replace the existing directory"
+        );
+        let leftover_tmp: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftover_tmp.is_empty(),
+            "failed capture left temp files: {leftover_tmp:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()

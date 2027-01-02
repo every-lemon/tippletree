@@ -1403,6 +1403,7 @@ pub struct TuiState {
     pub reduced_motion: bool,
     pub prefs_dirty: bool,
     pub pane_rects: Option<PaneRects>,
+    pub terminal_size: (u16, u16),
     pub hits: Vec<Hit>,
     pub drag: Option<DragState>,
     pub overlay_since: Option<u64>,
@@ -1575,6 +1576,7 @@ impl TuiState {
             reduced_motion: false,
             prefs_dirty: false,
             pane_rects: None,
+            terminal_size: (0, 0),
             hits: Vec::new(),
             drag: None,
             overlay_since: None,
@@ -2995,7 +2997,11 @@ impl TuiState {
             .as_ref()
             .map(|picker| picker.selected)
             .unwrap_or(0);
-        selected.min(self.sessions.len())
+        if self.session_search.is_empty() {
+            selected.min(self.sessions.len())
+        } else {
+            selected.min(self.session_search_results.len().saturating_sub(1))
+        }
     }
 
     pub fn set_models(&mut self, models: Vec<ModelOption>) {
@@ -3251,7 +3257,15 @@ impl TuiState {
                 }
                 Vec::new()
             }
-            Event::Resize(_, _) => Vec::new(),
+            Event::Resize(width, height) => {
+                let width = width.max(1);
+                let height = height.max(1);
+                self.terminal_size = (width, height);
+                if self.pane_rects.is_some() {
+                    self.update_layout(Rect::new(0, 0, width, height));
+                }
+                Vec::new()
+            }
             Event::Focus(focused) => {
                 self.focused = focused;
                 if focused {
@@ -8056,6 +8070,24 @@ mod tests {
     }
 
     #[test]
+    fn resize_event_stores_size_and_relayouts_panes() {
+        let mut state = TuiState::new();
+        assert_eq!(state.terminal_size, (0, 0));
+        state.apply(Event::Resize(120, 40));
+        assert_eq!(state.terminal_size, (120, 40));
+        assert!(state.pane_rects.is_none());
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        state.apply(Event::Resize(70, 20));
+        assert_eq!(state.terminal_size, (70, 20));
+        let rects = state.pane_rects.unwrap();
+        assert_eq!(rects.status_bar.y, 19);
+        assert_eq!(rects.status_bar.height, 1);
+        assert_eq!(rects.transcript.width, 70);
+        state.apply(Event::Resize(0, 0));
+        assert_eq!(state.terminal_size, (1, 1));
+    }
+
+    #[test]
     fn mouse_click_focuses_panes_and_switches_sidebar_tabs() {
         let mut state = TuiState::new();
         state.sidebar_open = true;
@@ -9708,6 +9740,62 @@ mod tests {
         );
         assert!(state.session_picker.is_none());
         assert!(state.session_search.is_empty());
+    }
+
+    #[test]
+    fn session_picker_search_selection_uses_result_count() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: Some("Cache pass".to_string()),
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        for ch in "cache".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(Event::App(AppEvent::SessionSearchResults(vec![
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "first".to_string(),
+                last_used: 10,
+                message_index: 0,
+            },
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "second".to_string(),
+                last_used: 10,
+                message_index: 2,
+            },
+            SessionSearchEntry {
+                session_id: "def".to_string(),
+                title: None,
+                snippet: "third".to_string(),
+                last_used: 9,
+                message_index: 4,
+            },
+        ])));
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.session_picker_index(), 2);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ResumeSessionAt {
+                id: "def".to_string(),
+                message_index: 4,
+            }]
+        );
     }
 
     #[test]

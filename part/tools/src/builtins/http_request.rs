@@ -202,3 +202,148 @@ impl Tool for HttpRequestTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn invalid_message(error: ToolError) -> String {
+        match error {
+            ToolError::InvalidArgs(message) => message,
+            other => panic!("expected an invalid-arguments error, got {other}"),
+        }
+    }
+
+    #[test]
+    fn saved_request_name_ignores_blank_and_missing_values() {
+        assert_eq!(
+            saved_request_name(&json!({"request": "  list-users  "})),
+            Some("list-users".to_string())
+        );
+        assert_eq!(saved_request_name(&json!({"request": "   "})), None);
+        assert_eq!(saved_request_name(&json!({"request": 7})), None);
+        assert_eq!(saved_request_name(&json!({})), None);
+    }
+
+    #[test]
+    fn string_map_accepts_scalars_and_rejects_containers() {
+        let map = string_map(
+            Some(&json!({"Accept": "text/plain", "X-Count": 3, "X-Flag": true})),
+            "headers",
+        )
+        .expect("scalar entries are accepted");
+        assert_eq!(map.get("Accept").map(String::as_str), Some("text/plain"));
+        assert_eq!(map.get("X-Count").map(String::as_str), Some("3"));
+        assert_eq!(map.get("X-Flag").map(String::as_str), Some("true"));
+
+        assert!(string_map(None, "headers")
+            .expect("missing map is empty")
+            .is_empty());
+        assert!(string_map(Some(&Value::Null), "query")
+            .expect("null map is empty")
+            .is_empty());
+
+        let nested = string_map(Some(&json!({"X-Tags": ["a"]})), "headers");
+        assert_eq!(
+            invalid_message(nested.err().expect("nested value is refused")),
+            "headers.X-Tags must be a string"
+        );
+        let wrong_shape = string_map(Some(&json!(["a"])), "query");
+        assert_eq!(
+            invalid_message(wrong_shape.err().expect("array is refused")),
+            "query must be an object of string values"
+        );
+    }
+
+    #[test]
+    fn parse_auth_defaults_to_bearer_and_requires_a_secret() {
+        assert!(parse_auth(None).expect("no auth").is_none());
+        assert!(parse_auth(Some(&Value::Null)).expect("null auth").is_none());
+
+        let auth = parse_auth(Some(&json!({"secret": " env:API_TOKEN "})))
+            .expect("secret alone is enough")
+            .expect("auth is present");
+        assert_eq!(auth.kind, "bearer");
+        assert_eq!(auth.secret, "env:API_TOKEN");
+        assert!(auth.username.is_none());
+        assert!(auth.header.is_none());
+
+        let basic = parse_auth(Some(&json!({
+            "kind": "basic",
+            "secret": "env:PASS",
+            "username": "svc",
+            "header": "  "
+        })))
+        .expect("basic auth parses")
+        .expect("auth is present");
+        assert_eq!(basic.kind, "basic");
+        assert_eq!(basic.username.as_deref(), Some("svc"));
+        assert!(basic.header.is_none());
+
+        let missing = parse_auth(Some(&json!({"kind": "bearer"})));
+        assert_eq!(
+            invalid_message(missing.err().expect("secret is required")),
+            "auth needs a secret reference such as env:API_TOKEN"
+        );
+        let wrong_shape = parse_auth(Some(&json!("token")));
+        assert_eq!(
+            invalid_message(wrong_shape.err().expect("string auth is refused")),
+            "auth must be an object"
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_mode_refuses_before_touching_the_network() {
+        let ctx = ToolContext::new(".").with_offline(true);
+        let output = HttpRequestTool
+            .execute(json!({"url": "https://example.com/api"}), &ctx)
+            .await
+            .expect("offline refusal is a tool result");
+        assert!(output.is_error);
+        assert!(output
+            .content
+            .contains("offline mode: network access is disabled"));
+    }
+
+    #[tokio::test]
+    async fn missing_url_without_a_saved_request_is_invalid_arguments() {
+        let ctx = ToolContext::new(".");
+        let error = HttpRequestTool
+            .execute(json!({"method": "POST"}), &ctx)
+            .await
+            .expect_err("a request needs a url or a saved request name");
+        assert_eq!(
+            invalid_message(error),
+            "missing url (or a saved request name under `request`)"
+        );
+    }
+
+    #[test]
+    fn input_schema_exposes_the_documented_fields() {
+        let schema = HttpRequestTool.input_schema();
+        let properties = schema["properties"].as_object().expect("properties object");
+        for field in [
+            "request",
+            "params",
+            "method",
+            "url",
+            "query",
+            "headers",
+            "json",
+            "form",
+            "body",
+            "auth",
+            "timeout_secs",
+            "follow_redirects",
+            "max_body_bytes",
+            "format",
+        ] {
+            assert!(properties.contains_key(field), "schema is missing {field}");
+        }
+        assert!(schema["required"]
+            .as_array()
+            .expect("required array")
+            .is_empty());
+        assert_eq!(HttpRequestTool.name(), "http_request");
+    }
+}

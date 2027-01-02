@@ -1633,8 +1633,6 @@ URL (`http://127.0.0.1:<port>/?token=<token>`), sets an HttpOnly cookie, and
 rejects non-loopback `Host`/`Origin` headers and unauthenticated requests.
 See [health.md](health.md).
 
-See [health.md](health.md).
-
 ## `tipple health`
 
 Summarise repository health: test files and cases, coverage, dependency count
@@ -2410,10 +2408,6 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
-| `tipple remote status\|run\|sync\|copy` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, sync the workspace over SSH, or copy files with `scp` |
-| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
-| `tipple container status\|run` | show the repository container environment and run a command in a task container defined by `.tippletree/environment.toml` |
-| `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate

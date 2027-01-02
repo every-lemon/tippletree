@@ -74,9 +74,11 @@ config_version = 1
 `tipple config validate` checks that the file parses and that values are
 usable: provider names are known, budgets are positive finite amounts, key
 chords parse and do not conflict, permission globs are valid, the theme
-exists, and the configured editor program is on `PATH`. Problems are printed
-with their config key path (`error: general.theme: ...`), warnings do not fail
-the command, and any error makes it exit non-zero.
+exists, and the configured editor program is on `PATH`. Unknown top-level keys
+in `config.toml` are reported as warnings, so a typo such as `[tool]` instead
+of `[tools]` does not pass silently. Problems are printed with their config key
+path (`error: general.theme: ...`), warnings do not fail the command, and any
+error makes it exit non-zero.
 
 `tipple config show` prints the effective configuration as TOML with secrets
 replaced by `<redacted>`: provider API keys, the web search API key, MCP
@@ -209,8 +211,9 @@ clears the project selection (`--global` clears the default).
 `tipple config profile create <name>` snapshots the current effective config
 into a new profile, `list`/`show`/`delete` manage profiles, and
 `tipple config profile set <name> <key> <value>` validates and sets a scalar
-key inside a profile. A missing, invalid, or misnamed profile fails with the
-profile path and the list of available profiles.
+key inside a profile. Deleting a profile also clears project and global
+selections that still reference it. A missing, invalid, or misnamed profile
+fails with the profile path and the list of available profiles.
 
 ### Hot reload
 

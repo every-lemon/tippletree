@@ -183,7 +183,7 @@ fn session_formats_cli_exports_and_imports_openai_and_anthropic() {
             "bogus",
         ],
     );
-    assert_eq!(bad_format.status.code(), Some(1));
+    assert_eq!(bad_format.status.code(), Some(2));
     assert!(
         stderr(&bad_format).contains("unknown format"),
         "{}",
