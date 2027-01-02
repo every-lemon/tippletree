@@ -79,7 +79,7 @@ fn panic_hook_writes_report_and_prints_note() {
     assert!(stderr.contains("crash report written to"));
     let report = fs::read_to_string(crash_path).unwrap();
     assert!(report.contains("Tipple crash report"));
-    assert!(report.contains("version: tippletree"));
+    assert!(report.contains("version: tipple"));
     assert!(report.contains("platform:"));
     assert!(report.contains("location:"));
     assert!(report.contains("message: simulated crash for diagnostics"));

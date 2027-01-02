@@ -922,6 +922,7 @@ impl SessionStore {
         let path = self.session_path(id);
         match fs::remove_file(&path) {
             Ok(()) => {
+                let _ = fs::remove_file(lock_path(&path));
                 self.drop_index_session(id);
                 Ok(())
             }
@@ -1517,6 +1518,10 @@ impl Drop for SessionLock {
     }
 }
 
+fn lock_path(path: &Path) -> PathBuf {
+    path.with_extension("jsonl.lock")
+}
+
 fn lock_session(path: &Path) -> Result<SessionLock, SessionError> {
     if HELD_SESSION_LOCKS.with(|held| held.borrow().contains(path)) {
         return Ok(SessionLock {
@@ -1524,15 +1529,15 @@ fn lock_session(path: &Path) -> Result<SessionLock, SessionError> {
             file: None,
         });
     }
-    let lock_path = path.with_extension("jsonl.lock");
-    if let Some(parent) = lock_path.parent() {
+    let lock_file_path = lock_path(path);
+    if let Some(parent) = lock_file_path.parent() {
         fs::create_dir_all(parent).map_err(|err| SessionError::Io(err.to_string()))?;
     }
     let file = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
-        .open(&lock_path)
+        .open(&lock_file_path)
         .map_err(|err| SessionError::Io(err.to_string()))?;
     file.lock()
         .map_err(|err| SessionError::Io(err.to_string()))?;
@@ -3444,5 +3449,19 @@ mod fork_tests {
         assert_eq!(state.bookmarks.len(), 1);
         assert_eq!(state.bookmarks[0].message_index, 0);
         assert_eq!(state.bookmarks[0].label, "first");
+    }
+
+    #[test]
+    fn delete_removes_the_session_lock_file() {
+        let dir = TestDir::new("delete-lock");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/project", "model-x").unwrap();
+        session.append_message(&Message::user("hello")).unwrap();
+        let path = store.session_path(session.id());
+        let lock = lock_path(&path);
+        assert!(lock.exists());
+        store.delete(session.id()).unwrap();
+        assert!(!path.exists());
+        assert!(!lock.exists());
     }
 }

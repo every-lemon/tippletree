@@ -237,7 +237,7 @@ impl ResponsesDecoder {
             .to_string();
         let arguments = item.get("arguments").and_then(Value::as_str).unwrap_or("");
         let entry = self.tools.entry(key.to_string()).or_default();
-        if entry.id.is_empty() {
+        if !call_id.is_empty() && (entry.id.is_empty() || entry.id.as_str() == key) {
             entry.id = call_id;
         }
         if !name.is_empty() {
@@ -608,6 +608,44 @@ mod tests {
             StreamEvent::Done {
                 stop_reason: StopReason::ToolUse
             }
+        ));
+    }
+
+    #[test]
+    fn tool_call_deltas_before_item_added_keep_call_id() {
+        let mut decoder = ResponsesDecoder::new();
+        let events = collect(
+            &mut decoder,
+            &[
+                r#"{"type":"response.function_call_arguments.delta","item_id":"item_1","delta":"{\"cmd\":"}"#,
+                r#"{"type":"response.function_call_arguments.delta","item_id":"item_1","delta":"\"ls\"}"}"#,
+                r#"{"type":"response.output_item.done","item":{"type":"function_call","id":"item_1","call_id":"call_1","name":"shell","arguments":"{\"cmd\":\"ls\"}"}}"#,
+            ],
+        );
+        let mut events: Vec<StreamEvent> = events.into_iter().map(Result::unwrap).collect();
+        events.extend(decoder.finish().into_iter().map(Result::unwrap));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallStart { id, .. } if id == "call_1")));
+        let done = events
+            .iter()
+            .find_map(|event| match event {
+                StreamEvent::ToolCallDone {
+                    id,
+                    name,
+                    arguments,
+                } => Some((id, name, arguments)),
+                _ => None,
+            })
+            .expect("tool call done");
+        assert_eq!(done.0, "call_1");
+        assert_eq!(done.1, "shell");
+        assert_eq!(done.2, &json!({"cmd": "ls"}));
+        assert!(matches!(
+            events.last(),
+            Some(StreamEvent::Done {
+                stop_reason: StopReason::ToolUse
+            })
         ));
     }
 

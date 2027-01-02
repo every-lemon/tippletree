@@ -313,10 +313,21 @@ fn ensure_branch(repo: &Path, branch: &str, base: Option<&str>) -> Result<(), St
         .output()
         .map(|out| out.status.success())
         .unwrap_or(false);
+    let remote = Command::new("git")
+        .current_dir(repo)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/remotes/origin/{branch}"))
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
     let mut command = Command::new("git");
     command.current_dir(repo);
     if exists {
         command.args(["checkout", branch]);
+    } else if remote {
+        command
+            .args(["checkout", "-b", branch, "--track"])
+            .arg(format!("origin/{branch}"));
     } else {
         command.args(["checkout", "-b", branch]);
         if let Some(base) = base.filter(|value| !value.trim().is_empty()) {
@@ -792,6 +803,48 @@ mod tests {
             Some("feature/web")
         );
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn ensure_branch_tracks_an_existing_remote_branch() {
+        let root = temp_dir("ensure-remote");
+        let origin = root.join("origin.git");
+        std::fs::create_dir_all(&origin).unwrap();
+        git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        let seed = root.join("seed");
+        std::fs::create_dir_all(&seed).unwrap();
+        git_in(&seed, &["init", "-q", "-b", "main"]);
+        git_in(&seed, &["config", "user.email", "test@example.com"]);
+        git_in(&seed, &["config", "user.name", "Test"]);
+        git_in(&seed, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(seed.join("README.md"), "fixture\n").unwrap();
+        git_in(&seed, &["add", "-A"]);
+        git_in(&seed, &["commit", "-q", "-m", "Added for fixture"]);
+        git_in(
+            &seed,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        git_in(&seed, &["push", "-q", "origin", "main"]);
+        git_in(&seed, &["checkout", "-q", "-b", "feature/retry"]);
+        std::fs::write(seed.join("branch.txt"), "remote work\n").unwrap();
+        git_in(&seed, &["add", "-A"]);
+        git_in(&seed, &["commit", "-q", "-m", "Added for branch"]);
+        git_in(&seed, &["push", "-q", "origin", "feature/retry"]);
+        let clone = root.join("clone");
+        let cloned = Command::new("git")
+            .args(["clone", "-q"])
+            .arg(&origin)
+            .arg(&clone)
+            .output()
+            .unwrap();
+        assert!(cloned.status.success());
+        ensure_branch(&clone, "feature/retry", Some("main")).unwrap();
+        assert_eq!(
+            tipple_config::current_git_branch(&clone).as_deref(),
+            Some("feature/retry")
+        );
+        assert!(clone.join("branch.txt").is_file());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
