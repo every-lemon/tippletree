@@ -873,6 +873,8 @@ mod tests {
         assert!(PAGE.contains("Active tasks"));
         assert!(PAGE.contains("Recent activity"));
         assert!(PAGE.contains("Sessions"));
+        assert!(PAGE.contains("id=\"spend-window\""));
+        assert!(PAGE.contains("/api/stats?days="));
         assert!(!PAGE.contains("http://"));
         assert!(!PAGE.contains("https://"));
     }
