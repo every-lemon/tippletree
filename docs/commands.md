@@ -933,7 +933,7 @@ requested version is not greater than the current one.
 | `tipple release --repo-url <url>` | base URL for PR and compare links |
 | `tipple release --notes-file <path>` | write the release notes to a file |
 | `tipple release --apply` | bump, update the changelog, commit, and tag |
-| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying |
+| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying (`--no-commit` needs `--no-tag`, since a tag cannot point at an uncommitted release) |
 | `tipple release --allow-dirty` | apply even with uncommitted changes |
 | `tipple release --json` | emit the plan or outcome as JSON |
 
@@ -1527,7 +1527,9 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 
 Import a session previously exported as JSON (`--format json`) or a message
 file in OpenAI or Anthropic format. `auto` (the default) detects the format
-from the JSON shape: a top-level `system`, `max_tokens`, or
+from the JSON shape: a top-level `version` with `exported_at` and `messages` is
+a native Tipple export and is restored in full (cwd, model, title, usage, and
+cost); otherwise a top-level `system`, `max_tokens`, or
 `tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
 `tool_calls` mean OpenAI. Thinking blocks round-trip in the Anthropic format
 with their `signature`; `error: `-prefixed tool results round-trip in the
@@ -2378,9 +2380,11 @@ tipple bisect --test "cargo test" --good HEAD~10
 
 ## `tipple doctor`
 
-Diagnose config, providers, state directory, sandbox, configured budget caps,
-update reachability, and terminal support. Exits non-zero when a required
-check fails.
+Diagnose config, providers, state directory, sessions and log directories,
+sandbox, configured budget caps, update reachability, and terminal support.
+The state, sessions, and log directories are each probe-written and reported
+as writable or not writable; any unwritable directory fails the check and the
+command exits non-zero.
 
 ## `tipple config`
 
@@ -2776,7 +2780,12 @@ OSC 777 notification sequence followed by a bell to stdout when stdout is a
 terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
 notification title (default `TippleTree`), `--no-bell` skips the bell, and
 `TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
-`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set.
+`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set; the title and body
+travel through the environment rather than the shell line, so a message with
+quotes, `;`, or `$(...)` is delivered verbatim. A notify command that exits
+non-zero is reported on stderr (`tipple notify: notify command ... exited with
+N`) and makes `tipple notify` exit 1, while the automatic notifications from
+the TUI and `jobs watch` stay silent.
 
 ```sh
 tipple notify "build finished"

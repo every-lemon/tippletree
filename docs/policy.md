@@ -238,6 +238,10 @@ same order: the strongest layer that sets them wins, and your own `config.toml`
 wins over both when you actually set the value there (a non-default preset, an
 enabled allowlist mode, or a non-empty `shell_allowlist`). A `[policy]` table
 that leaves them at their defaults never overrides the org or project layer.
+The list-valued `shell_allowlist` follows the same rule: a stronger layer
+replaces the weaker list as a whole rather than appending to it, and a layer
+that omits the setting leaves the weaker value in place.
+
 When a project `.tippletree/policy.toml` sets `preset`, `tipple config set
 policy.preset <value>` updates that project document instead of the user
 config, since a default-valued user preset cannot override the project layer.

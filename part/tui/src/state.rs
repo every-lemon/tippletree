@@ -740,6 +740,15 @@ impl SessionTab {
                     _ => message.parts.push(Part::Reasoning(text)),
                 }
             }
+            AppEvent::StreamReset => {
+                if let Some(message) = self.messages.last_mut() {
+                    if message.role == Role::Assistant && message.streaming {
+                        message
+                            .parts
+                            .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                    }
+                }
+            }
             AppEvent::ToolCallStarted { name, summary } => {
                 let message = self.current_message();
                 message.parts.push(Part::Tool(ToolCall {
@@ -1032,6 +1041,7 @@ pub enum AppEvent {
     MessageStarted(Role),
     Delta(String),
     ReasoningDelta(String),
+    StreamReset,
     ToolCallStarted {
         name: String,
         summary: String,
@@ -3314,6 +3324,15 @@ impl TuiState {
                 self.status = Status::Streaming;
                 self.scroll_from_bottom = 0;
             }
+            AppEvent::StreamReset => {
+                if let Some(message) = self.messages.last_mut() {
+                    if message.role == Role::Assistant && message.streaming {
+                        message
+                            .parts
+                            .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                    }
+                }
+            }
             AppEvent::ToolCallStarted { name, summary } => {
                 let started_ms = self.elapsed_ms;
                 let detected = crate::fileopen::detect_in_tool(
@@ -3400,6 +3419,7 @@ impl TuiState {
             }
             AppEvent::DiffUpdated(lines) => {
                 self.diff = lines;
+                self.sidebar_scroll = 0;
             }
             AppEvent::MessageCompleted => {
                 let was_streaming = self.status == Status::Streaming;
@@ -7443,6 +7463,24 @@ mod tests {
     }
 
     #[test]
+    fn stream_reset_drops_partial_assistant_text_and_reasoning() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::ReasoningDelta("thinking".to_string()));
+        state.apply_app(AppEvent::Delta("partial answer".to_string()));
+        state.apply_app(AppEvent::StreamReset);
+        let message = state.messages.last().expect("assistant message kept");
+        assert!(
+            message.parts.is_empty(),
+            "partial parts cleared: {:?}",
+            message.parts
+        );
+        state.apply_app(AppEvent::Delta("complete".to_string()));
+        let message = state.messages.last().expect("assistant message kept");
+        assert_eq!(message.parts, vec![Part::Text("complete".to_string())]);
+    }
+
+    #[test]
     fn esc_clears_input_then_interrupts_then_quits() {
         let mut state = TuiState::new();
         typed(&mut state, "draft");
@@ -8170,6 +8208,17 @@ mod tests {
         ));
         assert_eq!(state.sidebar_scroll, 3);
         assert_eq!(state.scroll_from_bottom, 3);
+    }
+
+    #[test]
+    fn refreshed_diff_resets_sidebar_scroll() {
+        let mut state = TuiState::new();
+        state.sidebar_scroll = 18;
+        state.apply(Event::App(AppEvent::DiffUpdated(vec![DiffLine {
+            kind: '+',
+            text: "first".to_string(),
+        }])));
+        assert_eq!(state.sidebar_scroll, 0);
     }
 
     #[test]

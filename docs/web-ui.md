@@ -38,7 +38,9 @@ transport for editors and IDEs.
 
 - **Sessions** — list saved sessions, resume one, or start a new session.
 - **Transcript** — streams `message/delta`, `reasoning/delta`, tool rows,
-  usage updates, and turn completion/completion errors over SSE. Tool output
+  usage updates, and turn completion/completion errors over SSE. A
+  `message/reset` drops the partial text of an attempt that failed mid-stream
+  before the retry is streamed. Tool output
   is collapsible and rendered with `textContent`, never `innerHTML`.
 - **Composer** — Enter sends, Shift+Enter inserts a newline, and image
   attachments are sent as base64 data to the existing `session/prompt`
@@ -132,6 +134,13 @@ On `Ctrl-C` (or when the `WebHandle` shuts down), the server stops accepting
 connections and cancels all headless work: queued tasks are marked `canceled`,
 a running task receives `session/cancel`, and shutdown waits briefly for the
 turn to stop before forcing any remaining running task to `canceled`.
+
+Pending tasks are journaled to `<state dir>/headless-tasks.json` while `queued`
+or `running`. If the server stops before they finish (for example a crash or
+`SIGKILL`), the next startup loads that journal, marks each interrupted task
+`failed` with "server restarted before the task finished", logs how many were
+recovered, and clears the journal. Completed, failed, and canceled tasks are
+not persisted across restarts.
 
 ## Approval forwarding to a phone
 
