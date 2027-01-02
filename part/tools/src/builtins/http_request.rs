@@ -38,15 +38,35 @@ fn apply_runtime_overrides(spec: &mut HttpRequestSpec, input: &Value) -> Result<
     for (name, value) in string_map(input.get("query"), "query")? {
         spec.query.insert(name, value);
     }
-    if let Some(body) = input.get("body").and_then(Value::as_str) {
+    let body = input.get("body").and_then(Value::as_str);
+    let json = input.get("json").filter(|value| !value.is_null());
+    let form = string_map(input.get("form"), "form")?;
+    let runtime_kinds = [body.is_some(), json.is_some(), !form.is_empty()]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
+    if let Some(body) = body {
         spec.body = Some(body.to_string());
     }
-    if let Some(json) = input.get("json").filter(|value| !value.is_null()) {
+    if let Some(json) = json {
         spec.json = Some(json.clone());
     }
-    let form = string_map(input.get("form"), "form")?;
     if !form.is_empty() {
         spec.form = form;
+    }
+    if runtime_kinds == 1 {
+        if body.is_some() {
+            spec.json = None;
+            spec.form.clear();
+        }
+        if json.is_some() {
+            spec.body = None;
+            spec.form.clear();
+        }
+        if !spec.form.is_empty() {
+            spec.body = None;
+            spec.json = None;
+        }
     }
     if let Some(auth) = parse_auth(input.get("auth"))? {
         spec.auth = Some(auth);
@@ -428,6 +448,44 @@ mod tests {
         apply_runtime_overrides(&mut spec, &json!({"params": {"id": "7"}}))
             .expect("nothing to override");
         assert_eq!(spec, before);
+    }
+
+    #[test]
+    fn runtime_body_overrides_replace_the_saved_body_kind() {
+        let mut spec = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: "https://api.example.test/users".to_string(),
+            json: Some(json!({"saved": true})),
+            ..HttpRequestSpec::default()
+        };
+        apply_runtime_overrides(&mut spec, &json!({"body": "raw text"}))
+            .expect("body override applies");
+        assert_eq!(spec.body.as_deref(), Some("raw text"));
+        assert!(spec.json.is_none());
+        assert!(spec.form.is_empty());
+
+        let mut spec = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: "https://api.example.test/users".to_string(),
+            body: Some("saved text".to_string()),
+            ..HttpRequestSpec::default()
+        };
+        apply_runtime_overrides(&mut spec, &json!({"json": {"fresh": 1}}))
+            .expect("json override applies");
+        assert_eq!(spec.json, Some(json!({"fresh": 1})));
+        assert!(spec.body.is_none());
+
+        let mut spec = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: "https://api.example.test/users".to_string(),
+            json: Some(json!({"saved": true})),
+            ..HttpRequestSpec::default()
+        };
+        apply_runtime_overrides(&mut spec, &json!({"form": {"field": "value"}}))
+            .expect("form override applies");
+        assert_eq!(spec.form.get("field").map(String::as_str), Some("value"));
+        assert!(spec.json.is_none());
+        assert!(spec.body.is_none());
     }
 
     #[test]
