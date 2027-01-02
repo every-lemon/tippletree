@@ -4,6 +4,9 @@
 
 First release of TippleTree, a terminal coding agent.
 
+Shell allowlist mode now asks for commands that use variable expansion
+(`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
+the entries matched, and it looks through `busybox` applet prefixes.
 `tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
 sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 `[REDACTED]`, matching what the bundle's own README promises.
