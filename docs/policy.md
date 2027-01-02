@@ -233,5 +233,8 @@ layer's rule with the same identity, and rules that appear in only one layer
 are simply added, so an org rule cannot be silently widened by a project rule
 and a user rule can tighten or relax what the org set. Scalar settings
 (`preset`, `shell_allowlist_mode`, `shell_allowlist`) take the strongest layer
-that sets them. Within the merged set the evaluation order is unchanged:
-`deny` over `ask` over `allow`.
+that sets them. The list-valued `shell_allowlist` follows the same rule: a
+stronger layer replaces the weaker list as a whole rather than appending to
+it, and a layer that omits the setting leaves the weaker value in place.
+Within the merged set the evaluation order is unchanged: `deny` over `ask`
+over `allow`.

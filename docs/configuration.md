@@ -185,7 +185,7 @@ See [secrets.md](secrets.md) for the lookup order and CLI setup.
 Profiles are named config overlays stored as `profiles/<name>.toml` under the
 config directory. Each file uses the same schema as `config.toml` and is
 deep-merged onto the base config, so a profile only needs the keys it
-overrides:
+overrides. Tables merge key by key, while arrays are replaced as a whole:
 
 ```toml
 # ~/.config/tippletree/profiles/work.toml
