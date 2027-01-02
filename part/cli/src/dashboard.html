@@ -234,21 +234,40 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
       body.appendChild(tr);
     }
   }
+  var tasksSocket = null;
+  function tasksStreaming() {
+    return tasksSocket !== null && tasksSocket.readyState === 1;
+  }
+  function connectTasks() {
+    if (!window.WebSocket) return;
+    var scheme = location.protocol === "https:" ? "wss://" : "ws://";
+    var socket = new WebSocket(scheme + location.host + "/ws/tasks");
+    tasksSocket = socket;
+    socket.onmessage = function (event) {
+      try { renderTasks(JSON.parse(event.data)); } catch (error) {}
+    };
+    socket.onclose = function () {
+      if (tasksSocket === socket) tasksSocket = null;
+      window.setTimeout(connectTasks, 5000);
+    };
+  }
   async function load() {
-    var response = await Promise.all([
+    var streaming = tasksStreaming();
+    var requests = [
       fetch("/api/dashboard", { credentials: "same-origin" }),
       fetch("/api/stats", { credentials: "same-origin" }),
-      fetch("/api/tasks", { credentials: "same-origin" }),
       fetch("/api/activity", { credentials: "same-origin" })
-    ]);
+    ];
+    if (!streaming) requests.push(fetch("/api/tasks", { credentials: "same-origin" }));
+    var response = await Promise.all(requests);
     if (response.some(function (item) { return !item.ok; })) {
       document.getElementById("updated").textContent = "Failed to load some data";
       return;
     }
     var dashboard = await response[0].json();
     var stats = await response[1].json();
-    var tasks = await response[2].json();
-    var activity = await response[3].json();
+    var activity = await response[2].json();
+    var tasks = streaming ? null : await response[3].json();
     var whoamiResponse = await fetch("/api/whoami", { credentials: "same-origin" });
     var whoami = whoamiResponse.ok ? await whoamiResponse.json() : {};
     document.getElementById("export").hidden = !whoami.can_act;
@@ -258,7 +277,7 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
     renderSummary(dashboard, stats);
     renderStats(stats);
     renderHealth(workspace);
-    renderTasks(tasks);
+    if (tasks) renderTasks(tasks);
     renderActivity(activity);
     renderSessions(dashboard);
   }
@@ -271,6 +290,7 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
       : "Export failed: " + (payload.error || response.status);
   });
   load().catch(function (error) { document.getElementById("updated").textContent = "Error: " + error; });
+  connectTasks();
   window.setInterval(function () { load().catch(function () {}); }, 30000);
 })();
 </script>

@@ -54,6 +54,16 @@ single-user dashboard is unchanged.
 the page appends the role to its header and hides the Export button for
 viewers.
 
+### Live task stream
+
+The page opens a WebSocket to `GET /ws/tasks` with the dashboard cookie. The
+upgrade goes through the same Host, Origin, token, and workspace-role checks
+as the JSON routes, answers `101 Switching Protocols`, and then pushes the
+`/api/tasks` snapshot (pending todos and live sessions, `?days=<n>` window
+included) whenever it changes, checked once a second. While the socket is
+open the page stops polling `/api/tasks`; if it closes, the page reconnects
+every 5 seconds and falls back to the 30-second poll meanwhile.
+
 ### Actions
 
 `POST /api/actions/report` (editor or owner) renders the current dashboard as
