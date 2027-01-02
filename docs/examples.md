@@ -54,6 +54,14 @@ See [agents.md](agents.md) for the frontmatter fields of agents and commands,
 [plugins.md](plugins.md) for skill layout, and [configuration.md](configuration.md)
 for where each folder is loaded from.
 
+## HTTP service
+
+- [examples/serve-headless.md](../examples/serve-headless.md) — a walkthrough
+  for `tipple serve --web` as a headless HTTP job service: start the server
+  with a fixed token, queue a task with `POST /tasks`, and follow it through
+  `GET /tasks/<id>` or the `/tasks/<id>/events` SSE stream. See
+  [web-ui.md](web-ui.md#headless-tasks) for the full route table.
+
 ## Global config
 
 - [examples/config.toml](../examples/config.toml) — every `config.toml`
