@@ -43,3 +43,80 @@ impl Cancellation {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn new_default_and_clones_share_state() {
+        let token = Cancellation::new();
+        assert!(!token.is_cancelled());
+        assert!(!Cancellation::default().is_cancelled());
+
+        let clone = token.clone();
+        token.cancel();
+        assert!(token.is_cancelled());
+        assert!(clone.is_cancelled());
+
+        clone.cancel();
+        assert!(token.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn canceled_waiter_returns_without_blocking() {
+        let token = Cancellation::new();
+        token.cancel();
+        tokio::time::timeout(Duration::from_millis(200), token.cancelled())
+            .await
+            .expect("already-cancelled token resolves immediately");
+    }
+
+    #[tokio::test]
+    async fn waiter_resolves_only_after_cancel() {
+        let token = Cancellation::new();
+        let waiter = {
+            let token = token.clone();
+            tokio::spawn(async move { token.cancelled().await })
+        };
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), async {
+                tokio::task::yield_now().await;
+            })
+            .await
+            .is_ok(),
+            "yield completes"
+        );
+        assert!(
+            !waiter.is_finished(),
+            "waiter must not finish before cancel"
+        );
+        token.cancel();
+        tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("waiter resolves after cancel")
+            .expect("waiter task completes");
+    }
+
+    #[tokio::test]
+    async fn cancel_is_idempotent_and_notifies_every_waiter() {
+        let token = Cancellation::new();
+        let first = {
+            let token = token.clone();
+            tokio::spawn(async move { token.cancelled().await })
+        };
+        let second = {
+            let token = token.clone();
+            tokio::spawn(async move { token.cancelled().await })
+        };
+        token.cancel();
+        token.cancel();
+        for waiter in [first, second] {
+            tokio::time::timeout(Duration::from_secs(2), waiter)
+                .await
+                .expect("waiter resolves")
+                .expect("waiter task completes");
+        }
+    }
+}
