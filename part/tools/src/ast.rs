@@ -89,15 +89,6 @@ fn parse(source: &str, language: AstLanguage, path: &Path) -> Result<tree_sitter
         .ok_or_else(|| "tree-sitter failed to parse source".to_string())
 }
 
-fn line_and_column(source: &str, byte: usize) -> (usize, usize) {
-    let byte = byte.min(source.len());
-    let before = &source[..byte];
-    let line = before.bytes().filter(|value| *value == b'\n').count() + 1;
-    let line_start = before.rfind('\n').map(|index| index + 1).unwrap_or(0);
-    let column = source[line_start..byte].chars().count() + 1;
-    (line, column)
-}
-
 pub fn query_matches(source: &str, path: &Path, query_text: &str) -> Result<Vec<AstMatch>, String> {
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
@@ -116,7 +107,7 @@ pub fn query_matches(source: &str, path: &Path, query_text: &str) -> Result<Vec<
                 .utf8_text(source.as_bytes())
                 .unwrap_or_default()
                 .to_string();
-            let (line, column) = line_and_column(source, node.start_byte());
+            let position = node.start_position();
             results.push(AstMatch {
                 capture: names
                     .get(capture.index as usize)
@@ -124,8 +115,8 @@ pub fn query_matches(source: &str, path: &Path, query_text: &str) -> Result<Vec<
                     .unwrap_or_default(),
                 kind: node.kind().to_string(),
                 text,
-                line,
-                column,
+                line: position.row + 1,
+                column: position.column + 1,
                 start_byte: node.start_byte(),
                 end_byte: node.end_byte(),
             });
@@ -311,13 +302,13 @@ pub fn replace_capture(
                 .utf8_text(source.as_bytes())
                 .unwrap_or_default()
                 .to_string();
-            let (line, column) = line_and_column(&source, node.start_byte());
+            let position = node.start_position();
             edits.push((
                 node.start_byte(),
                 node.end_byte(),
                 rendered,
-                line,
-                column,
+                position.row + 1,
+                position.column + 1,
                 old,
                 name,
             ));
@@ -410,8 +401,13 @@ pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Resu
             let node = capture.node;
             let text = node.utf8_text(source.as_bytes()).unwrap_or_default();
             if text == from {
-                let (line, column) = line_and_column(&source, node.start_byte());
-                edits.push((node.start_byte(), node.end_byte(), line, column));
+                let position = node.start_position();
+                edits.push((
+                    node.start_byte(),
+                    node.end_byte(),
+                    position.row + 1,
+                    position.column + 1,
+                ));
             }
         }
     }
