@@ -939,3 +939,4 @@ legacy records.
 - The TUI notification hook (`notify_command` / `TIPPLETREE_NOTIFY_COMMAND`) now runs on a waiter thread, so every notification no longer leaves an unreaped child behind for the rest of the session; the hook still gets the message only through `TIPPLETREE_NOTIFY_BODY`.
 - `tipple dashboard` and its HTML report now list only sessions whose working directory is inside one of the reported workspaces, so a single-repository dashboard no longer pulls in the newest sessions from unrelated repositories on the machine.
 - `tipple serve --web` throttles `POST /api/login`: after five failed attempts inside a minute the endpoint answers `429` with `Retry-After` and stops comparing tokens for 30 seconds, and a successful login clears the failure count.
+- README command table now lists `tipple crash-report` and `tipple mock`, and a test checks every top-level command is named in the README.
