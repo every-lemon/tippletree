@@ -2084,27 +2084,54 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     "  no todos yet",
                     Style::default().fg(theme.muted),
                 )));
-            }
-            for item in &state.todos {
-                let marker = if item.done { "[x]" } else { "[ ]" };
-                let style = if item.done {
-                    Style::default()
-                        .fg(theme.muted)
-                        .add_modifier(Modifier::CROSSED_OUT)
-                } else {
-                    Style::default().fg(theme.foreground)
-                };
-                for (index, chunk) in wrap_text(&item.text, width.saturating_sub(5).max(4))
-                    .into_iter()
-                    .enumerate()
-                {
-                    if index == 0 {
-                        lines.push(Line::from(Span::styled(
-                            format!(" {marker} {chunk}"),
-                            style,
-                        )));
+            } else {
+                let total = state.todos.len();
+                let done = state.todos.iter().filter(|item| item.done).count();
+                let percent = done * 100 / total;
+                let bar_width = width.saturating_sub(20).clamp(4, 10);
+                let filled = done * bar_width / total;
+                let bar = format!(
+                    "{}{}",
+                    "█".repeat(filled),
+                    "░".repeat(bar_width.saturating_sub(filled))
+                );
+                lines.push(Line::from(Span::styled(
+                    format!(" Plan {done}/{total} · {percent}% {bar}"),
+                    Style::default().fg(theme.accent),
+                )));
+                let mut active_marked = false;
+                for item in &state.todos {
+                    let (prefix, marker) = if item.done {
+                        (" ", "[x]")
+                    } else if !active_marked {
+                        active_marked = true;
+                        ("▸ ", "[ ]")
                     } else {
-                        lines.push(Line::from(Span::styled(format!("       {chunk}"), style)));
+                        (" ", "[ ]")
+                    };
+                    let style = if item.done {
+                        Style::default()
+                            .fg(theme.muted)
+                            .add_modifier(Modifier::CROSSED_OUT)
+                    } else if prefix == "▸ " {
+                        Style::default()
+                            .fg(theme.accent)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(theme.foreground)
+                    };
+                    for (index, chunk) in wrap_text(&item.text, width.saturating_sub(5).max(4))
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if index == 0 {
+                            lines.push(Line::from(Span::styled(
+                                format!("{prefix}{marker} {chunk}"),
+                                style,
+                            )));
+                        } else {
+                            lines.push(Line::from(Span::styled(format!("     {chunk}"), style)));
+                        }
                     }
                 }
             }
@@ -5480,6 +5507,32 @@ mod tests {
         assert!(text.contains("100"));
         assert!(text.contains("total tokens"));
         assert!(text.contains("120"));
+    }
+
+    #[test]
+    fn todo_panel_shows_progress_and_active_task() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.tab = SideTab::Todo;
+        state.apply(Event::App(AppEvent::TodoUpdated(vec![
+            TodoItem {
+                text: "first".to_string(),
+                done: true,
+            },
+            TodoItem {
+                text: "second".to_string(),
+                done: true,
+            },
+            TodoItem {
+                text: "third".to_string(),
+                done: false,
+            },
+        ])));
+        let text = render(&mut state, 120, 40);
+        assert!(text.contains("Plan 2/3 · 66%"), "missing progress: {text}");
+        assert!(text.contains("▸ [ ] third"), "missing active task: {text}");
+        assert!(text.contains("[x] first"));
     }
 
     #[test]
