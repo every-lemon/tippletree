@@ -2,11 +2,14 @@
 
 ## 0.0.1
 
+- A `patch` or `apply_patch` that renames onto an existing file and then fails on a later section now restores the overwritten target on rollback instead of deleting it.
 - The TUI `/git` command line now parses quoted arguments, so commit messages and file names with spaces no longer keep literal quotes or split apart.
 - Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
-- The TUI Sessions sidebar tab and session picker now explain what to do when there are no sessions yet ("type a prompt" / "your next prompt starts one") instead of showing only the empty label.
+- `tipple update` no longer picks an archive it cannot unpack: a `.tar.xz`, `.tar.bz2`, `.tar.zst`, or `.7z` asset (and its
+  `.sha256`) is skipped when choosing the download, and `extract_binary` fails with a named error instead of staging the
+  compressed file as the executable.
 - The `patch` tool now checks a delete section's hunks against the file content, so a delete diff whose removed lines do not match the file is refused as `hunk context not found` instead of deleting it.
 - `tipple safeguard log --json` now emits no plain-text message when the audit log is empty, keeping stdout as JSON lines for scripts.
 - The dashboard header now reports the full count of in-window sessions instead of the capped number of session rows shown in the table.
@@ -23,6 +26,9 @@ saving the settings no longer strips the quoting from a command such as
 - A safeguard block surfaced as a stream error from `tipple run` again exits with
   status 1: the CLI still looked for the pre-rename `TippleTree Safeguard`
   prefix while the safeguard crate now emits `Tipple Safeguard`.
+- `tipple update` gives the new binary's `--verify-update` run a 60 second
+  bound: a verification child that hangs is killed and the previous binary is
+  restored instead of the update process waiting forever.
 - `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
