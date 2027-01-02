@@ -43,7 +43,7 @@ pub fn audit_command(args: AuditLogArgs) -> Output {
         return export_entries(&report.entries, target);
     }
     if verify {
-        return verify_output(&report);
+        return verify_output(&report, json);
     }
     let entries = select_entries(report.entries, tool.as_deref(), tail);
     render_entries(&path, &entries, json, &report.problems)
@@ -82,7 +82,31 @@ fn export_entries(entries: &[AuditEntry], target: &str) -> Output {
     }
 }
 
-fn verify_output(report: &tipple_loop::audit::ChainReport) -> Output {
+fn verify_output(report: &tipple_loop::audit::ChainReport, json: bool) -> Output {
+    if json {
+        if report.problems.is_empty() {
+            let payload = json!({
+                "intact": true,
+                "entries": report.entries.len(),
+                "legacy_entries": report.legacy_entries,
+                "problems": [],
+            });
+            return Output::ok(format!("{payload}\n"));
+        }
+        let details: Vec<String> = report
+            .problems
+            .iter()
+            .map(|problem| format!("line {}: {}", problem.line, problem.reason))
+            .collect();
+        return Output {
+            stdout: format!(
+                "{}\n",
+                json!({"error": format!("audit chain broken: {}", details.join("; "))})
+            ),
+            stderr: String::new(),
+            code: 1,
+        };
+    }
     if report.problems.is_empty() {
         return Output::ok(format!(
             "audit chain intact ({} entries, {} legacy)\n",
@@ -270,7 +294,7 @@ mod tests {
             }],
             legacy_entries: 0,
         };
-        let output = verify_output(&report);
+        let output = verify_output(&report, false);
         assert_eq!(output.code, 1);
         assert_eq!(output.stdout, "line 1: record is not valid JSON\n");
     }

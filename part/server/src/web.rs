@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -472,6 +472,7 @@ struct Bridge {
     relay: Arc<ApprovalRelay>,
     login: Arc<Mutex<LoginThrottle>>,
     next_id: AtomicU64,
+    shutting_down: AtomicBool,
 }
 
 impl Bridge {
@@ -616,6 +617,7 @@ impl Bridge {
             relay,
             login: Arc::new(Mutex::new(LoginThrottle::default())),
             next_id: AtomicU64::new(1),
+            shutting_down: AtomicBool::new(false),
         })
     }
 
@@ -1003,22 +1005,30 @@ fn request_token(req: &HttpRequest) -> Option<String> {
     None
 }
 
-fn host_allowed(host: &str, port: u16) -> bool {
-    let candidates = [
-        format!("127.0.0.1:{port}"),
-        format!("localhost:{port}"),
-        format!("[::1]:{port}"),
-    ];
-    candidates.iter().any(|candidate| candidate == host)
+fn host_allowed(host: &str, local: std::net::SocketAddr) -> bool {
+    let port = local.port();
+    if local.ip().is_loopback() {
+        let candidates = [
+            format!("127.0.0.1:{port}"),
+            format!("localhost:{port}"),
+            format!("[::1]:{port}"),
+        ];
+        return candidates.iter().any(|candidate| candidate == host);
+    }
+    host == local.to_string()
 }
 
-fn origin_allowed(origin: &str, port: u16) -> bool {
-    let candidates = [
-        format!("http://127.0.0.1:{port}"),
-        format!("http://localhost:{port}"),
-        format!("http://[::1]:{port}"),
-    ];
-    candidates.iter().any(|candidate| candidate == origin)
+fn origin_allowed(origin: &str, local: std::net::SocketAddr) -> bool {
+    let port = local.port();
+    if local.ip().is_loopback() {
+        let candidates = [
+            format!("http://127.0.0.1:{port}"),
+            format!("http://localhost:{port}"),
+            format!("http://[::1]:{port}"),
+        ];
+        return candidates.iter().any(|candidate| candidate == origin);
+    }
+    origin == format!("http://{local}")
 }
 
 fn authorized(req: &HttpRequest, token: &str) -> bool {
@@ -1092,7 +1102,16 @@ impl Bridge {
         }
     }
 
+    fn begin_shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+    }
+
+    fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
     async fn shutdown_tasks(&self) {
+        self.begin_shutdown();
         let session_id = {
             let mut store = self.tasks.lock().unwrap();
             store.cancel_queued("server shutting down");
@@ -1142,16 +1161,13 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         Err(_) => return Ok(()),
     };
     if let Some(local) = local {
-        if local.ip().is_loopback() {
-            let host = req.headers.get("host").map(String::as_str).unwrap_or("");
-            if !host_allowed(host, local.port()) {
-                return write_json(&mut writer, 403, json!({"error": "host not allowed"})).await;
-            }
-            if let Some(origin) = req.headers.get("origin") {
-                if !origin_allowed(origin, local.port()) {
-                    return write_json(&mut writer, 403, json!({"error": "origin not allowed"}))
-                        .await;
-                }
+        let host = req.headers.get("host").map(String::as_str).unwrap_or("");
+        if !host_allowed(host, local) {
+            return write_json(&mut writer, 403, json!({"error": "host not allowed"})).await;
+        }
+        if let Some(origin) = req.headers.get("origin") {
+            if !origin_allowed(origin, local) {
+                return write_json(&mut writer, 403, json!({"error": "origin not allowed"})).await;
             }
         }
     }
@@ -1322,11 +1338,14 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         let Some(body) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
-        let id = body
+        let Some(id) = body
             .get("id")
             .or_else(|| body.get("requestId"))
             .cloned()
-            .unwrap_or(Value::Null);
+            .filter(|value| !value.is_null())
+        else {
+            return write_json(&mut writer, 400, json!({"error": "missing id"})).await;
+        };
         let result = body
             .get("result")
             .or_else(|| body.get("decision"))
@@ -1386,8 +1405,13 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             .get("decision")
             .or_else(|| body.get("result"))
             .and_then(Value::as_str)
-            .unwrap_or("deny")
-            .to_string();
+            .unwrap_or("deny");
+        let decision = match crate::approvals::normalize_decision(decision) {
+            Ok(value) => value,
+            Err(message) => {
+                return write_json(&mut writer, 400, json!({"error": message})).await;
+            }
+        };
         let source = body
             .get("source")
             .and_then(Value::as_str)
@@ -1501,6 +1525,14 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             return write_json(&mut writer, 200, bridge.list_tasks()).await;
         }
         if req.method == "POST" {
+            if bridge.is_shutting_down() {
+                return write_json(
+                    &mut writer,
+                    503,
+                    json!({"error": "server is shutting down"}),
+                )
+                .await;
+            }
             let Some(body) = req.body_json() else {
                 return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
             };
@@ -1610,6 +1642,7 @@ async fn write_response(
         413 => "Payload Too Large",
         429 => "Too Many Requests",
         502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "OK",
     };
     let mut head = format!(
@@ -2075,6 +2108,52 @@ mod tests {
         (status, body.to_string())
     }
 
+    #[test]
+    fn non_loopback_requests_only_accept_their_own_host_and_origin() {
+        let local: std::net::SocketAddr = "192.168.1.5:8787".parse().unwrap();
+        assert!(host_allowed("192.168.1.5:8787", local));
+        assert!(origin_allowed("http://192.168.1.5:8787", local));
+        assert!(!host_allowed("evil.example:8787", local));
+        assert!(!host_allowed("127.0.0.1:8787", local));
+        assert!(!origin_allowed("https://evil.example", local));
+        assert!(!origin_allowed("http://127.0.0.1:8787", local));
+        let loopback: std::net::SocketAddr = "127.0.0.1:8787".parse().unwrap();
+        assert!(host_allowed("localhost:8787", loopback));
+        assert!(origin_allowed("http://[::1]:8787", loopback));
+        assert!(!host_allowed("192.168.1.5:8787", loopback));
+    }
+
+    #[tokio::test]
+    async fn cross_origin_pages_cannot_drive_task_routes() {
+        let (handle, dir) = start_test_server().await;
+        let port = handle.addr.port();
+        let payload = r#"{"prompt":"hi"}"#;
+        let cross_post = format!(
+            "POST /tasks HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://evil.example\r\nAuthorization: Bearer test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
+        let (status, body) = raw_request(handle.addr, &cross_post).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("origin not allowed"), "{body}");
+        let cross_read = format!(
+            "GET /tasks/task-1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n\r\n"
+        );
+        let (status, body) = raw_request(handle.addr, &cross_read).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("origin not allowed"), "{body}");
+        let list = format!(
+            "GET /tasks HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n\r\n"
+        );
+        let (status, body) = raw_request(handle.addr, &list).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"tasks\":[]"), "{body}");
+        assert!(!body
+            .to_ascii_lowercase()
+            .contains("access-control-allow-origin"));
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn rejects_non_loopback_host_and_origin_headers() {
         let (handle, dir) = start_test_server().await;
@@ -2096,6 +2175,86 @@ mod tests {
         );
         let (status, body) = raw_request(handle.addr, &same_origin).await;
         assert_eq!(status, 200, "{body}");
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn permission_and_approval_routes_reject_malformed_requests() {
+        let (handle, dir) = start_test_server().await;
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/permission",
+            Some("test-token"),
+            Some(r#"{"result":"allow_once"}"#),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("missing id"), "{body}");
+
+        handle.bridge.relay.forward(&json!({
+            "jsonrpc": "2.0",
+            "id": "perm-1",
+            "method": "permission/request",
+            "params": {"requestId": "perm-1", "tool": "shell", "input": {"command": "ls"}}
+        }));
+        let (status, body, _) = http_request(
+            handle.addr,
+            "GET",
+            "/api/approvals",
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let listed: Value = serde_json::from_str(&body).unwrap();
+        let approval_id = listed["approvals"][0]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let invalid = json!({"id": approval_id, "decision": "maybe"}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/approval",
+            Some("test-token"),
+            Some(&invalid),
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(
+            handle.bridge.relay.get(&approval_id).unwrap()["status"],
+            "pending"
+        );
+
+        let valid = json!({"id": approval_id, "decision": "allow_once"}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/approval",
+            Some("test-token"),
+            Some(&valid),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            handle.bridge.relay.get(&approval_id).unwrap()["status"],
+            "approved"
+        );
+
+        let again = json!({"id": approval_id, "decision": "deny"}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/approval",
+            Some("test-token"),
+            Some(&again),
+        )
+        .await;
+        assert_eq!(status, 409, "{body}");
+
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3258,6 +3417,29 @@ mod tests {
         assert_eq!(running_task.status, TaskStatus::Canceled);
         let queued_task = handle.bridge.task(&queued_id).unwrap();
         assert_eq!(queued_task.status, TaskStatus::Canceled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn tasks_are_rejected_while_server_is_shutting_down() {
+        let (handle, dir) = start_test_server().await;
+        handle.bridge.begin_shutdown();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"queued during shutdown"}"#),
+        )
+        .await;
+        assert_eq!(status, 503, "{body}");
+        assert!(body.contains("shutting down"), "{body}");
+        let (status, body, _) =
+            http_request(handle.addr, "GET", "/tasks", Some("test-token"), None).await;
+        assert_eq!(status, 200, "{body}");
+        let listed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(listed["tasks"].as_array().unwrap().len(), 0);
+        handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

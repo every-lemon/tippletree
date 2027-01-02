@@ -28,7 +28,7 @@ Inside every archive:
 ## Install script
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/every-lemon/tippletree/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/TippleTree/tippleagent/main/scripts/install.sh | sh
 ```
 
 The script picks the archive for the machine it runs on from `uname`
