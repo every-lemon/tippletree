@@ -117,6 +117,16 @@ fn is_installer_name(name: &str) -> bool {
         || base.ends_with("-setup.exe")
 }
 
+fn is_unsupported_archive(name: &str) -> bool {
+    let base = name.strip_suffix(".sha256").unwrap_or(name);
+    base.ends_with(".tar.xz")
+        || base.ends_with(".tar.bz2")
+        || base.ends_with(".tar.zst")
+        || base.ends_with(".xz")
+        || base.ends_with(".bz2")
+        || base.ends_with(".7z")
+}
+
 pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     let (os, arch) = host_platform();
     select_binary_asset_for(assets, &os, &arch)
@@ -163,6 +173,9 @@ fn pick_binary_asset<'a>(
         if is_installer_name(&name) {
             continue;
         }
+        if is_unsupported_archive(&name) {
+            continue;
+        }
         if !asset_matches_platform(&name, os, arch) {
             continue;
         }
@@ -171,10 +184,8 @@ fn pick_binary_asset<'a>(
                 continue;
             }
         }
-        let is_archive = name.ends_with(".tar.gz")
-            || name.ends_with(".tgz")
-            || name.ends_with(".zip")
-            || name.ends_with(".tar.xz");
+        let is_archive =
+            name.ends_with(".tar.gz") || name.ends_with(".tgz") || name.ends_with(".zip");
         if is_archive {
             if archive_fallback.is_none() {
                 archive_fallback = Some(asset);
@@ -223,6 +234,9 @@ fn pick_checksum_asset<'a>(
             continue;
         }
         if is_installer_name(&name) {
+            continue;
+        }
+        if is_unsupported_archive(&name) {
             continue;
         }
         if let Some(musl) = musl {
@@ -602,6 +616,28 @@ mod tests {
         assert_eq!(
             select_binary_asset(&release.assets).unwrap().name,
             "tipple-linux-x86_64"
+        );
+    }
+
+    #[test]
+    fn skips_archives_the_updater_cannot_unpack() {
+        let assets = vec![
+            asset("tipple-linux-x86_64.tar.xz"),
+            asset("tipple-linux-x86_64.tar.xz.sha256"),
+            asset("tipple-linux-x86_64.tar.gz"),
+            asset("tipple-linux-x86_64.tar.gz.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for(&assets, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            select_checksum_asset_for(&assets, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64.tar.gz.sha256"
         );
     }
 
