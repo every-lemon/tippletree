@@ -600,6 +600,7 @@ mod tests {
         let root = temp_dir("targets");
         let api = root.join("api");
         std::fs::create_dir_all(&api).unwrap();
+        std::fs::create_dir_all(root.join("web")).unwrap();
         let manifest_path = root.join("repos.toml");
         let manifest = tipple_config::parse_manifest(
             "[workspace]\nbase = \"main\"\nbranch = \"feature/retry\"\n\n[[repo]]\nname = \"api\"\npath = \"api\"\n\n[[repo]]\nname = \"web\"\npath = \"web\"\n",
