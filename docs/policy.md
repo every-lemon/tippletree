@@ -107,11 +107,14 @@ defaults apply. Paths are normalized against the workspace root (so
 `src/**`). Invalid rules are reported by `tipple config validate`.
 
 For `exec`, an `allow` rule only covers a plain command: when the command
-contains shell operators (`&&`, `||`, `;`, `|`, `>`/`<`, backticks, or `$(…)`)
-the allow rule is skipped unless the pattern itself names an operator. So
-`cargo test*` allows `cargo test --all` but not `cargo test && rm -rf /`, and an
-explicit pattern such as `cargo test && *` covers the chained form. `deny`
-rules still match the whole command string.
+contains shell operators (`&&`, `||`, `;`, `|`, `&`, `(`, `)`, `>`/`<`,
+backticks, or `$(…)`) the allow rule is skipped unless the pattern itself
+names an operator. So `cargo test*` allows `cargo test --all` but not
+`cargo test && rm -rf /`, and an explicit pattern such as `cargo test && *`
+covers the chained form. Leading environment assignments are ignored when
+matching, so `cargo test*` also covers `FOO=1 cargo test --all`, while
+`FOO=1 rm -rf /` does not match a `cargo test*` allow rule and a `rm -rf *`
+deny rule still catches it. `deny` rules still match the whole command string.
 
 An `exec` allow rule also inspects path-like arguments in the command. If any path matches a `read` or `write` deny rule, the shell call is denied. Paths that expand outside the workspace through `$HOME`, `${HOME}`, or `~`, and paths with unresolved variable expansions, ask for approval instead of running under an exec allow rule.
 
@@ -166,19 +169,24 @@ shell_allowlist = [
 
 - Plain entries are token prefixes: `cargo test` allows `cargo test --workspace`
   but not `cargo testify`. Entries with glob characters (`*`, `?`, `[`) match
-  the whole normalized command string.
+  the whole command string rebuilt from its tokens joined by single spaces.
+- An entry is a token prefix, not a path scope: `cat logs` allows `cat logs
+  extra` but not `cat logs/secrets/key`, and any argument with a `..` path
+  component always asks, so `cat logs/../../etc/passwd` never matches a
+  `cat logs` entry.
 - Leading environment assignments are ignored for matching, so
   `RUST_LOG=debug cargo test` matches `cargo test`.
-- Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
-  segments and every segment must match an entry.
-- Subshells, command substitution (`$(...)` and backticks), unbalanced quotes,
-  file redirections (`> file`, `>> file`, `< file`), and empty commands always
-  ask. File-descriptor duplications such as `2>&1` stay part of the segment
+- Pipelines and operators (`|`, `||`, `&&`, `&`, `;`, newline) are split into
+  segments and every segment must match an entry, so `cargo test & rm -rf x`
+  asks.
+- Subshells, command substitution (`$(...)` and backticks), variable expansion
+  (`$PWD`, `${HOME}`) outside single quotes, unbalanced quotes, file
+  redirections (`> file`, `>> file`, `< file`), and empty commands always ask. File-descriptor duplications such as `2>&1` stay part of the segment
   and do not change the decision.
 - `sudo` is not stripped: `sudo cargo test` does not match a `cargo test` entry;
   allowlist `sudo apt-get update` explicitly when needed.
 - Wrapper programs (`env`, `nice`, `nohup`, `timeout`, `stdbuf`, `time`, `command`,
-  `exec`) are stripped before matching, so the wrapped command is what has to
+  `exec`, `busybox`) are stripped before matching, so the wrapped command is what has to
   match: `env cargo test` is allowed by a `cargo test` entry, while `env rm -rf /`
   and `timeout 5 sh -c '...'` ask even when `env` or `timeout` is itself listed.
   `xargs` always asks because its arguments come from standard input.
@@ -231,7 +239,55 @@ Layers merge by rule identity: a rule is identified by its `name`, or by
 `action` and `pattern` when it has no name. A stronger layer replaces a weaker
 layer's rule with the same identity, and rules that appear in only one layer
 are simply added, so an org rule cannot be silently widened by a project rule
-and a user rule can tighten or relax what the org set. Scalar settings
-(`preset`, `shell_allowlist_mode`, `shell_allowlist`) take the strongest layer
-that sets them. Within the merged set the evaluation order is unchanged:
-`deny` over `ask` over `allow`.
+and a user rule can tighten or relax what the org set.
+
+Scalar settings (`preset`, `shell_allowlist_mode`, `shell_allowlist`) follow the
+same order: the strongest layer that sets them wins, and your own `config.toml`
+wins over both when you actually set the value there (a non-default preset, an
+enabled allowlist mode, or a non-empty `shell_allowlist`). A `[policy]` table
+that leaves them at their defaults never overrides the org or project layer.
+The list-valued `shell_allowlist` follows the same rule: a stronger layer
+replaces the weaker list as a whole rather than appending to it, and a layer
+that omits the setting leaves the weaker value in place.
+
+When a project `.tippletree/policy.toml` sets `preset`, `tipple config set
+policy.preset <value>` updates that project document instead of the user
+config, since a default-valued user preset cannot override the project layer.
+Within the merged set the evaluation order is unchanged: `deny` over `ask` over
+`allow`.
+
+Two commands show what the layers do. `tipple policy layers` lists every layer
+that was found, where it came from, and the merged rule set with the layer each
+rule came from; `tipple policy diff` is the dry run, printing only what the org
+and project layers change against your own `[policy]` (a rule you already set
+is reported as an override, not an addition):
+
+```sh
+tipple policy layers
+# org: /home/me/.tippletree/config/policy/org.toml (1 rules)
+# project: /work/app/.tippletree/policy.toml (1 rules)
+# user: /home/me/.tippletree/config/config.toml (1 rules)
+# preset: strict
+# shell_allowlist_mode: false
+# effective rules: 3
+#   deny  write **/*.pem                  no-private-keys    [user]
+#   deny  read  **/.env                   -                  [org]
+#   deny  exec  curl *                    -                  [project]
+
+tipple policy diff
+# add read/**/.env: read deny [org, /home/me/.tippletree/config/policy/org.toml]
+# add exec/curl *: exec deny [project, /work/app/.tippletree/policy.toml]
+# preset: balanced -> strict
+```
+
+Both take `--cwd <dir>` (to pick a different project root for
+`.tippletree/policy.toml`) and `--json`. Neither writes anything. A malformed
+org or project document is reported as an error by these two commands instead
+of being silently skipped, and `tipple policy check <action> <target>`
+evaluates against the same merged rule set, as does the sandbox that gates
+every tool call.
+
+At runtime a layer that does not parse never blocks the session: the sandbox
+skips it and prints `warning: ignoring org policy <path>: <error>` (or
+`ignoring project policy`) on stderr, so the rest of the merged policy still
+applies while the broken file is visible.

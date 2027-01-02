@@ -133,10 +133,7 @@ impl ProviderRegistry {
             .collect();
         names.extend(config.providers.keys().map(|name| name.to_lowercase()));
         for name in names {
-            let entry = config
-                .providers
-                .get(&name)
-                .or_else(|| config.providers.get(&name.to_lowercase()));
+            let entry = config.provider_config(&name);
             let api_key = resolve_api_key_with_store(config, &name, lookup, secret_store.as_ref())
                 .or_else(|| {
                     if name == "azure" {
@@ -266,9 +263,7 @@ impl ProviderRegistry {
 
     fn base_url_for(&self, name: &str) -> Option<String> {
         self.config
-            .providers
-            .get(name)
-            .or_else(|| self.config.providers.get(&name.to_lowercase()))
+            .provider_config(name)
             .and_then(|provider| provider.base_url.clone())
     }
 
@@ -305,19 +300,10 @@ impl ProviderRegistry {
         if let Some(provider) = self.get(name) {
             return Ok(provider);
         }
-        if self.offline && !provider_is_local(name, self.base_url_for(name).as_deref()) {
-            return Err(ProviderError::Config(format!(
-                "offline mode: provider `{name}` requires network access; use a local model such as ollama"
-            )));
-        }
-        if name.eq_ignore_ascii_case("vertex") {
-            if let Some(reason) = self.availability("vertex") {
-                return Err(ProviderError::Config(reason));
-            }
-        }
-        Err(ProviderError::Config(format!(
-            "provider {name} is not configured; set an API key or base_url"
-        )))
+        let reason = self.availability(name).unwrap_or_else(|| {
+            format!("provider {name} is not configured; set an API key or base_url")
+        });
+        Err(ProviderError::Config(reason))
     }
 
     pub fn has_known_provider(&self, name: &str) -> bool {
@@ -661,6 +647,22 @@ mod tests {
     }
 
     #[test]
+    fn resolve_uses_provider_specific_credential_hints() {
+        let registry = ProviderRegistry::from_config_with_env(&Config::default(), &no_env);
+        let reason = |name: &str| match registry.resolve(name) {
+            Err(err) => err.to_string(),
+            Ok(_) => panic!("expected `{name}` to be unconfigured"),
+        };
+        let bedrock = reason("bedrock");
+        assert!(bedrock.contains("AWS_ACCESS_KEY_ID"), "{bedrock}");
+        let vertex = reason("vertex");
+        assert!(vertex.contains("[providers.vertex]"), "{vertex}");
+        let openai = reason("openai");
+        assert!(openai.contains("OPENAI_API_KEY"), "{openai}");
+        assert!(openai.contains("[providers.openai]"), "{openai}");
+    }
+
+    #[test]
     fn vertex_registers_with_project_and_access_token() {
         let config = config_with(vec![(
             "vertex",
@@ -716,6 +718,30 @@ mod tests {
         )]);
         let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
         assert!(registry.get("bedrock").is_some());
+    }
+
+    #[test]
+    fn provider_config_keys_match_case_insensitively() {
+        let config = config_with(vec![(
+            "Anthropic",
+            ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
+                max_concurrent: Some(5),
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
+                prompt_cache: true,
+                api_key: Some("sk-upper".to_string()),
+                base_url: None,
+            },
+        )]);
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        assert!(registry.get("anthropic").is_some());
+        assert!(registry.get("Anthropic").is_some());
+        assert_eq!(config.max_concurrent_for("anthropic"), 5);
+        assert!(registry.availability("anthropic").is_none());
     }
 
     #[test]

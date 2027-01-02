@@ -294,6 +294,12 @@ pub struct SessionInspection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedSession {
+    pub id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSummary {
     pub id: String,
     pub created_at: u64,
@@ -605,6 +611,9 @@ impl SessionStore {
         let mut after = parse_state(id, &compacted)?;
         before.schema_version = 0;
         after.schema_version = 0;
+        before
+            .bookmarks
+            .retain(|bookmark| bookmark.message_index < before.messages.len());
         if before != after {
             return Err(SessionError::Parse(format!(
                 "compacting session {id} would change its contents"
@@ -657,12 +666,21 @@ impl SessionStore {
     }
 
     pub fn list(&self) -> Result<Vec<SessionSummary>, SessionError> {
+        Ok(self.list_with_skipped()?.0)
+    }
+
+    pub fn list_with_skipped(
+        &self,
+    ) -> Result<(Vec<SessionSummary>, Vec<SkippedSession>), SessionError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Vec::new(), Vec::new()))
+            }
             Err(err) => return Err(SessionError::Io(err.to_string())),
         };
         let mut summaries = Vec::new();
+        let mut skipped = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
             let is_jsonl = path.extension().and_then(|ext| ext.to_str()) == Some("jsonl");
@@ -676,10 +694,18 @@ impl SessionStore {
             if validate_id(&id).is_err() {
                 continue;
             }
-            if let Ok(contents) = fs::read_to_string(self.session_path(&id)) {
-                if let Ok(summary) = parse_summary(&id, &contents) {
-                    summaries.push(summary);
-                }
+            match fs::read_to_string(self.session_path(&id)) {
+                Ok(contents) => match parse_summary(&id, &contents) {
+                    Ok(summary) => summaries.push(summary),
+                    Err(err) => skipped.push(SkippedSession {
+                        id,
+                        reason: err.to_string(),
+                    }),
+                },
+                Err(err) => skipped.push(SkippedSession {
+                    id,
+                    reason: err.to_string(),
+                }),
             }
         }
         summaries.sort_by(|left, right| {
@@ -689,7 +715,8 @@ impl SessionStore {
                 .then_with(|| right.updated_at.cmp(&left.updated_at))
                 .then_with(|| left.id.cmp(&right.id))
         });
-        Ok(summaries)
+        skipped.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok((summaries, skipped))
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<SessionSearchResult>, SessionError> {
@@ -1199,7 +1226,8 @@ fn compact_contents(contents: &str) -> Result<String, SessionError> {
             _ => {}
         }
     }
-    let mut out = String::with_capacity(migrated.len());
+    let mut out: Vec<String> = Vec::new();
+    let mut messages = 0usize;
     for (index, line) in lines.iter().enumerate() {
         let parsed = serde_json::from_str::<RawLine>(line);
         match parsed {
@@ -1207,8 +1235,8 @@ fn compact_contents(contents: &str) -> Result<String, SessionError> {
                 if last_compaction.map(|at| index < at).unwrap_or(false) {
                     continue;
                 }
-                out.push_str(line);
-                out.push('\n');
+                messages += 1;
+                out.push(line.to_string());
             }
             Ok(RawLine::Custom { ts, name, data }) if name == "compaction" => {
                 if last_compaction != Some(index) {
@@ -1225,25 +1253,23 @@ fn compact_contents(contents: &str) -> Result<String, SessionError> {
                     let entry = RawLine::Message { ts, message };
                     let line = serde_json::to_string(&entry)
                         .map_err(|err| SessionError::Parse(err.to_string()))?;
-                    out.push_str(&line);
-                    out.push('\n');
+                    messages += 1;
+                    out.push(line);
                 }
             }
             Ok(RawLine::Usage { .. }) => {
                 if last_usage != Some(index) {
                     continue;
                 }
-                out.push_str(line);
-                out.push('\n');
+                out.push(line.to_string());
             }
-            Ok(_) => {
-                out.push_str(line);
-                out.push('\n');
-            }
+            Ok(_) => out.push(line.to_string()),
             Err(_) => continue,
         }
     }
-    Ok(out)
+    let mut compacted = drop_stale_bookmarks(out, messages).join("\n");
+    compacted.push('\n');
+    Ok(compacted)
 }
 
 fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
@@ -2247,6 +2273,38 @@ mod tests {
     }
 
     #[test]
+    fn corrupt_session_files_are_skipped_and_named() {
+        let dir = TestDir::new("corrupt-session-files");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/project", "model-x").unwrap();
+        session
+            .append_message(&Message::user("inspect main"))
+            .unwrap();
+        fs::write(
+            store.session_path("brokenmeta"),
+            "{\"type\":\"message\",\"ts\":1,\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"half written\"}]}}\n",
+        )
+        .unwrap();
+        fs::write(store.session_path("halfgarbage"), "{not json at all\n").unwrap();
+
+        let summaries = store.list().unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].id, session.id());
+
+        let (_, skipped) = store.list_with_skipped().unwrap();
+        let ids: Vec<&str> = skipped.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, vec!["brokenmeta", "halfgarbage"]);
+        assert!(skipped.iter().all(|item| !item.reason.trim().is_empty()));
+
+        assert!(store.load("brokenmeta").is_err());
+        assert_eq!(
+            store.load(session.id()).unwrap().messages.len(),
+            1,
+            "the healthy session stays usable"
+        );
+    }
+
+    #[test]
     fn prune_removes_old_sessions_and_respects_auto_prune_config() {
         let dir = TestDir::new("prune");
         let store = SessionStore::new(&dir.path);
@@ -3015,5 +3073,64 @@ mod fork_tests {
         let again = store.compact(id, false).unwrap();
         assert_eq!(again.lines_before, again.lines_after);
         assert!(!again.written);
+    }
+
+    #[test]
+    fn compact_drops_bookmarks_past_the_transcript() {
+        let dir = TestDir::new("compact-bookmarks");
+        let store = SessionStore::new(&dir.path);
+        let id = "6c1b2a8f4d9e4073b";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let summary = Message::user("summary");
+        let lines = vec![
+            RawLine::Meta {
+                id: id.to_string(),
+                created_at: 1000,
+                cwd: "/workspace/old".to_string(),
+                model: "mock-model".to_string(),
+                parent_id: None,
+                title: None,
+                origin_id: None,
+                label: None,
+                version: Some(SESSION_SCHEMA_VERSION),
+            },
+            RawLine::Message {
+                ts: 1100,
+                message: Message::user("first"),
+            },
+            RawLine::Message {
+                ts: 1200,
+                message: Message::assistant("second"),
+            },
+            RawLine::Custom {
+                ts: 1300,
+                name: "bookmark".to_string(),
+                data: serde_json::json!({"message_index": 1, "label": "stale"}),
+            },
+            RawLine::Custom {
+                ts: 1400,
+                name: "compaction".to_string(),
+                data: serde_json::json!({"messages": [summary]}),
+            },
+            RawLine::Custom {
+                ts: 1500,
+                name: "bookmark".to_string(),
+                data: serde_json::json!({"message_index": 0, "label": "kept"}),
+            },
+        ];
+        let contents: String = lines
+            .iter()
+            .map(|line| serde_json::to_string(line).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::write(&path, &contents).unwrap();
+        store.compact(id, true).unwrap();
+        let state = store.load(id).unwrap();
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.bookmarks.len(), 1);
+        assert_eq!(state.bookmarks[0].label, "kept");
+        assert_eq!(state.bookmarks[0].message_index, 0);
     }
 }

@@ -61,6 +61,14 @@ pub fn should_compact(estimated_tokens: u32, context_window: u32, threshold: f64
     estimated_tokens as f64 >= threshold * context_window as f64
 }
 
+fn is_user_turn(message: &Message) -> bool {
+    message.role == Role::User && !is_compacted_summary(&message_text(message))
+}
+
+fn is_turn_boundary(message: &Message) -> bool {
+    matches!(message.role, Role::User | Role::Assistant)
+}
+
 pub fn plan_compaction(messages: &[Message], keep_recent_turns: usize) -> Option<usize> {
     if messages.len() < 2 {
         return None;
@@ -69,7 +77,7 @@ pub fn plan_compaction(messages: &[Message], keep_recent_turns: usize) -> Option
     let mut seen = 0usize;
     let mut keep_start = None;
     for (index, message) in messages.iter().enumerate().rev() {
-        if message.role == Role::User {
+        if is_user_turn(message) {
             seen += 1;
             if seen == keep_turns {
                 keep_start = Some(index);
@@ -77,7 +85,13 @@ pub fn plan_compaction(messages: &[Message], keep_recent_turns: usize) -> Option
             }
         }
     }
-    let keep_start = keep_start.unwrap_or_else(|| messages.len().saturating_sub(2));
+    let keep_start = keep_start.unwrap_or_else(|| {
+        let fallback = messages.len().saturating_sub(2);
+        (1..=fallback)
+            .rev()
+            .find(|index| is_turn_boundary(&messages[*index]))
+            .unwrap_or(0)
+    });
     let keep_start = keep_start.min(messages.len() - 1);
     if keep_start == 0 {
         return None;
@@ -321,7 +335,23 @@ pub fn plan_budgeted_compaction(
         return None;
     }
     let budget_tokens = ((context_window as f64 * threshold.clamp(0.1, 1.0)) as u32).max(256);
-    let base_keep = plan_compaction(messages, keep_recent_turns)?;
+    let base_keep = match plan_compaction(messages, keep_recent_turns) {
+        Some(index) => index,
+        None if messages
+            .iter()
+            .filter(|message| is_user_turn(message))
+            .count()
+            <= 1 =>
+        {
+            messages
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, message)| message.role == Role::Assistant)
+                .map(|(index, _)| index)?
+        }
+        None => return None,
+    };
     let mut keep_start = base_keep;
     let mut pinned = extract_pinned_facts(messages);
     let files = extract_file_memory(messages);
@@ -361,7 +391,7 @@ pub fn plan_budgeted_compaction(
             });
         }
         keep_start += 1;
-        while keep_start < messages.len() && messages[keep_start].role != Role::User {
+        while keep_start < messages.len() && !is_turn_boundary(&messages[keep_start]) {
             keep_start += 1;
         }
     }
@@ -569,6 +599,77 @@ mod tests {
         let plan = plan_budgeted_compaction(&messages, 1000, 0.5, 1, None).unwrap();
         assert_eq!(plan.keep_start, 2);
         assert_eq!(messages[plan.keep_start].role, Role::User);
+    }
+
+    #[test]
+    fn budgeted_compaction_handles_single_user_turn_tool_loops() {
+        let messages = vec![
+            Message::user("fix the failing tests"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "x".repeat(400)}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_1", "y".repeat(2000), false)],
+            ),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_2",
+                    "shell",
+                    json!({"command": "z".repeat(400)}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_2", "ok", false)],
+            ),
+        ];
+        let plan = plan_budgeted_compaction(&messages, 1000, 0.5, 1, None).expect("plan");
+        assert_eq!(plan.keep_start, 3);
+        assert_ne!(messages[plan.keep_start].role, Role::Tool);
+        assert_eq!(plan.pinned.task.as_deref(), Some("fix the failing tests"));
+        assert!(plan.kept_tokens < plan.before_tokens);
+    }
+
+    #[test]
+    fn fallback_compaction_never_starts_on_a_tool_result() {
+        let messages = vec![
+            Message::user("run the tool"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "ls"}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_1", "ok", false)],
+            ),
+            Message::assistant("done"),
+        ];
+        assert_eq!(plan_compaction(&messages, 4), Some(1));
+        let plan = plan_budgeted_compaction(&messages, 1000, 0.5, 4, None).expect("plan");
+        assert_eq!(plan.keep_start, 1);
+        assert_ne!(messages[plan.keep_start].role, Role::Tool);
+    }
+
+    #[test]
+    fn repeated_compaction_lines_are_not_user_turns() {
+        let messages = vec![
+            summary_message("earlier work"),
+            Message::user("next question"),
+            Message::assistant("answer"),
+        ];
+        assert_eq!(plan_compaction(&messages, 2), Some(1));
+        assert!(plan_budgeted_compaction(&messages, 400, 0.5, 2, None).is_some());
     }
 
     #[test]

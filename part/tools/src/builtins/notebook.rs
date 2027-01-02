@@ -243,10 +243,24 @@ fn read_notebook(full_path: &Path) -> Result<Value, ToolError> {
         std::fs::read_to_string(full_path).map_err(|err| ToolError::Io(err.to_string()))?;
     let notebook: Value = serde_json::from_str(&content)
         .map_err(|err| ToolError::InvalidArgs(format!("invalid notebook JSON: {err}")))?;
-    if !notebook.get("cells").map(Value::is_array).unwrap_or(false) {
-        return Err(ToolError::InvalidArgs(
-            "notebook has no cells array".to_string(),
-        ));
+    let cells = notebook
+        .get("cells")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ToolError::InvalidArgs("notebook has no cells array".to_string()))?;
+    for (index, cell) in cells.iter().enumerate() {
+        if !cell.is_object() {
+            return Err(ToolError::InvalidArgs(format!(
+                "notebook cell {index} is not an object"
+            )));
+        }
+        match cell.get("cell_type").and_then(Value::as_str) {
+            Some(kind) if !kind.trim().is_empty() => {}
+            _ => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "notebook cell {index} is missing cell_type"
+                )));
+            }
+        }
     }
     Ok(notebook)
 }
@@ -523,6 +537,20 @@ impl Tool for NotebookTool {
                     }
                     Err(other) => return Err(other),
                 };
+                if let Some(list) = &selected {
+                    let total = notebook
+                        .get("cells")
+                        .and_then(Value::as_array)
+                        .map(Vec::len)
+                        .unwrap_or(0);
+                    for &index in list {
+                        if index >= total {
+                            return Err(ToolError::InvalidArgs(format!(
+                                "cell {index} out of range"
+                            )));
+                        }
+                    }
+                }
                 let text = format_notebook(&notebook, selected.as_deref(), path);
                 let content = truncate_output(&text, MAX_OUTPUT_CHARS);
                 Ok(ToolOutput {
@@ -615,11 +643,10 @@ impl Tool for NotebookTool {
                 if write_back {
                     let rendered = serde_json::to_string_pretty(&notebook)
                         .map_err(|err| ToolError::Io(err.to_string()))?;
-                    tipple_sandbox::write_file_no_follow(
-                        &full_path,
-                        format!("{rendered}\n").as_bytes(),
-                    )
-                    .map_err(|err| ToolError::Io(err.to_string()))?;
+                    let written = format!("{rendered}\n");
+                    tipple_sandbox::write_file_no_follow(&full_path, written.as_bytes())
+                        .map_err(|err| ToolError::Io(err.to_string()))?;
+                    ctx.record_content(&full_path, &written);
                     content.push_str(&format!(
                         "\nwrote {} executed cell(s) back to notebook\n",
                         runs.len()
@@ -698,6 +725,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_out_of_range_cell_indices_when_reading() {
+        let root = temp_dir("range");
+        let path = root.join("demo.ipynb");
+        std::fs::write(&path, serde_json::to_string(&sample_notebook()).unwrap()).unwrap();
+        let tool = NotebookTool;
+        let ctx = ToolContext::new(&root);
+        let error = tool
+            .execute(json!({"path": "demo.ipynb", "cells": [0, 9]}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cell 9 out of range"));
+        let selected = tool
+            .execute(json!({"path": "demo.ipynb", "cells": [1]}), &ctx)
+            .await
+            .unwrap();
+        assert!(!selected.is_error);
+        assert!(selected.content.contains("[1] code"));
+        assert!(!selected.content.contains("[0] markdown"));
+    }
+
+    #[tokio::test]
+    async fn execution_records_written_content_for_later_edits() {
+        let root = temp_dir("fresh");
+        let mut notebook = sample_notebook();
+        notebook["cells"][1]["source"] = json!(["print('fresh')"]);
+        let path = root.join("run.ipynb");
+        std::fs::write(&path, serde_json::to_string(&notebook).unwrap()).unwrap();
+        let ctx = ToolContext::new(&root);
+        let read = crate::builtins::read::ReadTool;
+        read.execute(json!({"path": "run.ipynb"}), &ctx)
+            .await
+            .unwrap();
+        let executed = NotebookTool
+            .execute(json!({"path": "run.ipynb", "action": "execute"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!executed.is_error, "{}", executed.content);
+        let edit = crate::builtins::edit::EditTool;
+        let edited = edit
+            .execute(
+                json!({"path": "run.ipynb", "old_string": "# Demo", "new_string": "# Renamed"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!edited.is_error, "{}", edited.content);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
     async fn reports_invalid_notebook_json() {
         let root = temp_dir("invalid");
         std::fs::write(root.join("broken.ipynb"), "{not json").unwrap();
@@ -709,6 +786,66 @@ mod tests {
             .unwrap();
         assert!(output.is_error);
         assert!(output.content.contains("invalid notebook JSON"));
+    }
+
+    #[tokio::test]
+    async fn rejects_cells_without_a_cell_type_and_non_object_cells() {
+        let root = temp_dir("cell-type");
+        let tool = NotebookTool;
+        let ctx = ToolContext::new(&root);
+        let missing = root.join("missing.ipynb");
+        let notebook = json!({
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {},
+            "cells": [
+                {"source": ["x = 1"], "outputs": []},
+                {"cell_type": "code", "metadata": {}, "execution_count": null, "source": ["x"], "outputs": []}
+            ]
+        });
+        std::fs::write(&missing, serde_json::to_string(&notebook).unwrap()).unwrap();
+        let read = tool
+            .execute(json!({"path": "missing.ipynb"}), &ctx)
+            .await
+            .unwrap();
+        assert!(read.is_error);
+        assert!(
+            read.content
+                .contains("notebook cell 0 is missing cell_type"),
+            "{}",
+            read.content
+        );
+        let execute = tool
+            .execute(json!({"path": "missing.ipynb", "action": "execute"}), &ctx)
+            .await
+            .unwrap();
+        assert!(execute.is_error);
+        assert!(
+            execute
+                .content
+                .contains("notebook cell 0 is missing cell_type"),
+            "{}",
+            execute.content
+        );
+        let scalar = root.join("scalar.ipynb");
+        let notebook = json!({
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {},
+            "cells": ["not a cell"]
+        });
+        std::fs::write(&scalar, serde_json::to_string(&notebook).unwrap()).unwrap();
+        let read = tool
+            .execute(json!({"path": "scalar.ipynb"}), &ctx)
+            .await
+            .unwrap();
+        assert!(read.is_error);
+        assert!(
+            read.content.contains("notebook cell 0 is not an object"),
+            "{}",
+            read.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

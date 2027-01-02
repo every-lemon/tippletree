@@ -59,6 +59,8 @@ see [docs/migrate.md](migrate.md).
 tipple migrate
 tipple migrate --apply
 tipple migrate --global --apply
+```
+
 ## `tipple conventions`
 
 Scan the repository for build, test, lint, format, and commit conventions and
@@ -933,7 +935,7 @@ requested version is not greater than the current one.
 | `tipple release --repo-url <url>` | base URL for PR and compare links |
 | `tipple release --notes-file <path>` | write the release notes to a file |
 | `tipple release --apply` | bump, update the changelog, commit, and tag |
-| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying |
+| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying (`--no-commit` needs `--no-tag`, since a tag cannot point at an uncommitted release) |
 | `tipple release --allow-dirty` | apply even with uncommitted changes |
 | `tipple release --json` | emit the plan or outcome as JSON |
 
@@ -1140,6 +1142,8 @@ tipple explain
 tipple explain --json
 tipple explain ./path/to/repo
 tipple explain --ask "how do I run the tests and where is the CLI wired?"
+```
+
 ## `tipple testgen`
 
 Write tests for the least-covered code. The command runs the project coverage
@@ -1527,7 +1531,9 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 
 Import a session previously exported as JSON (`--format json`) or a message
 file in OpenAI or Anthropic format. `auto` (the default) detects the format
-from the JSON shape: a top-level `system`, `max_tokens`, or
+from the JSON shape: a top-level `version` with `exported_at` and `messages` is
+a native Tipple export and is restored in full (cwd, model, title, usage, and
+cost); otherwise a top-level `system`, `max_tokens`, or
 `tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
 `tool_calls` mean OpenAI. Thinking blocks round-trip in the Anthropic format
 with their `signature`; `error: `-prefixed tool results round-trip in the
@@ -1577,9 +1583,10 @@ Delete sessions not updated in the given number of days; prints the pruned ids.
 
 Rewrite one session file losslessly: messages superseded by the latest
 compaction snapshot are replaced by that snapshot's messages, earlier
-compaction events are dropped, and only the last usage line is kept. All other
-records (metadata, custom events, titles) stay as they are, and the session
-still loads with the same messages, usage, and cost.
+compaction events are dropped, and only the last usage line is kept. Bookmarks
+whose message index no longer exists in the compacted transcript are dropped,
+like a rewind does. All other records (metadata, custom events, titles) stay as
+they are, and the session still loads with the same messages, usage, and cost.
 
 | Flag | Meaning |
 | --- | --- |
@@ -1631,8 +1638,6 @@ read-only web dashboard on `127.0.0.1` with the same data (sessions, cost
 analytics, repo health, active tasks, recent activity). It prints a tokenised
 URL (`http://127.0.0.1:<port>/?token=<token>`), sets an HttpOnly cookie, and
 rejects non-loopback `Host`/`Origin` headers and unauthenticated requests.
-See [health.md](health.md).
-
 See [health.md](health.md).
 
 ## `tipple health`
@@ -1692,6 +1697,8 @@ per-model and per-provider shares over a rolling window.
 ```sh
 tipple stats
 tipple stats --days 14 --json
+```
+
 ## `tipple worklog`
 
 Track time per session and task; entries are stored under the state
@@ -1751,7 +1758,7 @@ the pull requests linked to one another.
 | --- | --- |
 | `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
-| `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
+| `--json` | emit per-repository outcomes (`repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error`) |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
 | `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
 
@@ -1773,6 +1780,14 @@ by name. Before the prompt runs, each repository checks out its manifest
 branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository
 whose branch cannot be checked out is reported and skipped.
+
+After the run tipple multi prints one combined report table: repository,
+manifest branch, base branch, the short commit each repository ended on,
+the run state, the pull request URL, and any error. The same table is written
+to the state dir at multi/multi-report.md (usually
+~/.local/state/tippletree/multi/multi-report.md), and the printed output ends
+with a report: line naming that file; --json keeps the per-repository array
+with the same fields.
 
 ### Workspace manifest
 
@@ -2065,6 +2080,7 @@ recorded in `installed.json`.
 | `tipple plugins disable <name>` | Keep the files but stop contributing skills, hooks, and WASM tools |
 | `tipple plugins remove <name>` | Delete the plugin folder and its record |
 | `tipple plugins search [query] [--index <src>] [--json]` | Search the marketplace index over names, descriptions, authors, and tags |
+| `tipple plugins verify [--index <src>] [--public-key <hex>] [--json]` | Verify the marketplace index Ed25519 signatures (index-level or per-entry) against the configured or given public key |
 | `tipple plugins install <name> [--index <src>] [--force] [--json]` | Install a marketplace entry after verifying its archive sha256 and manifest |
 | `tipple plugins update [name] [--index <src>] [--json]` | Reinstall installed plugins whose index entry has a newer version |
 | `tipple plugins validate <dir> [--json]` | Check a plugin directory before publishing: manifest, skills directory, hook scripts, WASM modules |
@@ -2380,9 +2396,11 @@ tipple bisect --test "cargo test" --good HEAD~10
 
 ## `tipple doctor`
 
-Diagnose config, providers, state directory, sandbox, configured budget caps,
-update reachability, and terminal support. Exits non-zero when a required
-check fails.
+Diagnose config, providers, state directory, sessions and log directories,
+sandbox, configured budget caps, update reachability, and terminal support.
+The state, sessions, and log directories are each probe-written and reported
+as writable or not writable; any unwritable directory fails the check and the
+command exits non-zero.
 
 ## `tipple config`
 
@@ -2402,10 +2420,6 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
-| `tipple remote status\|run\|sync\|copy` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, sync the workspace over SSH, or copy files with `scp` |
-| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
-| `tipple container status\|run` | show the repository container environment and run a command in a task container defined by `.tippletree/environment.toml` |
-| `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate
@@ -2527,12 +2541,20 @@ extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
-binary fails verification the previous binary is restored. Because
+binary fails verification, or the apply process exits non-zero (a signal or a
+panic included), `tipple update` restores the backup it finds beside the
+binary and reports `previous binary restored`. Because
 `--apply-update` runs the installed binary itself, a replace the operating
 system refuses (Windows locks the running `.exe`) is retried by moving the
 running binary to `tipple.old` beside the target first, clearing any leftover
 `tipple.old` from an earlier update before the swap and after a healthy
 verification, and restoring the previous binary if the install fails.
+
+On the next start after an update that never finished, `tipple` looks for a
+`<binary>.backup` beside itself: a binary that answers `--version` drops the
+leftover backup (`interrupted update cleaned up`), and one that fails the
+check has the previous binary restored over it and asks you to rerun the
+command.
 
 `--check` (and the legacy `--check-only` alias) reports the current and latest
 versions plus the release asset without downloading anything. Already-latest,
@@ -2589,12 +2611,16 @@ tipple jobs list
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
+tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
 `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
+`wait` blocks until the job ends or `--timeout` seconds pass (default 60),
+exiting 0 only for a clean exit and 1 when the job is still running at the
+timeout or ended failed, killed, or lost; `--json` emits the job record.
 `watch` waits for the running jobs to finish and prints one line per
 completion (exiting 1 if any failed); `--once` reports the current state and
 returns, `--notify` also sends the terminal notification for each finished
@@ -2719,7 +2745,7 @@ List and run tree-sitter migration recipes that rewrite AST nodes instead of
 raw text. `tipple codemod run` prints a unified diff per changed file by
 default and only writes files when `--apply` is passed. Built-in recipes are
 `rename-identifier` (Rust, Python, TypeScript, Go), `rename-macro` (Rust
-macro invocations), and `rename-method` (method calls in all four languages).
+macro invocations), and `rename-method` (methods and their call sites in all four languages).
 Overlapping targets or unknown placeholders fail without writing anything.
 
 ```sh
@@ -2780,9 +2806,15 @@ as the `docs-site` artifact. Serve a build locally with
 Send a terminal notification from a script, hook, or shell prompt: writes the
 OSC 777 notification sequence followed by a bell to stdout when stdout is a
 terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
-notification title (default `TippleTree`), `--no-bell` skips the bell, and
+notification title (default `TippleTree`, as is an empty or blank title or
+message), `--no-bell` skips the bell, and
 `TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
-`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set.
+`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set; the title and body
+travel through the environment rather than the shell line, so a message with
+quotes, `;`, or `$(...)` is delivered verbatim. A notify command that exits
+non-zero is reported on stderr (`tipple notify: notify command ... exited with
+N`) and makes `tipple notify` exit 1, while the automatic notifications from
+the TUI and `jobs watch` stay silent.
 
 ```sh
 tipple notify "build finished"

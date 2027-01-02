@@ -172,7 +172,9 @@ impl JobRegistry {
     }
 
     fn next_id(&self) -> String {
-        let base = format!("job-{:x}-{:x}", now_ms(), std::process::id());
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let base = format!("job-{:x}-{:x}-{:x}", now_ms(), std::process::id(), sequence);
         if !self.record_path(&base).exists() {
             return base;
         }
@@ -421,14 +423,14 @@ impl JobRegistry {
             let pid = record.pid as i32;
             unsafe {
                 libc::kill(-pid, libc::SIGTERM);
-                if !is_process_alive(record.pid) {
+                if is_process_alive(record.pid) {
                     libc::kill(pid, libc::SIGTERM);
                 }
             }
             if !self.wait_for_exit(id, 1500) {
                 unsafe {
                     libc::kill(-pid, libc::SIGKILL);
-                    if !is_process_alive(record.pid) {
+                    if is_process_alive(record.pid) {
                         libc::kill(pid, libc::SIGKILL);
                     }
                 }
@@ -589,6 +591,17 @@ mod tests {
     }
 
     #[test]
+    fn next_id_is_unique_for_back_to_back_calls() {
+        let (_root, registry) = registry("unique-ids");
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..64 {
+            let id = registry.next_id();
+            assert!(valid_id(&id), "{id}");
+            assert!(seen.insert(id.clone()), "duplicate job id {id}");
+        }
+    }
+
+    #[test]
     fn start_wait_logs_and_clear_finished() {
         let (_root, registry) = registry("run");
         let cwd = std::env::temp_dir();
@@ -634,6 +647,42 @@ mod tests {
         assert!(!is_process_alive(record.pid));
         let again = registry.kill(&record.id).unwrap();
         assert_eq!(again.status, JobStatus::Killed);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn kill_signals_a_pid_outside_its_process_group() {
+        let (_root, registry) = registry("kill-fallback");
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mut record = sample_record("job-detached", pid, JobStatus::Running);
+        record.pid_start = process_start_ticks(pid);
+        registry.write_record(&record).unwrap();
+        let killed = registry.kill("job-detached").unwrap();
+        assert_eq!(killed.status, JobStatus::Killed);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut reaped = false;
+        while std::time::Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                reaped = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !reaped {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(
+            reaped,
+            "kill must stop a job whose pid is not a group leader"
+        );
     }
 
     #[test]

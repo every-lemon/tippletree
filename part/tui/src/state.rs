@@ -740,6 +740,21 @@ impl SessionTab {
                     _ => message.parts.push(Part::Reasoning(text)),
                 }
             }
+            AppEvent::StreamReset { text, thinking } => {
+                if let Some(message) = self.messages.last_mut() {
+                    if message.role == Role::Assistant && message.streaming {
+                        message
+                            .parts
+                            .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                        if !thinking.is_empty() {
+                            message.parts.push(Part::Reasoning(thinking));
+                        }
+                        if !text.is_empty() {
+                            message.parts.push(Part::Text(text));
+                        }
+                    }
+                }
+            }
             AppEvent::ToolCallStarted { name, summary } => {
                 let message = self.current_message();
                 message.parts.push(Part::Tool(ToolCall {
@@ -1032,6 +1047,10 @@ pub enum AppEvent {
     MessageStarted(Role),
     Delta(String),
     ReasoningDelta(String),
+    StreamReset {
+        text: String,
+        thinking: String,
+    },
     ToolCallStarted {
         name: String,
         summary: String,
@@ -1403,6 +1422,7 @@ pub struct TuiState {
     pub reduced_motion: bool,
     pub prefs_dirty: bool,
     pub pane_rects: Option<PaneRects>,
+    pub terminal_size: (u16, u16),
     pub hits: Vec<Hit>,
     pub drag: Option<DragState>,
     pub overlay_since: Option<u64>,
@@ -1438,6 +1458,7 @@ pub struct TuiState {
     pub keymap: Keymap,
     pub session_tabs: Vec<SessionTab>,
     pub active_tab: usize,
+    pub session_drafts: std::collections::HashMap<String, (String, usize)>,
     pub next_tab_id: u64,
     pub tab_close_confirm: bool,
     pub workspace_search: Option<WorkspaceSearch>,
@@ -1575,6 +1596,7 @@ impl TuiState {
             reduced_motion: false,
             prefs_dirty: false,
             pane_rects: None,
+            terminal_size: (0, 0),
             hits: Vec::new(),
             drag: None,
             overlay_since: None,
@@ -1613,6 +1635,7 @@ impl TuiState {
             keymap: Keymap::default(),
             session_tabs: vec![SessionTab::empty(1)],
             active_tab: 0,
+            session_drafts: std::collections::HashMap::new(),
             next_tab_id: 2,
             tab_close_confirm: false,
             workspace_search: None,
@@ -2995,7 +3018,11 @@ impl TuiState {
             .as_ref()
             .map(|picker| picker.selected)
             .unwrap_or(0);
-        selected.min(self.sessions.len())
+        if self.session_search.is_empty() {
+            selected.min(self.sessions.len())
+        } else {
+            selected.min(self.session_search_results.len().saturating_sub(1))
+        }
     }
 
     pub fn set_models(&mut self, models: Vec<ModelOption>) {
@@ -3251,7 +3278,15 @@ impl TuiState {
                 }
                 Vec::new()
             }
-            Event::Resize(_, _) => Vec::new(),
+            Event::Resize(width, height) => {
+                let width = width.max(1);
+                let height = height.max(1);
+                self.terminal_size = (width, height);
+                if self.pane_rects.is_some() {
+                    self.update_layout(Rect::new(0, 0, width, height));
+                }
+                Vec::new()
+            }
             Event::Focus(focused) => {
                 self.focused = focused;
                 if focused {
@@ -3289,7 +3324,6 @@ impl TuiState {
                     _ => message.parts.push(Part::Text(text)),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::ReasoningDelta(text) => {
                 let message = self.current_message();
@@ -3298,7 +3332,21 @@ impl TuiState {
                     _ => message.parts.push(Part::Reasoning(text)),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
+            }
+            AppEvent::StreamReset { text, thinking } => {
+                if let Some(message) = self.messages.last_mut() {
+                    if message.role == Role::Assistant && message.streaming {
+                        message
+                            .parts
+                            .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                        if !thinking.is_empty() {
+                            message.parts.push(Part::Reasoning(thinking));
+                        }
+                        if !text.is_empty() {
+                            message.parts.push(Part::Text(text));
+                        }
+                    }
+                }
             }
             AppEvent::ToolCallStarted { name, summary } => {
                 let started_ms = self.elapsed_ms;
@@ -3324,7 +3372,6 @@ impl TuiState {
                     checkpoint_id: None,
                 }));
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::ToolCallProgress(text) => {
                 let message = self.current_message();
@@ -3369,7 +3416,6 @@ impl TuiState {
                     })),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::Compacted { saved_tokens } => {
                 self.messages.push(Message::new(
@@ -3386,6 +3432,7 @@ impl TuiState {
             }
             AppEvent::DiffUpdated(lines) => {
                 self.diff = lines;
+                self.sidebar_scroll = 0;
             }
             AppEvent::MessageCompleted => {
                 let was_streaming = self.status == Status::Streaming;
@@ -3513,6 +3560,20 @@ impl TuiState {
                 }
             }
             AppEvent::SessionChanged { id } => {
+                if self.session_id != id {
+                    if !self.session_id.is_empty() {
+                        self.session_drafts
+                            .insert(self.session_id.clone(), (self.input.clone(), self.cursor));
+                    }
+                    if let Some((draft, cursor)) = self.session_drafts.remove(&id) {
+                        self.input = draft;
+                        self.cursor = cursor;
+                    } else {
+                        self.input.clear();
+                        self.cursor = 0;
+                    }
+                    self.mention = None;
+                }
                 self.session_id = id;
                 if let Some(tab) = self.session_tabs.get_mut(self.active_tab) {
                     tab.session_id = self.session_id.clone();
@@ -3531,6 +3592,20 @@ impl TuiState {
                 tokens,
                 cost_micros,
             } => {
+                if self.session_id != id {
+                    if !self.session_id.is_empty() {
+                        self.session_drafts
+                            .insert(self.session_id.clone(), (self.input.clone(), self.cursor));
+                    }
+                    if let Some((draft, cursor)) = self.session_drafts.remove(&id) {
+                        self.input = draft;
+                        self.cursor = cursor;
+                    } else {
+                        self.input.clear();
+                        self.cursor = 0;
+                    }
+                    self.mention = None;
+                }
                 self.session_id = id;
                 if let Some(tab) = self.session_tabs.get_mut(self.active_tab) {
                     tab.session_id = self.session_id.clone();
@@ -3658,6 +3733,14 @@ impl TuiState {
             }
             AppEvent::SkillsLoaded(skills) => {
                 self.skills = skills;
+                if self.skills.is_empty() {
+                    self.skill_picker = None;
+                } else {
+                    let max = self.filtered_skills().len().saturating_sub(1);
+                    if let Some(picker) = self.skill_picker.as_mut() {
+                        picker.selected = picker.selected.min(max);
+                    }
+                }
             }
             AppEvent::SessionSearchResults(results) => {
                 self.session_search_results = results;
@@ -4441,7 +4524,13 @@ impl TuiState {
         if self.settings_open {
             return self.handle_settings_key(key);
         }
-        if self.keymap.matches(Action::Settings, &key) {
+        if self.model_picker.is_some() {
+            return self.handle_picker_key(key);
+        }
+        if self.keymap.matches(Action::Settings, &key)
+            && self.session_picker.is_none()
+            && !self.palette_active()
+        {
             self.settings_open = true;
             self.settings_selected = 0;
             return Vec::new();
@@ -4501,9 +4590,6 @@ impl TuiState {
         if self.visual.is_some() {
             return self.handle_visual_key(key);
         }
-        if self.model_picker.is_some() {
-            return self.handle_picker_key(key);
-        }
         if self.help_open {
             self.help_open = false;
             return Vec::new();
@@ -4545,15 +4631,15 @@ impl TuiState {
 
         match key.code {
             KeyCode::Esc => {
-                if !self.input.is_empty() {
-                    self.input.clear();
-                    self.cursor = 0;
-                } else if self.is_streaming() {
+                if self.is_streaming() {
                     self.status = Status::Idle;
                     if let Some(message) = self.messages.last_mut() {
                         message.streaming = false;
                     }
                     return vec![Effect::Interrupt];
+                } else if !self.input.is_empty() {
+                    self.input.clear();
+                    self.cursor = 0;
                 } else {
                     self.quit = true;
                     return vec![Effect::Quit];
@@ -6241,6 +6327,19 @@ impl TuiState {
                     self.palette_selected = 0;
                     return vec![Effect::SubmitTemplate(input)];
                 }
+                if let Some(name) = input.strip_prefix('/') {
+                    let name = name.trim().to_string();
+                    self.input.clear();
+                    self.cursor = 0;
+                    self.palette_selected = 0;
+                    if !name.is_empty() {
+                        self.messages.push(Message::new(
+                            Role::System,
+                            format!("unknown command /{name} (try /help)"),
+                        ));
+                        self.scroll_from_bottom = 0;
+                    }
+                }
             }
             KeyCode::Backspace => self.backspace(),
             KeyCode::Char(ch)
@@ -6999,10 +7098,10 @@ impl TuiState {
     fn insert_str(&mut self, text: &str) {
         let mut chars = self.chars();
         let pos = self.cursor.min(chars.len());
-        for (offset, ch) in text.chars().enumerate() {
-            chars.insert(pos + offset, ch);
-        }
-        self.rebuild(chars, pos + text.chars().count());
+        let inserted: Vec<char> = text.chars().collect();
+        let count = inserted.len();
+        chars.splice(pos..pos, inserted);
+        self.rebuild(chars, pos + count);
     }
 
     fn backspace(&mut self) {
@@ -7429,6 +7528,45 @@ mod tests {
     }
 
     #[test]
+    fn stream_reset_drops_partial_assistant_text_and_reasoning() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::ReasoningDelta("thinking".to_string()));
+        state.apply_app(AppEvent::Delta("partial answer".to_string()));
+        state.apply_app(AppEvent::StreamReset {
+            text: String::new(),
+            thinking: String::new(),
+        });
+        let message = state.messages.last().expect("assistant message kept");
+        assert!(
+            message.parts.is_empty(),
+            "partial parts cleared: {:?}",
+            message.parts
+        );
+        state.apply_app(AppEvent::Delta("complete".to_string()));
+        let message = state.messages.last().expect("assistant message kept");
+        assert_eq!(message.parts, vec![Part::Text("complete".to_string())]);
+    }
+
+    #[test]
+    fn stream_reset_keeps_the_text_committed_before_the_failed_attempt() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::Delta("first half ".to_string()));
+        state.apply_app(AppEvent::Delta("second".to_string()));
+        state.apply_app(AppEvent::StreamReset {
+            text: "first half ".to_string(),
+            thinking: String::new(),
+        });
+        state.apply_app(AppEvent::Delta("third".to_string()));
+        let message = state.messages.last().expect("assistant message kept");
+        assert_eq!(
+            message.parts,
+            vec![Part::Text("first half third".to_string())]
+        );
+    }
+
+    #[test]
     fn esc_clears_input_then_interrupts_then_quits() {
         let mut state = TuiState::new();
         typed(&mut state, "draft");
@@ -7444,6 +7582,21 @@ mod tests {
         let effects = state.apply(key(KeyCode::Esc));
         assert_eq!(effects, vec![Effect::Quit]);
         assert!(state.quit);
+    }
+
+    #[test]
+    fn esc_interrupts_streaming_without_discarding_the_draft() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::Delta("partial".to_string()));
+        typed(&mut state, "next prompt");
+        let effects = state.apply(key(KeyCode::Esc));
+        assert_eq!(effects, vec![Effect::Interrupt]);
+        assert!(!state.is_streaming());
+        assert_eq!(state.input, "next prompt");
+        assert_eq!(state.cursor, 11);
+        state.apply(key(KeyCode::Esc));
+        assert_eq!(state.input, "");
     }
 
     #[test]
@@ -7484,6 +7637,34 @@ mod tests {
         state.apply(key(KeyCode::Char('j')));
         assert_eq!(state.scroll_from_bottom, 1);
         state.apply(key(KeyCode::Char('G')));
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn streaming_events_keep_the_scrolled_transcript_position() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first".to_string())));
+        assert_eq!(state.scroll_from_bottom, 0);
+        state.scroll_from_bottom = 12;
+        state.apply(Event::App(AppEvent::Delta(" more".to_string())));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::ReasoningDelta("think".to_string())));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read".to_string(),
+            summary: "{\"path\":\"src/lib.rs\"}".to_string(),
+        }));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::SubagentEvent {
+            subagent_id: "sub-1".to_string(),
+            text: "working".to_string(),
+        }));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.focus = Focus::Transcript;
+        state.apply(key(KeyCode::Char('G')));
+        assert_eq!(state.scroll_from_bottom, 0);
+        state.apply(Event::App(AppEvent::Delta(" tail".to_string())));
         assert_eq!(state.scroll_from_bottom, 0);
     }
 
@@ -7619,6 +7800,29 @@ mod tests {
         assert_eq!(state.palette_matches()[0].0, "/help");
         state.apply(key(KeyCode::Tab));
         assert_eq!(state.input, "/help");
+    }
+
+    #[test]
+    fn unknown_slash_command_shows_help_hint() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/status");
+        assert!(state.palette_active());
+        assert!(state.palette_matches().is_empty());
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.input.is_empty());
+        let last = state.messages.last().expect("system message");
+        assert_eq!(last.role, Role::System);
+        let text = last
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("unknown command /status"), "{text}");
+        assert!(text.contains("/help"), "{text}");
     }
 
     #[test]
@@ -7864,6 +8068,22 @@ mod tests {
     }
 
     #[test]
+    fn paste_inserts_a_large_payload_in_the_middle_of_the_draft() {
+        let mut state = TuiState::new();
+        state.set_input("head tail");
+        state.cursor = 5;
+        let payload: String = "x".repeat(120_000);
+        let started = std::time::Instant::now();
+        state.apply(Event::Paste(payload.clone()));
+        let elapsed = started.elapsed();
+        assert_eq!(state.input.chars().count(), 9 + 120_000);
+        assert!(state.input.starts_with("head xxxxxxxxxx"));
+        assert!(state.input.ends_with("tail"));
+        assert_eq!(state.cursor, 5 + 120_000);
+        assert!(elapsed.as_secs() < 2, "paste took {elapsed:?}");
+    }
+
+    #[test]
     fn paste_single_line_has_no_note_and_submit_clears_it() {
         let mut state = TuiState::new();
         state.apply(Event::Paste("hello".to_string()));
@@ -8056,6 +8276,24 @@ mod tests {
     }
 
     #[test]
+    fn resize_event_stores_size_and_relayouts_panes() {
+        let mut state = TuiState::new();
+        assert_eq!(state.terminal_size, (0, 0));
+        state.apply(Event::Resize(120, 40));
+        assert_eq!(state.terminal_size, (120, 40));
+        assert!(state.pane_rects.is_none());
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        state.apply(Event::Resize(70, 20));
+        assert_eq!(state.terminal_size, (70, 20));
+        let rects = state.pane_rects.unwrap();
+        assert_eq!(rects.status_bar.y, 19);
+        assert_eq!(rects.status_bar.height, 1);
+        assert_eq!(rects.transcript.width, 70);
+        state.apply(Event::Resize(0, 0));
+        assert_eq!(state.terminal_size, (1, 1));
+    }
+
+    #[test]
     fn mouse_click_focuses_panes_and_switches_sidebar_tabs() {
         let mut state = TuiState::new();
         state.sidebar_open = true;
@@ -8138,6 +8376,17 @@ mod tests {
         ));
         assert_eq!(state.sidebar_scroll, 3);
         assert_eq!(state.scroll_from_bottom, 3);
+    }
+
+    #[test]
+    fn refreshed_diff_resets_sidebar_scroll() {
+        let mut state = TuiState::new();
+        state.sidebar_scroll = 18;
+        state.apply(Event::App(AppEvent::DiffUpdated(vec![DiffLine {
+            kind: '+',
+            text: "first".to_string(),
+        }])));
+        assert_eq!(state.sidebar_scroll, 0);
     }
 
     #[test]
@@ -8247,6 +8496,36 @@ mod tests {
     }
 
     #[test]
+    fn settings_shortcut_does_not_fire_while_model_picker_is_open() {
+        let mut state = TuiState::new();
+        state.model_picker = Some(ModelPicker {
+            filter: String::new(),
+            selected: 0,
+        });
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.model_picker.is_some());
+    }
+
+    #[test]
+    fn settings_shortcut_stays_closed_under_session_picker_and_palette() {
+        let mut state = TuiState::new();
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.session_picker.is_some());
+        state.session_picker = None;
+        typed(&mut state, "/");
+        assert!(state.palette_active());
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.palette_active());
+    }
+
+    #[test]
     fn settings_overlay_cycles_theme_and_toggles_options() {
         let mut state = TuiState::new();
         state.had_user_message = true;
@@ -8256,10 +8535,10 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::SaveTheme {
-                theme: "sunset".to_string()
+                theme: "dark".to_string()
             }]
         );
-        assert_eq!(state.theme.name, "sunset");
+        assert_eq!(state.theme.name, "dark");
         state.apply(key(KeyCode::Down));
         state.apply(key(KeyCode::Enter));
         assert!(!state.mouse_enabled);
@@ -9612,6 +9891,25 @@ mod tests {
     }
 
     #[test]
+    fn skill_picker_closes_when_skills_disappear() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![
+            ("reviewer".to_string(), "Review a diff".to_string()),
+            ("deploy".to_string(), "Ship a release".to_string()),
+        ])));
+        typed(&mut state, "/skill");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.skill_picker.is_some());
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![(
+            "reviewer".to_string(),
+            "Review a diff".to_string(),
+        )])));
+        assert_eq!(state.skill_picker.as_ref().unwrap().selected, 0);
+        state.apply(Event::App(AppEvent::SkillsLoaded(Vec::new())));
+        assert!(state.skill_picker.is_none());
+    }
+
+    #[test]
     fn skill_picker_filters_and_runs_selection() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::SkillsLoaded(vec![
@@ -9708,6 +10006,91 @@ mod tests {
         );
         assert!(state.session_picker.is_none());
         assert!(state.session_search.is_empty());
+    }
+
+    #[test]
+    fn session_picker_search_selection_uses_result_count() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: Some("Cache pass".to_string()),
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        for ch in "cache".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(Event::App(AppEvent::SessionSearchResults(vec![
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "first".to_string(),
+                last_used: 10,
+                message_index: 0,
+            },
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "second".to_string(),
+                last_used: 10,
+                message_index: 2,
+            },
+            SessionSearchEntry {
+                session_id: "def".to_string(),
+                title: None,
+                snippet: "third".to_string(),
+                last_used: 9,
+                message_index: 4,
+            },
+        ])));
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.session_picker_index(), 2);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ResumeSessionAt {
+                id: "def".to_string(),
+                message_index: 4,
+            }]
+        );
+    }
+
+    #[test]
+    fn session_switch_preserves_per_session_composer_drafts() {
+        let mut state = TuiState::new();
+        state.session_id = "alpha".to_string();
+        typed(&mut state, "draft alpha");
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "beta".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert_eq!(state.input, "");
+        typed(&mut state, "draft beta");
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "alpha".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert_eq!(state.input, "draft alpha");
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "beta".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert_eq!(state.input, "draft beta");
     }
 
     #[test]

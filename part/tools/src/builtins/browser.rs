@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -350,6 +350,28 @@ fn context_switching(message: &str) -> bool {
         || lower.contains("cannot find default execution context")
 }
 
+fn write_screenshot(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("screenshot.png");
+    let tmp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        PROFILE_COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    if let Err(err) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.to_string());
+    }
+    std::fs::rename(&tmp, path).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        err.to_string()
+    })
+}
+
 fn js_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
@@ -624,11 +646,28 @@ impl BrowserSession {
             .unwrap_or(Value::Null))
     }
 
-    async fn wait_ready(&mut self, timeout_ms: u64) -> Result<(), String> {
+    async fn wait_ready(
+        &mut self,
+        timeout_ms: u64,
+        target: &str,
+        previous: Option<&str>,
+    ) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
         loop {
-            let state = self.evaluate("document.readyState").await?;
-            if state.as_str() == Some("complete") {
+            let state = self.evaluate("document.readyState").await.ok();
+            let href = self.evaluate("location.href").await.ok();
+            let complete = state.as_ref().and_then(Value::as_str) == Some("complete");
+            let arrived = match href.as_ref().and_then(Value::as_str) {
+                Some(current) => match previous {
+                    Some(before) if normalize_url(before) == normalize_url(target) => {
+                        normalize_url(current) == normalize_url(target)
+                    }
+                    Some(before) => current != before,
+                    None => true,
+                },
+                None => false,
+            };
+            if complete && arrived {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
@@ -823,8 +862,15 @@ impl Tool for BrowserTool {
                     .and_then(Value::as_str)
                     .ok_or_else(|| "missing url".to_string())?;
                 validate_browser_url(url)?;
+                let previous = session
+                    .evaluate("location.href")
+                    .await
+                    .ok()
+                    .and_then(|value| value.as_str().map(str::to_string));
                 session.call("Page.navigate", json!({"url": url})).await?;
-                session.wait_ready(timeout_ms).await?;
+                session
+                    .wait_ready(timeout_ms, url, previous.as_deref())
+                    .await?;
                 let current = session
                     .evaluate("location.href")
                     .await
@@ -918,13 +964,22 @@ impl Tool for BrowserTool {
                 let quoted = js_string(selector);
                 let script = format!("document.querySelector({quoted}) !== null");
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+                let mut navigating = false;
                 loop {
-                    if session.evaluate(&script).await? == Value::Bool(true) {
-                        break;
+                    match session.evaluate(&script).await {
+                        Ok(Value::Bool(true)) => break,
+                        Ok(_) => navigating = false,
+                        Err(message) if context_switching(&message) => navigating = true,
+                        Err(message) => return Err(message),
                     }
                     if tokio::time::Instant::now() >= deadline {
+                        let suffix = if navigating {
+                            " (the page kept navigating)"
+                        } else {
+                            ""
+                        };
                         return Err(format!(
-                            "selector not found within {timeout_ms} ms: {selector}"
+                            "selector not found within {timeout_ms} ms: {selector}{suffix}"
                         ));
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -993,10 +1048,7 @@ impl Tool for BrowserTool {
                 let full_path = ctx
                         .check_path(target, PathMode::Write)
                         .map_err(|err| err.to_string())?;
-                if let Some(parent) = full_path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                std::fs::write(&full_path, &bytes).map_err(|err| err.to_string())?;
+                write_screenshot(&full_path, &bytes)?;
                 let mut images = Vec::new();
                 if let Ok(image) = tipple_provider::ImageContent::from_file(
                     full_path.to_string_lossy().to_string(),
@@ -1039,6 +1091,43 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn screenshot_write_is_atomic_and_leaves_no_partial_file() {
+        let dir = temp_dir("shot");
+        let target = dir.join("shot.png");
+        write_screenshot(&target, b"png-bytes").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"png-bytes");
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name != "shot.png")
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+
+        let blocked = dir.join("blocked.png");
+        std::fs::create_dir_all(&blocked).unwrap();
+        assert!(write_screenshot(&blocked, b"partial").is_err());
+        assert!(
+            blocked.is_dir(),
+            "a failed rename must not replace the existing directory"
+        );
+        let leftover_tmp: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftover_tmp.is_empty(),
+            "failed capture left temp files: {leftover_tmp:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()

@@ -40,6 +40,25 @@ fn canonical_string(path: &PathBuf) -> String {
         .into_owned()
 }
 
+fn workspace_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut resolved: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        if !resolved.contains(&canonical) {
+            resolved.push(canonical);
+        }
+    }
+    resolved
+        .iter()
+        .filter(|candidate| {
+            !resolved
+                .iter()
+                .any(|other| other != *candidate && candidate.starts_with(other))
+        })
+        .cloned()
+        .collect()
+}
+
 fn same_workspace(session_cwd: &str, workspace: &str) -> bool {
     if session_cwd == workspace {
         return true;
@@ -116,6 +135,9 @@ pub fn collect_sessions_from(
         entry.2 += 1;
     }
     let mut summaries = store.list().unwrap_or_default();
+    let window_start_ms = first.max(0) as u64 * 86_400_000;
+    summaries
+        .retain(|summary| summary.updated_at >= window_start_ms && summary.updated_at <= now_ms);
     summaries.sort_by(|left, right| {
         right
             .updated_at
@@ -138,11 +160,12 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         skip_issues: options.skip_issues,
         ..HealthOptions::default()
     };
-    let (summaries, usage_by_session, session_rows) =
-        collect_sessions(options.session_limit, options.days);
+    let (summaries, usage_by_session, _) = collect_sessions(options.session_limit, options.days);
     let mut reports = Vec::new();
-    for path in paths {
+    let mut reported: Vec<String> = Vec::new();
+    for path in &workspace_paths(paths) {
         let workspace = canonical_string(path);
+        reported.push(workspace.clone());
         let mut report = health::collect(path, &health_options).await;
         let matching: Vec<&SessionSummary> = summaries
             .iter()
@@ -190,6 +213,12 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         }
         reports.push(report);
     }
+    let session_rows = scoped_session_rows(
+        &summaries,
+        &usage_by_session,
+        &reported,
+        options.session_limit,
+    );
     json!({
         "generated_at_ms": now_ms,
         "window_days": options.days,
@@ -246,6 +275,24 @@ fn summary_line(report: &Value) -> String {
     format!(
         "{test_files} test files / {test_cases} cases | coverage {coverage} | {deps} deps ({lock}) | issues {issues}"
     )
+}
+
+fn scoped_session_rows(
+    summaries: &[SessionSummary],
+    usage_by_session: &BTreeMap<String, (f64, u64, u64)>,
+    workspaces: &[String],
+    limit: usize,
+) -> Vec<Value> {
+    summaries
+        .iter()
+        .filter(|summary| {
+            workspaces
+                .iter()
+                .any(|workspace| same_workspace(&summary.cwd, workspace))
+        })
+        .take(limit.max(1))
+        .map(|summary| session_row(summary, usage_by_session.get(&summary.id)))
+        .collect()
 }
 
 pub fn format_dashboard(value: &Value) -> String {
@@ -364,10 +411,30 @@ fn escape_html(text: &str) -> String {
 }
 
 pub fn render_html(value: &Value, reports: &[Value]) -> String {
-    let sessions = value
+    let workspaces: Vec<&str> = reports
+        .iter()
+        .filter_map(|report| {
+            report
+                .get("workspace")
+                .and_then(Value::as_str)
+                .or_else(|| report.get("path").and_then(Value::as_str))
+        })
+        .collect();
+    let sessions: Vec<Value> = value
         .get("sessions")
         .and_then(Value::as_array)
-        .cloned()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|session| {
+                    let cwd = session.get("cwd").and_then(Value::as_str).unwrap_or("");
+                    workspaces
+                        .iter()
+                        .any(|workspace| same_workspace(cwd, workspace))
+                })
+                .cloned()
+                .collect()
+        })
         .unwrap_or_default();
     let mut rows = String::new();
     for session in &sessions {
@@ -509,6 +576,42 @@ mod tests {
     }
 
     #[test]
+    fn report_sessions_are_limited_to_the_reported_workspaces() {
+        let root = fixture_root("scope");
+        let day = 86_400_000u64;
+        let now_ms = 20_000 * day + 1_000;
+        write_session(
+            &root,
+            "inside",
+            "/work/repo",
+            "Inside",
+            &[message_event(now_ms - 1_000)],
+        );
+        write_session(
+            &root,
+            "outside",
+            "/work/other",
+            "Outside",
+            &[message_event(now_ms - 500)],
+        );
+        let store = SessionStore::new(root.join("sessions"));
+        let ledger = UsageLedger::new(root.join("ledger.jsonl"));
+        let (summaries, usage, all_rows) = collect_sessions_from(&store, &ledger, 10, 30, now_ms);
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(all_rows.len(), 2);
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/work/repo".to_string()], 10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "inside");
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/work".to_string()], 10);
+        assert_eq!(rows.len(), 2);
+
+        let rows = scoped_session_rows(&summaries, &usage, &["/elsewhere".to_string()], 10);
+        assert!(rows.is_empty());
+    }
+
+    #[test]
     fn session_totals_match_raw_session_usage_and_day_window() {
         let root = fixture_root("sessions");
         let day = 86_400_000u64;
@@ -578,6 +681,103 @@ mod tests {
         let (_, _, all_rows) = collect_sessions_from(&store, &ledger, 10, 30, now_ms);
         assert_eq!(all_rows.len(), 2);
         assert_eq!(all_rows[1]["cost_usd"], rows[1]["cost_usd"]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn html_report_lists_only_sessions_from_the_requested_workspaces() {
+        let value = json!({
+            "generated_at_ms": 1_700_000_000_000u64,
+            "window_days": 90,
+            "workspaces": [sample_report()],
+            "sessions": [
+                {
+                    "id": "here",
+                    "title": "Fix parser",
+                    "cwd": "/tmp/demo",
+                    "model": "claude",
+                    "messages": 6,
+                    "updated_at_ms": 1_700_000_000_000u64,
+                    "cost_usd": 0.5,
+                    "tokens": 1000,
+                    "requests": 2,
+                },
+                {
+                    "id": "elsewhere",
+                    "title": "Other repo work",
+                    "cwd": "/tmp/elsewhere",
+                    "model": "claude",
+                    "messages": 3,
+                    "updated_at_ms": 1_700_000_000_000u64,
+                    "cost_usd": 0.9,
+                    "tokens": 400,
+                    "requests": 1,
+                },
+            ],
+        });
+        let html = render_html(&value, &[sample_report()]);
+        assert!(html.contains("Fix parser"), "{html}");
+        assert!(
+            !html.contains("Other repo work"),
+            "a workspace report must not list another workspace's sessions"
+        );
+    }
+
+    #[test]
+    fn duplicate_and_nested_workspaces_are_collapsed() {
+        let root = fixture_root("workspaces");
+        let nested = root.join("sessions");
+        let single = workspace_paths(&[root.clone(), root.clone()]);
+        assert_eq!(
+            single.len(),
+            1,
+            "the same workspace given twice is reported once"
+        );
+        assert_eq!(single[0], std::fs::canonicalize(&root).unwrap());
+        let nested_first = workspace_paths(&[nested.clone(), root.clone()]);
+        assert_eq!(
+            nested_first,
+            vec![std::fs::canonicalize(&root).unwrap()],
+            "a nested workspace is already covered by its parent"
+        );
+        let both_siblings = workspace_paths(&[
+            root.join("sessions"),
+            root.join("sessions").join("..").join("sessions"),
+        ]);
+        assert_eq!(both_siblings.len(), 1);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn sessions_outside_the_window_are_dropped() {
+        let root = fixture_root("window");
+        let day = 86_400_000u64;
+        let today = 20_000u64;
+        let now_ms = today * day + 43_200_000;
+        let old = (today - 45) * day + 1_000;
+        let fresh = (today - 2) * day + 5_000;
+
+        write_session(&root, "old", "/work/repo", "Ancient", &[message_event(old)]);
+        write_session(
+            &root,
+            "fresh",
+            "/work/repo",
+            "Fresh",
+            &[message_event(fresh)],
+        );
+        let ledger = UsageLedger::new(root.join("ledger.jsonl"));
+        let store = SessionStore::new(root.join("sessions"));
+
+        let (summaries, _, rows) = collect_sessions_from(&store, &ledger, 10, 7, now_ms);
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].id, "fresh");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "fresh");
+
+        let (wide, _, wide_rows) = collect_sessions_from(&store, &ledger, 10, 90, now_ms);
+        assert_eq!(wide.len(), 2);
+        assert_eq!(wide_rows[0]["id"], "fresh");
+        assert_eq!(wide_rows[1]["id"], "old");
         std::fs::remove_dir_all(&root).ok();
     }
 }

@@ -3,7 +3,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,6 +20,47 @@ const FAVICON: &str = include_str!("../../../assets/brand/tippletree-icon.svg");
 const MAX_HEADER_LINE: usize = 16 * 1024;
 const MAX_HEADERS: usize = 128;
 const MAX_BODY: usize = 32 * 1024 * 1024;
+const LOGIN_MAX_FAILURES: usize = 5;
+const LOGIN_FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const LOGIN_LOCKOUT: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct LoginThrottle {
+    failures: VecDeque<Instant>,
+    blocked_until: Option<Instant>,
+}
+
+impl LoginThrottle {
+    fn retry_after(&mut self, now: Instant) -> Option<Duration> {
+        let until = self.blocked_until?;
+        if now >= until {
+            self.blocked_until = None;
+            self.failures.clear();
+            return None;
+        }
+        Some(until.saturating_duration_since(now))
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        while let Some(front) = self.failures.front() {
+            if now.saturating_duration_since(*front) > LOGIN_FAILURE_WINDOW {
+                self.failures.pop_front();
+            } else {
+                break;
+            }
+        }
+        self.failures.push_back(now);
+        if self.failures.len() >= LOGIN_MAX_FAILURES {
+            self.blocked_until = Some(now + LOGIN_LOCKOUT);
+            self.failures.clear();
+        }
+    }
+
+    fn record_success(&mut self) {
+        self.failures.clear();
+        self.blocked_until = None;
+    }
+}
 
 pub struct WebHandle {
     pub addr: SocketAddr,
@@ -179,9 +220,83 @@ enum CancelOutcome {
 struct TaskStore {
     next_id: u64,
     tasks: BTreeMap<String, TaskRecord>,
+    pending_path: Option<std::path::PathBuf>,
 }
 
 impl TaskStore {
+    fn with_pending_path(pending_path: Option<std::path::PathBuf>) -> Self {
+        let mut store = Self {
+            pending_path,
+            ..Default::default()
+        };
+        store.recover_pending();
+        store
+    }
+
+    fn recover_pending(&mut self) {
+        let Some(path) = self.pending_path.clone() else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let records: Vec<TaskRecord> = match serde_json::from_str(&text) {
+            Ok(records) => records,
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                return;
+            }
+        };
+        let mut interrupted = 0;
+        for mut task in records {
+            if matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
+                task.status = TaskStatus::Failed;
+                task.error = Some("server restarted before the task finished".to_string());
+                interrupted += 1;
+            }
+            if let Some(number) = task
+                .id
+                .strip_prefix("task-")
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                self.next_id = self.next_id.max(number);
+            }
+            self.tasks.insert(task.id.clone(), task);
+        }
+        if interrupted > 0 {
+            eprintln!(
+                "tipple: marked {interrupted} interrupted headless task(s) failed after restart"
+            );
+        }
+        self.persist_pending();
+    }
+
+    fn persist_pending(&self) {
+        let Some(path) = &self.pending_path else {
+            return;
+        };
+        let pending: Vec<&TaskRecord> = self
+            .tasks
+            .values()
+            .filter(|task| matches!(task.status, TaskStatus::Queued | TaskStatus::Running))
+            .collect();
+        if pending.is_empty() {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(parent);
+        let Ok(text) = serde_json::to_string(&pending) else {
+            return;
+        };
+        let temp = path.with_extension("tmp");
+        if std::fs::write(&temp, text).is_ok() {
+            let _ = std::fs::rename(&temp, path);
+        }
+    }
+
     fn queued_count(&self) -> usize {
         self.tasks
             .values()
@@ -206,22 +321,27 @@ impl TaskStore {
             created_at: now_millis(),
         };
         self.tasks.insert(id, record.clone());
+        self.persist_pending();
         Some(record)
     }
 
     fn cancel(&mut self, id: &str) -> CancelOutcome {
-        let Some(task) = self.tasks.get_mut(id) else {
-            return CancelOutcome::NotFound;
+        let outcome = match self.tasks.get_mut(id) {
+            None => return CancelOutcome::NotFound,
+            Some(task) => match task.status {
+                TaskStatus::Queued => {
+                    task.status = TaskStatus::Canceled;
+                    task.error = Some("canceled before start".to_string());
+                    CancelOutcome::Canceled(task.clone())
+                }
+                TaskStatus::Canceled => CancelOutcome::Canceled(task.clone()),
+                _ => CancelOutcome::Conflict,
+            },
         };
-        match task.status {
-            TaskStatus::Queued => {
-                task.status = TaskStatus::Canceled;
-                task.error = Some("canceled before start".to_string());
-                CancelOutcome::Canceled(task.clone())
-            }
-            TaskStatus::Canceled => CancelOutcome::Canceled(task.clone()),
-            _ => CancelOutcome::Conflict,
+        if matches!(outcome, CancelOutcome::Canceled(_)) {
+            self.persist_pending();
         }
+        outcome
     }
 
     fn cancel_queued(&mut self, reason: &str) -> usize {
@@ -232,6 +352,9 @@ impl TaskStore {
                 task.error = Some(reason.to_string());
                 canceled += 1;
             }
+        }
+        if canceled > 0 {
+            self.persist_pending();
         }
         canceled
     }
@@ -244,6 +367,9 @@ impl TaskStore {
                 task.error = Some(reason.to_string());
                 canceled += 1;
             }
+        }
+        if canceled > 0 {
+            self.persist_pending();
         }
         canceled
     }
@@ -344,6 +470,7 @@ struct Bridge {
     task_tx: mpsc::UnboundedSender<String>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     relay: Arc<ApprovalRelay>,
+    login: Arc<Mutex<LoginThrottle>>,
     next_id: AtomicU64,
 }
 
@@ -354,6 +481,7 @@ impl Bridge {
         options: ServeOptions,
         addr_url: String,
     ) -> io::Result<Self> {
+        let task_store_path = options.task_store.clone();
         let approval_config = options.config.approval_push.clone();
         let public_url = if approval_config.public_url.trim().is_empty() {
             addr_url
@@ -424,7 +552,7 @@ impl Bridge {
             events.clone(),
         ));
         let relay_for_reader = relay.clone();
-        let tasks = Arc::new(Mutex::new(TaskStore::default()));
+        let tasks = Arc::new(Mutex::new(TaskStore::with_pending_path(task_store_path)));
         let (task_tx, task_rx) = mpsc::unbounded_channel::<String>();
         let task_rx = Arc::new(tokio::sync::Mutex::new(task_rx));
         for _ in 0..MAX_CONCURRENT_TASKS {
@@ -467,8 +595,10 @@ impl Bridge {
                         }
                     }
                 }
-                if value.get("method").and_then(Value::as_str) == Some("permission/request") {
-                    relay_for_reader.forward(&value);
+                match value.get("method").and_then(Value::as_str) {
+                    Some("permission/request") => relay_for_reader.forward(&value),
+                    Some("permission/batchRequest") => relay_for_reader.forward_batch(&value),
+                    _ => {}
                 }
                 let _ = events_for_reader.send(value);
             }
@@ -484,6 +614,7 @@ impl Bridge {
             task_tx,
             pending,
             relay,
+            login: Arc::new(Mutex::new(LoginThrottle::default())),
             next_id: AtomicU64::new(1),
         })
     }
@@ -591,6 +722,15 @@ async fn run_headless_task(
             .map(|path| path.display().to_string())
             .unwrap_or_else(|_| ".".to_string())
     });
+    if !std::path::Path::new(&cwd).is_dir() {
+        let mut store = tasks.lock().unwrap();
+        if let Some(task) = store.tasks.get_mut(&task_id) {
+            task.status = TaskStatus::Failed;
+            task.error = Some(format!("task cwd is no longer available: {cwd}"));
+        }
+        store.persist_pending();
+        return;
+    }
     let session_response = bridge_call(
         &in_tx,
         &pending,
@@ -609,6 +749,7 @@ async fn run_headless_task(
                     task.status = TaskStatus::Failed;
                     task.error = Some(message);
                 }
+                store.persist_pending();
                 return;
             }
         },
@@ -618,6 +759,7 @@ async fn run_headless_task(
                 task.status = TaskStatus::Failed;
                 task.error = Some(err.to_string());
             }
+            store.persist_pending();
             return;
         }
     };
@@ -671,6 +813,7 @@ async fn run_headless_task(
             }
         }
     }
+    store.persist_pending();
 }
 
 fn rpc_error_message(value: &Value) -> String {
@@ -860,6 +1003,24 @@ fn request_token(req: &HttpRequest) -> Option<String> {
     None
 }
 
+fn host_allowed(host: &str, port: u16) -> bool {
+    let candidates = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    candidates.iter().any(|candidate| candidate == host)
+}
+
+fn origin_allowed(origin: &str, port: u16) -> bool {
+    let candidates = [
+        format!("http://127.0.0.1:{port}"),
+        format!("http://localhost:{port}"),
+        format!("http://[::1]:{port}"),
+    ];
+    candidates.iter().any(|candidate| candidate == origin)
+}
+
 fn authorized(req: &HttpRequest, token: &str) -> bool {
     request_token(req)
         .map(|candidate| token_equal(&candidate, token))
@@ -920,7 +1081,9 @@ impl Bridge {
                     TaskStatus::Running => {
                         task.status = TaskStatus::Canceled;
                         task.error = Some("canceled while running".to_string());
-                        CancelOutcome::Canceled(task.clone())
+                        let record = task.clone();
+                        store.persist_pending();
+                        CancelOutcome::Canceled(record)
                     }
                     TaskStatus::Canceled => CancelOutcome::Canceled(task.clone()),
                     _ => CancelOutcome::Conflict,
@@ -971,12 +1134,27 @@ impl Bridge {
 }
 
 async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result<()> {
+    let local = stream.local_addr().ok();
     let (read_half, mut writer) = stream.into_split();
     let mut reader = BufReader::new(read_half);
     let req = match read_request(&mut reader).await {
         Ok(req) => req,
         Err(_) => return Ok(()),
     };
+    if let Some(local) = local {
+        if local.ip().is_loopback() {
+            let host = req.headers.get("host").map(String::as_str).unwrap_or("");
+            if !host_allowed(host, local.port()) {
+                return write_json(&mut writer, 403, json!({"error": "host not allowed"})).await;
+            }
+            if let Some(origin) = req.headers.get("origin") {
+                if !origin_allowed(origin, local.port()) {
+                    return write_json(&mut writer, 403, json!({"error": "origin not allowed"}))
+                        .await;
+                }
+            }
+        }
+    }
     let path = req.path.as_str();
     if path == "/api/events" && req.method == "GET" {
         if !authorized(&req, &bridge.token) {
@@ -1039,6 +1217,19 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 200, bridge.status.clone()).await;
     }
     if path == "/api/login" && req.method == "POST" {
+        let now = Instant::now();
+        let retry = bridge.login.lock().unwrap().retry_after(now);
+        if let Some(retry) = retry {
+            let seconds = retry.as_secs().max(1).to_string();
+            return write_response(
+                &mut writer,
+                429,
+                "application/json",
+                &[("Retry-After", &seconds)],
+                br#"{"error":"too many login attempts"}"#,
+            )
+            .await;
+        }
         let candidate = req
             .body_json()
             .and_then(|body| {
@@ -1049,6 +1240,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             .or_else(|| req.query.get("token").cloned())
             .unwrap_or_default();
         if token_equal(candidate.trim(), &bridge.token) {
+            bridge.login.lock().unwrap().record_success();
             return write_response(
                 &mut writer,
                 200,
@@ -1064,6 +1256,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             )
             .await;
         }
+        bridge.login.lock().unwrap().record_failure(now);
         return write_json(&mut writer, 401, json!({"error": "invalid token"})).await;
     }
     if path == "/api/rpc" && req.method == "POST" {
@@ -1511,6 +1704,13 @@ fn event_session_id(record: &EventRecord) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+fn task_is_terminal(task: &TaskRecord) -> bool {
+    matches!(
+        task.status,
+        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Canceled
+    )
+}
+
 async fn stream_task_sse(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     bridge: &Bridge,
@@ -1524,9 +1724,10 @@ async fn stream_task_sse(
         .await?;
     writer.flush().await?;
     let mut rx = bridge.numbered_events.subscribe();
-    let mut last_sent = last_event_id.unwrap_or(0);
+    let last_event_id = last_event_id.unwrap_or(0);
+    let mut last_sent = last_event_id;
     let session_id = bridge.task(task_id).and_then(|task| task.session_id);
-    if let (Some(last_event_id), Some(session_id)) = (last_event_id, session_id) {
+    if let Some(session_id) = session_id {
         let replay: Vec<EventRecord> = bridge
             .event_history
             .lock()
@@ -1544,8 +1745,16 @@ async fn stream_task_sse(
             last_sent = record.id;
         }
     }
+    if bridge
+        .task(task_id)
+        .is_none_or(|task| task_is_terminal(&task))
+    {
+        return Ok(());
+    }
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
     ping.tick().await;
+    let mut status_check = tokio::time::interval(std::time::Duration::from_millis(100));
+    status_check.tick().await;
     loop {
         tokio::select! {
             event = rx.recv() => {
@@ -1554,7 +1763,10 @@ async fn stream_task_sse(
                         if record.id <= last_sent {
                             continue;
                         }
-                        let Some(session_id) = bridge.task(task_id).and_then(|task| task.session_id) else {
+                        let Some(task) = bridge.task(task_id) else {
+                            break;
+                        };
+                        let Some(session_id) = task.session_id.clone() else {
                             continue;
                         };
                         if event_session_id(&record) != Some(session_id.as_str()) {
@@ -1564,6 +1776,9 @@ async fn stream_task_sse(
                             break;
                         }
                         last_sent = record.id;
+                        if task_is_terminal(&task) {
+                            break;
+                        }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -1574,6 +1789,11 @@ async fn stream_task_sse(
                     break;
                 }
                 if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+            _ = status_check.tick() => {
+                if bridge.task(task_id).is_none_or(|task| task_is_terminal(&task)) {
                     break;
                 }
             }
@@ -1652,6 +1872,37 @@ mod tests {
         }
     }
 
+    struct ScriptedProvider {
+        responses: StdMutex<VecDeque<Vec<Result<StreamEvent, ProviderError>>>>,
+    }
+
+    impl ScriptedProvider {
+        fn new(responses: Vec<Vec<Result<StreamEvent, ProviderError>>>) -> Self {
+            Self {
+                responses: StdMutex::new(responses.into()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl tipple_provider::Provider for ScriptedProvider {
+        fn name(&self) -> &str {
+            "mock"
+        }
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            let response = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default();
+            Ok(stream::iter(response).boxed())
+        }
+    }
+
     fn test_options_with(factory: crate::ProviderFactory) -> (ServeOptions, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
             "tipple-web-test-{}-{}",
@@ -1671,6 +1922,7 @@ mod tests {
             jobs: tipple_jobs::JobRegistry::from_env(),
             live: Default::default(),
             on_config_reload: None,
+            task_store: None,
         };
         (options, dir)
     }
@@ -1692,6 +1944,18 @@ mod tests {
 
     async fn start_test_server() -> (WebHandle, PathBuf) {
         let (options, dir) = test_options();
+        let handle = bind_web("127.0.0.1", 0, "test-token".to_string(), options)
+            .await
+            .unwrap();
+        (handle, dir)
+    }
+
+    async fn start_test_server_config(
+        factory: crate::ProviderFactory,
+        config: Config,
+    ) -> (WebHandle, PathBuf) {
+        let (mut options, dir) = test_options_with(factory);
+        options.config = config;
         let handle = bind_web("127.0.0.1", 0, "test-token".to_string(), options)
             .await
             .unwrap();
@@ -1734,6 +1998,47 @@ mod tests {
             }
         }
         (status, body.to_string(), headers)
+    }
+
+    async fn raw_request(addr: SocketAddr, text: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(text.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        let text = String::from_utf8_lossy(&response).to_string();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        (status, body.to_string())
+    }
+
+    #[tokio::test]
+    async fn rejects_non_loopback_host_and_origin_headers() {
+        let (handle, dir) = start_test_server().await;
+        let port = handle.addr.port();
+        let foreign_host = format!(
+            "GET /api/health HTTP/1.1\r\nHost: evil.example:{port}\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n\r\n"
+        );
+        let (status, body) = raw_request(handle.addr, &foreign_host).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("host not allowed"), "{body}");
+        let foreign_origin = format!(
+            "POST /api/login HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://evil.example\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let (status, body) = raw_request(handle.addr, &foreign_origin).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("origin not allowed"), "{body}");
+        let same_origin = format!(
+            "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n\r\n"
+        );
+        let (status, body) = raw_request(handle.addr, &same_origin).await;
+        assert_eq!(status, 200, "{body}");
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1882,6 +2187,65 @@ mod tests {
         assert!(response.is_empty());
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn repeated_failed_logins_are_throttled() {
+        let (handle, dir) = start_test_server().await;
+        for attempt in 0..LOGIN_MAX_FAILURES {
+            let wrong = http_request(
+                handle.addr,
+                "POST",
+                "/api/login",
+                None,
+                Some(r#"{"token":"wrong"}"#),
+            )
+            .await;
+            assert_eq!(wrong.0, 401, "attempt {attempt}");
+        }
+        let throttled = http_request(
+            handle.addr,
+            "POST",
+            "/api/login",
+            None,
+            Some(r#"{"token":"wrong"}"#),
+        )
+        .await;
+        assert_eq!(throttled.0, 429);
+        let retry_after: u64 = throttled
+            .2
+            .get("retry-after")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        assert!(retry_after >= 1);
+        let correct = http_request(
+            handle.addr,
+            "POST",
+            "/api/login",
+            None,
+            Some(r#"{"token":"test-token"}"#),
+        )
+        .await;
+        assert_eq!(correct.0, 429);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn login_throttle_unblocks_after_the_lockout_and_clears_on_success() {
+        let mut throttle = LoginThrottle::default();
+        let start = Instant::now();
+        for attempt in 0..LOGIN_MAX_FAILURES {
+            throttle.record_failure(start + Duration::from_millis(attempt as u64));
+        }
+        let retry = throttle.retry_after(start + Duration::from_secs(1));
+        assert!(retry.is_some());
+        let after = start + LOGIN_LOCKOUT + Duration::from_secs(1);
+        assert!(throttle.retry_after(after).is_none());
+        throttle.record_failure(after);
+        throttle.record_success();
+        assert!(throttle.retry_after(after).is_none());
+        assert!(throttle.failures.is_empty());
     }
 
     #[tokio::test]
@@ -2198,6 +2562,150 @@ mod tests {
             "replayed events should include the assistant delta: {events:?}"
         );
         handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn batched_permission_requests_are_forwarded_to_approvals() {
+        let provider: Arc<dyn tipple_provider::Provider> = Arc::new(ScriptedProvider::new(vec![
+            vec![
+                Ok(StreamEvent::ToolCallDone {
+                    id: "call_1".to_string(),
+                    name: "write".to_string(),
+                    arguments: json!({"path": "a.txt", "content": "alpha"}),
+                }),
+                Ok(StreamEvent::ToolCallDone {
+                    id: "call_2".to_string(),
+                    name: "write".to_string(),
+                    arguments: json!({"path": "b.txt", "content": "beta"}),
+                }),
+                Ok(StreamEvent::Done {
+                    stop_reason: StopReason::ToolUse,
+                }),
+            ],
+            vec![
+                Ok(StreamEvent::TextDelta {
+                    text: "saved".to_string(),
+                }),
+                Ok(StreamEvent::Done {
+                    stop_reason: StopReason::EndTurn,
+                }),
+            ],
+        ]));
+        let factory: crate::ProviderFactory = Arc::new(move |_, _| Ok(provider.clone()));
+        let mut config = Config::default();
+        config.tools.default = tipple_config::Permission::Ask;
+        let (handle, dir) = start_test_server_config(factory, config).await;
+        let init = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#),
+        )
+        .await;
+        assert_eq!(init.0, 200);
+        let workspace = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join(format!(
+                "tipple-web-batch-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        std::fs::create_dir_all(&workspace).unwrap();
+        let create = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "session/new",
+                    "params": {
+                        "cwd": workspace.display().to_string(),
+                        "model": "mock-model",
+                        "provider": "mock"
+                    }
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(create.0, 200);
+        let session_id = serde_json::from_str::<Value>(&create.1).unwrap()["result"]["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let prompt_task = tokio::spawn({
+            let addr = handle.addr;
+            let body = json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "input": "write two files"}
+            })
+            .to_string();
+            async move { http_request(addr, "POST", "/api/rpc", Some("test-token"), Some(&body)).await }
+        });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let approvals = loop {
+            let (status, body, _) = http_request(
+                handle.addr,
+                "GET",
+                "/api/approvals",
+                Some("test-token"),
+                None,
+            )
+            .await;
+            assert_eq!(status, 200);
+            let parsed: Value = serde_json::from_str(&body).unwrap();
+            let approvals = parsed["approvals"].as_array().cloned().unwrap_or_default();
+            if approvals.len() >= 2 {
+                break approvals;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "batched permission requests were not forwarded: {parsed}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        };
+        let paths: Vec<&str> = approvals
+            .iter()
+            .filter_map(|approval| approval["input"]["path"].as_str())
+            .collect();
+        assert!(paths.contains(&"a.txt"), "{approvals:?}");
+        assert!(paths.contains(&"b.txt"), "{approvals:?}");
+        for approval in &approvals {
+            let approval_id = approval["approvalId"].as_str().unwrap();
+            let (status, body, _) = http_request(
+                handle.addr,
+                "POST",
+                "/api/approval",
+                Some("test-token"),
+                Some(&json!({"id": approval_id, "decision": "allow_once"}).to_string()),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+        }
+        let prompt = prompt_task.await.unwrap();
+        assert_eq!(prompt.0, 200, "{}", prompt.1);
+        assert!(prompt.1.contains("end_turn"), "{}", prompt.1);
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("a.txt")).unwrap(),
+            "alpha"
+        );
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("b.txt")).unwrap(),
+            "beta"
+        );
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&workspace);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2691,6 +3199,236 @@ mod tests {
         assert_eq!(running_task.status, TaskStatus::Canceled);
         let queued_task = handle.bridge.task(&queued_id).unwrap();
         assert_eq!(queued_task.status, TaskStatus::Canceled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn headless_task_fails_when_its_cwd_disappears_before_start() {
+        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
+            Ok(Arc::new(BlockingProvider) as Arc<dyn tipple_provider::Provider>)
+        });
+        let (handle, dir) = start_test_server_with(factory).await;
+        let workspace = std::env::current_dir().unwrap();
+        let temp_cwd = workspace.join(format!(
+            ".tipple-task-cwd-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_cwd).unwrap();
+        let cwd_name = temp_cwd.file_name().unwrap().to_string_lossy().to_string();
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"running"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let running: Value = serde_json::from_str(&body).unwrap();
+        let running_id = running["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &running_id, "running").await;
+
+        let queued_payload = json!({"prompt": "vanishing cwd", "cwd": cwd_name}).to_string();
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(&queued_payload),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let queued: Value = serde_json::from_str(&body).unwrap();
+        let queued_id = queued["id"].as_str().unwrap().to_string();
+        std::fs::remove_dir_all(&temp_cwd).unwrap();
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "DELETE",
+            &format!("/tasks/{running_id}"),
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let failed = wait_for_task_status(handle.addr, &queued_id, "failed").await;
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no longer available"),
+            "{failed}"
+        );
+        let _ = body;
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn task_store_marks_interrupted_pending_tasks_failed_on_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-task-store-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pending.json");
+        {
+            let mut store = TaskStore::with_pending_path(Some(path.clone()));
+            let first = store.enqueue("queued one".to_string(), None).unwrap();
+            let second = store.enqueue("queued two".to_string(), None).unwrap();
+            assert_eq!(first.id, "task-1");
+            assert_eq!(second.id, "task-2");
+            assert!(path.is_file());
+        }
+        let mut store = TaskStore::with_pending_path(Some(path.clone()));
+        assert_eq!(store.tasks.len(), 2);
+        for task in store.tasks.values() {
+            assert_eq!(task.status, TaskStatus::Failed);
+            assert!(task
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("restarted"));
+        }
+        assert!(!path.exists());
+        let next = store.enqueue("new task".to_string(), None).unwrap();
+        assert_eq!(next.id, "task-3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn task_store_recovery_keeps_canceled_records_canceled() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-task-recovery-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pending.json");
+        let records = vec![
+            TaskRecord {
+                id: "task-5".to_string(),
+                prompt: "canceled".to_string(),
+                cwd: None,
+                status: TaskStatus::Canceled,
+                session_id: None,
+                result: None,
+                error: Some("canceled while running".to_string()),
+                created_at: 1,
+            },
+            TaskRecord {
+                id: "task-7".to_string(),
+                prompt: "interrupted".to_string(),
+                cwd: None,
+                status: TaskStatus::Running,
+                session_id: None,
+                result: None,
+                error: None,
+                created_at: 2,
+            },
+        ];
+        std::fs::write(&path, serde_json::to_string(&records).unwrap()).unwrap();
+        let store = TaskStore::with_pending_path(Some(path.clone()));
+        assert_eq!(store.tasks["task-5"].status, TaskStatus::Canceled);
+        assert_eq!(store.tasks["task-7"].status, TaskStatus::Failed);
+        assert_eq!(
+            store.tasks["task-7"].error.as_deref(),
+            Some("server restarted before the task finished")
+        );
+        assert_eq!(
+            store
+                .tasks
+                .values()
+                .filter(|task| task.status == TaskStatus::Queued)
+                .count(),
+            0
+        );
+        assert_eq!(store.next_id, 7);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn completed_task_sse_replays_full_history_and_closes() {
+        let (handle, dir) = start_test_server().await;
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"hello replay"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let created: Value = serde_json::from_str(&body).unwrap();
+        let task_id = created["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &task_id, "completed").await;
+
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /tasks/{task_id}/events HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer test-token\r\n\r\n",
+                    handle.addr
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await.unwrap();
+        assert!(status_line.contains("200"), "{status_line}");
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let ready = read_sse_until(&mut reader, |value| value.get("ok").is_some()).await;
+        assert_eq!(ready.len(), 1);
+        let events = read_sse_until(&mut reader, |value| {
+            value.get("method").and_then(Value::as_str) == Some("turn/complete")
+        })
+        .await;
+        assert!(events.iter().any(|event| {
+            event.get("method").and_then(Value::as_str) == Some("message/delta")
+                && event["params"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("web hello")
+        }));
+        loop {
+            let mut trailing = String::new();
+            let read = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                reader.read_line(&mut trailing),
+            )
+            .await
+            .expect("task SSE did not close after terminal event")
+            .unwrap();
+            if read == 0 {
+                break;
+            }
+            assert!(
+                trailing.trim().is_empty(),
+                "unexpected trailing SSE data: {trailing}"
+            );
+        }
+        handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

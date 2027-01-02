@@ -1,10 +1,20 @@
 use std::path::Path;
 
 use tipple_config::{
-    load_index_file, parse_index, search_index, MarketplaceEntry, MarketplaceIndex,
+    load_index_file, parse_index, parse_index_lenient, search_index, LenientIndex,
+    MarketplaceEntry, MarketplaceIndex,
 };
 
 use crate::Output;
+
+fn refuse_plain_http_index(source: &str) -> Result<(), String> {
+    if tipple_config::is_plain_http_source(source) {
+        return Err(format!(
+            "marketplace index {source} is served over plain http; use an https:// URL (http is only allowed for localhost)"
+        ));
+    }
+    Ok(())
+}
 
 pub async fn load_index_from(source: &str) -> Result<MarketplaceIndex, String> {
     let source = source.trim();
@@ -15,6 +25,7 @@ pub async fn load_index_from(source: &str) -> Result<MarketplaceIndex, String> {
         );
     }
     if tipple_config::is_remote_source(source) {
+        refuse_plain_http_index(source)?;
         let text = tipple_tools::fetch_text(source, 15).await?;
         return parse_index(&text, source);
     }
@@ -58,7 +69,7 @@ pub fn format_marketplace_entries(entries: &[&MarketplaceEntry], query: Option<&
     out
 }
 
-pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, String> {
+fn configured_index_source(index: Option<&str>) -> Result<String, String> {
     let source = match index {
         Some(index) => index.to_string(),
         None => tipple_config::load()
@@ -68,7 +79,39 @@ pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, S
             .clone()
             .unwrap_or_default(),
     };
+    let source = source.trim().to_string();
+    if source.is_empty() {
+        return Err(
+            "no marketplace index configured; set [marketplace] index in config.toml or pass --index"
+                .to_string(),
+        );
+    }
+    Ok(source)
+}
+
+pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, String> {
+    let source = configured_index_source(index)?;
     load_index_from(&source).await
+}
+
+pub async fn load_index_lenient(source: &str) -> Result<LenientIndex, String> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Err(
+            "no marketplace index configured; set [marketplace] index in config.toml or pass --index"
+                .to_string(),
+        );
+    }
+    if tipple_config::is_remote_source(source) {
+        refuse_plain_http_index(source)?;
+        let text = tipple_tools::fetch_text(source, 15).await?;
+        return parse_index_lenient(&text, source);
+    }
+    let path =
+        tipple_config::local_index_path(source).unwrap_or_else(|| Path::new(source).to_path_buf());
+    let text = std::fs::read_to_string(&path)
+        .map_err(|err| format!("cannot read marketplace index {}: {err}", path.display()))?;
+    parse_index_lenient(&text, &path.display().to_string())
 }
 
 pub fn configured_public_key(public_key: Option<&str>) -> Result<Option<String>, String> {
@@ -88,15 +131,50 @@ pub fn configured_public_key(public_key: Option<&str>) -> Result<Option<String>,
     Ok(Some(key))
 }
 
+fn record_verified_source(source: &str, index: &MarketplaceIndex) -> Result<(), String> {
+    if !tipple_config::is_remote_source(source) {
+        return Ok(());
+    }
+    let config_dir = tipple_config::paths().config_dir;
+    tipple_config::record_verified_index(&config_dir, source, &index.updated)
+}
+
 pub async fn configured_index_verified(
     index: Option<&str>,
     public_key: Option<&str>,
 ) -> Result<MarketplaceIndex, String> {
-    let index = configured_index(index).await?;
-    if let Some(key) = configured_public_key(public_key)? {
+    let source = configured_index_source(index)?;
+    let key = configured_public_key(public_key)?;
+    if key.is_none() && tipple_config::is_remote_source(&source) {
+        return Err(format!(
+            "marketplace index {source} is fetched over the network but no marketplace public key is configured; set [marketplace] public_key in config.toml to verify it"
+        ));
+    }
+    let index = load_index_from(&source).await?;
+    if let Some(key) = key {
         tipple_config::verify_index_signature(&index, &key)?;
+        record_verified_source(&source, &index)?;
     }
     Ok(index)
+}
+
+pub async fn configured_index_verified_lenient(
+    index: Option<&str>,
+    public_key: Option<&str>,
+) -> Result<LenientIndex, String> {
+    let source = configured_index_source(index)?;
+    let key = configured_public_key(public_key)?;
+    if key.is_none() && tipple_config::is_remote_source(&source) {
+        return Err(format!(
+            "marketplace index {source} is fetched over the network but no marketplace public key is configured; set [marketplace] public_key in config.toml to verify it"
+        ));
+    }
+    let lenient = load_index_lenient(&source).await?;
+    if let Some(key) = key {
+        tipple_config::verify_index_signature(&lenient.index, &key)?;
+        record_verified_source(&source, &lenient.index)?;
+    }
+    Ok(lenient)
 }
 
 pub async fn marketplace_verify(

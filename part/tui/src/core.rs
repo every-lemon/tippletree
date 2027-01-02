@@ -215,9 +215,11 @@ impl tipple_safeguard::Confirmer for ApprovalConfirmer {
         surface: tipple_safeguard::Surface,
         tool: Option<&str>,
     ) -> bool {
+        let tool_name = tool.unwrap_or("safeguard");
         let rx = self.approvals.request(
-            "safeguard",
+            tool_name,
             &json!({
+                "safeguard": true,
                 "rule": finding.rule,
                 "category": finding.category.label(),
                 "reason": finding.reason,
@@ -590,6 +592,9 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
         AgentEvent::TurnStarted { .. } => Vec::new(),
         AgentEvent::TextDelta { text } => vec![AppEvent::Delta(text)],
         AgentEvent::ReasoningDelta { text } => vec![AppEvent::ReasoningDelta(text)],
+        AgentEvent::StreamReset { text, thinking } => {
+            vec![AppEvent::StreamReset { text, thinking }]
+        }
         AgentEvent::ToolStart { name, input, .. } => vec![AppEvent::ToolCallStarted {
             name,
             summary: compact_value(&input, 80),
@@ -804,6 +809,7 @@ fn subagent_text(event: &AgentEvent) -> String {
         | AgentEvent::SecondOpinionWarning { .. } => String::new(),
         AgentEvent::TodoUpdated { .. }
         | AgentEvent::ModelFallback { .. }
+        | AgentEvent::StreamReset { .. }
         | AgentEvent::AutoContinue { .. }
         | AgentEvent::BudgetWarning { .. }
         | AgentEvent::BudgetExceeded { .. }
@@ -3025,6 +3031,36 @@ mod tests {
             ),
         };
         assert!(hook_denied_notice(true, &other).is_none());
+    }
+
+    #[test]
+    fn safeguard_confirmation_uses_the_actual_tool_name() {
+        use tipple_safeguard::Confirmer as _;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let approvals = Arc::new(ApprovalState::new(tx));
+        let confirmer = ApprovalConfirmer {
+            approvals: approvals.clone(),
+        };
+        let finding = tipple_safeguard::Finding {
+            rule: "crack.tool".to_string(),
+            category: tipple_safeguard::Category::Cracking,
+            matched: "hashcat".to_string(),
+            reason: "test".to_string(),
+            alternative: "test".to_string(),
+        };
+        let handle = std::thread::spawn(move || {
+            block_on(confirmer.confirm(&finding, tipple_safeguard::Surface::Tool, Some("shell")))
+        });
+        let event = rx.recv().unwrap();
+        let AppEvent::PermissionRequested {
+            request_id, tool, ..
+        } = event
+        else {
+            panic!("expected permission request");
+        };
+        assert_eq!(tool, "shell");
+        approvals.resolve(request_id, ApprovalDecision::Deny);
+        assert!(!handle.join().unwrap());
     }
 
     #[test]

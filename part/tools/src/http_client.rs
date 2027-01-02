@@ -265,6 +265,9 @@ fn validate_spec(spec: &HttpRequestSpec) -> Result<String, String> {
     if bodies > 1 {
         return Err("send only one of json, form, or body".to_string());
     }
+    if spec.timeout_secs == Some(0) {
+        return Err("timeout_secs must be at least 1 second".to_string());
+    }
     let method = if spec.method.trim().is_empty() {
         "GET".to_string()
     } else {
@@ -301,6 +304,18 @@ fn redirect_policy(
         }
         attempt.follow()
     })
+}
+
+fn decode_body(bytes: &[u8], truncated: bool) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(err) => {
+            if truncated && err.error_len().is_none() {
+                return String::from_utf8_lossy(&bytes[..err.valid_up_to()]).to_string();
+            }
+            format!("[binary body: {} bytes; not valid UTF-8]", bytes.len())
+        }
+    }
 }
 
 fn describe_request_error(err: reqwest::Error) -> String {
@@ -376,6 +391,11 @@ pub async fn send_with_policy(
     let mut headers = spec.headers.clone();
     let mut secrets = Vec::new();
     apply_auth(spec, config, &mut headers, &mut secrets)?;
+    for (name, value) in &headers {
+        if is_sensitive_header(name) {
+            secrets.push(value.clone());
+        }
+    }
     validate_headers(&headers)?;
 
     let mut request = client
@@ -426,7 +446,7 @@ pub async fn send_with_policy(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let text = String::from_utf8_lossy(&bytes).to_string();
+    let text = decode_body(&bytes, truncated);
     let body = redact_secrets(&text, &secrets);
     redacted_headers.sort();
     redacted_headers.dedup();
@@ -905,6 +925,131 @@ mod tests {
             "{err}"
         );
         assert!(!err.contains("request failed"), "{err}");
+    }
+
+    fn echo_raw_head() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 8192];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let body = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn sensitive_request_headers_are_redacted_in_the_response() {
+        let port = echo_raw_head();
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([
+                ("X-API-Key".to_string(), "header-api-key-value".to_string()),
+                ("Accept".to_string(), "application/json".to_string()),
+            ]),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        let body = response.body.to_ascii_lowercase();
+        assert!(!body.contains("header-api-key-value"), "{}", response.body);
+        assert!(body.contains("x-api-key: ***"), "{}", response.body);
+        assert!(
+            body.contains("accept: application/json"),
+            "{}",
+            response.body
+        );
+        assert!(!format_response(&response).contains("header-api-key-value"));
+    }
+
+    fn serve_bytes(body: &'static [u8], content_type: &'static str) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn binary_response_body_is_summarised_instead_of_mangled() {
+        let port = serve_bytes(
+            &[0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00, 0x10],
+            "image/png",
+        );
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/image.png"),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "[binary body: 8 bytes; not valid UTF-8]");
+        assert!(!response.body.contains('\u{fffd}'));
+        assert!(format_response(&response).contains("[binary body: 8 bytes"));
+    }
+
+    #[tokio::test]
+    async fn truncated_utf8_body_keeps_its_valid_prefix() {
+        let mut bytes: Vec<u8> = vec![b'a'; 255];
+        bytes.extend_from_slice("\u{e9}".as_bytes());
+        let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+        let port = serve_bytes(leaked, "text/plain");
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/text"),
+            max_body_bytes: Some(256),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert!(response.truncated);
+        assert_eq!(response.body.len(), 255);
+        assert!(response.body.chars().all(|c| c == 'a'));
+    }
+
+    #[tokio::test]
+    async fn zero_timeout_is_rejected_instead_of_becoming_one_second() {
+        let spec = HttpRequestSpec {
+            url: "http://127.0.0.1:1/never".to_string(),
+            timeout_secs: Some(0),
+            ..Default::default()
+        };
+        let err = send(&spec, &Config::default()).await.unwrap_err();
+        assert_eq!(err, "timeout_secs must be at least 1 second");
+    }
+
+    #[test]
+    fn timeout_bounds_accept_one_second_and_reject_zero() {
+        let one_second = HttpRequestSpec {
+            url: "http://127.0.0.1:1/never".to_string(),
+            timeout_secs: Some(1),
+            ..Default::default()
+        };
+        assert!(validate_spec(&one_second).is_ok());
+        let zero = HttpRequestSpec {
+            url: "http://127.0.0.1:1/never".to_string(),
+            timeout_secs: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(
+            validate_spec(&zero).unwrap_err(),
+            "timeout_secs must be at least 1 second"
+        );
     }
 
     #[test]

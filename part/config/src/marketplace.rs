@@ -89,6 +89,54 @@ pub fn parse_index(text: &str, label: &str) -> Result<MarketplaceIndex, String> 
     Ok(index)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LenientIndex {
+    pub index: MarketplaceIndex,
+    pub valid: MarketplaceIndex,
+    pub invalid: Vec<(String, String)>,
+}
+
+pub fn parse_index_lenient(text: &str, label: &str) -> Result<LenientIndex, String> {
+    let index: MarketplaceIndex = serde_json::from_str(text)
+        .map_err(|err| format!("cannot parse marketplace index {label}: {err}"))?;
+    if index.version > MARKETPLACE_INDEX_VERSION {
+        return Err(format!(
+            "marketplace index {label} uses version {} but this build supports {MARKETPLACE_INDEX_VERSION}",
+            index.version
+        ));
+    }
+    let mut valid = MarketplaceIndex {
+        version: index.version,
+        updated: index.updated.clone(),
+        plugins: Vec::new(),
+        signature: index.signature.clone(),
+    };
+    let mut invalid: Vec<(String, String)> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for entry in &index.plugins {
+        let key = entry.name.to_ascii_lowercase();
+        if !seen.insert(key) {
+            invalid.push((
+                entry.name.clone(),
+                format!(
+                    "marketplace index {label} lists `{}` more than once",
+                    entry.name
+                ),
+            ));
+            continue;
+        }
+        match validate_entry(entry, label) {
+            Ok(()) => valid.plugins.push(entry.clone()),
+            Err(err) => invalid.push((entry.name.clone(), err)),
+        }
+    }
+    Ok(LenientIndex {
+        index,
+        valid,
+        invalid,
+    })
+}
+
 pub fn validate_index(index: &MarketplaceIndex, label: &str) -> Result<(), String> {
     if index.version > MARKETPLACE_INDEX_VERSION {
         return Err(format!(
@@ -323,6 +371,101 @@ pub fn is_remote_source(source: &str) -> bool {
     source.starts_with("https://") || source.starts_with("http://")
 }
 
+const INDEX_STATE_FILE: &str = "marketplace-index-state.json";
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VerifiedIndexState {
+    pub updated: std::collections::BTreeMap<String, String>,
+}
+
+impl VerifiedIndexState {
+    fn path(config_dir: &std::path::Path) -> std::path::PathBuf {
+        config_dir.join(INDEX_STATE_FILE)
+    }
+
+    fn load(config_dir: &std::path::Path) -> Self {
+        fs::read_to_string(Self::path(config_dir))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, config_dir: &std::path::Path) -> Result<(), String> {
+        fs::create_dir_all(config_dir)
+            .map_err(|err| format!("cannot create {}: {err}", config_dir.display()))?;
+        let path = Self::path(config_dir);
+        let body = serde_json::to_string_pretty(self)
+            .map_err(|err| format!("cannot render {}: {err}", path.display()))?;
+        fs::write(&path, format!("{body}\n"))
+            .map_err(|err| format!("cannot write {}: {err}", path.display()))
+    }
+}
+
+fn index_date(value: &str) -> Option<&str> {
+    let date = value.trim().get(..10)?;
+    let bytes = date.as_bytes();
+    let shaped = bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if index == 4 || index == 7 {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        });
+    shaped.then_some(date)
+}
+
+pub fn record_verified_index(
+    config_dir: &std::path::Path,
+    source: &str,
+    updated: &str,
+) -> Result<(), String> {
+    let Some(current) = index_date(updated) else {
+        return Ok(());
+    };
+    let mut state = VerifiedIndexState::load(config_dir);
+    if let Some(previous_date) = state
+        .updated
+        .get(source)
+        .and_then(|value| index_date(value))
+    {
+        if current < previous_date {
+            return Err(format!(
+                "marketplace index {source} is dated {current}, older than the last verified index {previous_date}; refusing a replayed index"
+            ));
+        }
+    }
+    if state.updated.get(source).map(String::as_str) != Some(current) {
+        state
+            .updated
+            .insert(source.to_string(), current.to_string());
+        state.save(config_dir)?;
+    }
+    Ok(())
+}
+
+fn plain_http_host(source: &str) -> Option<&str> {
+    let rest = source.strip_prefix("http://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if let Some(inner) = host_port.strip_prefix('[') {
+        return inner.split(']').next();
+    }
+    Some(host_port.split(':').next().unwrap_or(host_port))
+}
+
+pub fn is_plain_http_source(source: &str) -> bool {
+    match plain_http_host(source.trim()) {
+        Some(host) => !matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "::1"
+        ),
+        None => false,
+    }
+}
+
 pub fn local_index_path(source: &str) -> Option<std::path::PathBuf> {
     let source = source.trim();
     if let Some(rest) = source.strip_prefix("file://") {
@@ -377,6 +520,50 @@ mod tests {
         assert_eq!(index.plugins.len(), 2);
         assert_eq!(index.plugins[0].kind, "plugin");
         assert_eq!(index.plugins[1].kind, "skill");
+    }
+
+    #[test]
+    fn flags_plain_http_sources_except_loopback() {
+        assert!(is_plain_http_source("http://example.test/demo.tar.gz"));
+        assert!(is_plain_http_source("http://user:pass@example.test:8080/x"));
+        assert!(!is_plain_http_source("https://example.test/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://localhost:8080/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://127.0.0.1:9/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://[::1]:8080/demo.tar.gz"));
+        assert!(!is_plain_http_source("file:///tmp/demo.tar.gz"));
+        assert!(!is_plain_http_source("/tmp/demo.tar.gz"));
+    }
+
+    #[test]
+    fn lenient_parse_keeps_valid_entries_and_reports_the_rest() {
+        let mut index = sample_index();
+        index.plugins[0].sha256 = "xyz".to_string();
+        let text = serde_json::to_string(&index).unwrap();
+        let parsed = parse_index_lenient(&text, "lenient").unwrap();
+        assert_eq!(parsed.index.plugins.len(), 2);
+        assert_eq!(parsed.valid.plugins.len(), 1);
+        assert_eq!(parsed.valid.plugins[0].name, "commit-style");
+        assert_eq!(parsed.invalid.len(), 1);
+        assert_eq!(parsed.invalid[0].0, "rust-review");
+        assert!(parsed.invalid[0].1.contains("invalid sha256"), "{parsed:?}");
+
+        let mut duplicate = sample_index();
+        duplicate.plugins[1].name = "Rust-Review".to_string();
+        let text = serde_json::to_string(&duplicate).unwrap();
+        let parsed = parse_index_lenient(&text, "dupe").unwrap();
+        assert_eq!(parsed.valid.plugins.len(), 1);
+        assert_eq!(parsed.invalid.len(), 1);
+        assert!(parsed.invalid[0].1.contains("more than once"));
+
+        let mut future = sample_index();
+        future.version = 99;
+        let text = serde_json::to_string(&future).unwrap();
+        assert!(parse_index_lenient(&text, "v99")
+            .unwrap_err()
+            .contains("supports 1"));
+        assert!(parse_index_lenient("{not json", "broken")
+            .unwrap_err()
+            .contains("cannot parse marketplace index"));
     }
 
     #[test]
@@ -553,5 +740,30 @@ mod tests {
             error.contains("entry `rust-review` is missing a signature"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn rejects_a_replayed_older_index() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-index-state-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = "https://example.test/index.json";
+        record_verified_index(&dir, source, "2027-01-02").unwrap();
+        record_verified_index(&dir, source, "2027-01-02").unwrap();
+        let error = record_verified_index(&dir, source, "2027-01-01").unwrap_err();
+        assert!(
+            error.contains("older than the last verified index 2027-01-02"),
+            "{error}"
+        );
+        record_verified_index(&dir, source, "2027-02-01").unwrap();
+        let other = record_verified_index(&dir, "https://other.test/index.json", "2026-01-01");
+        assert!(other.is_ok());
+        assert!(record_verified_index(&dir, source, "").is_ok());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

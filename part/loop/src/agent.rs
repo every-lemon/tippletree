@@ -1187,6 +1187,8 @@ impl AgentLoop {
             }
         }
 
+        let mut stitched_text = String::new();
+        let mut stitched_thinking = String::new();
         'turns: loop {
             if turns > 0 {
                 self.capture_undo_tree(&format!("turn {turns}"));
@@ -1349,8 +1351,6 @@ impl AgentLoop {
                 }
             }
             let auto_continue_max = self.config.auto_continue_max;
-            let mut stitched_text = String::new();
-            let mut stitched_thinking = String::new();
             let mut continuation_attempts = 0usize;
             let mut pending_calls: Vec<PendingToolCall> = Vec::new();
             loop {
@@ -1577,6 +1577,12 @@ impl AgentLoop {
                     break 'turns;
                 }
                 if provider_failed {
+                    if !assistant_text.is_empty() || !assistant_thinking.is_empty() {
+                        let _ = sink.send(AgentEvent::StreamReset {
+                            text: stitched_text.clone(),
+                            thinking: stitched_thinking.clone(),
+                        });
+                    }
                     let error = stream_error.unwrap_or_else(|| {
                         ProviderError::Parse("provider stream failed".to_string())
                     });
@@ -1794,13 +1800,13 @@ impl AgentLoop {
             let mut assistant_content = Vec::new();
             if !stitched_thinking.is_empty() {
                 assistant_content.push(Content::Thinking {
-                    thinking: stitched_thinking,
+                    thinking: std::mem::take(&mut stitched_thinking),
                     signature: None,
                 });
             }
             if !stitched_text.is_empty() {
                 assistant_content.push(Content::Text {
-                    text: stitched_text,
+                    text: std::mem::take(&mut stitched_text),
                 });
             }
             for call in &pending_calls {
@@ -2476,6 +2482,9 @@ impl AgentLoop {
                                 let _ = sink.send(AgentEvent::Error { message: warning });
                             }
                             hook_context.extend(outcome.context);
+                            if let Some(tool_result) = outcome.tool_result {
+                                output.content = tool_result;
+                            }
                         }
                         let mut content = output.content;
                         if output.is_error {
@@ -2538,7 +2547,7 @@ impl AgentLoop {
                         }
                         stop_reason = StopReason::PauseTurn;
                     }
-                    Execution::Denied { tool, reason } => {
+                    Execution::Denied { tool, mut reason } => {
                         self.audit_tool_call(
                             &call.name,
                             "deny",
@@ -2567,6 +2576,9 @@ impl AgentLoop {
                                 let _ = sink.send(AgentEvent::Error { message: warning });
                             }
                             hook_context.extend(outcome.context);
+                            if let Some(tool_result) = outcome.tool_result {
+                                reason = tool_result;
+                            }
                         }
                         let message = format!("permission denied for tool {tool}: {reason}");
                         let display = ToolDisplay::new(ToolKind::Other, call.name.clone())
@@ -3026,6 +3038,93 @@ mod tests {
             events.push(event);
         }
         events
+    }
+
+    #[tokio::test]
+    async fn resets_partial_stream_text_before_the_retry() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                vec![
+                    Ok(StreamEvent::TextDelta {
+                        text: "partial ".to_string(),
+                    }),
+                    Err(ProviderError::Network("connection reset".to_string())),
+                ],
+                text_events("complete"),
+            ],
+        ));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(ToolRegistry::new()),
+            LoopConfig::new("session-reset"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(provider.requests().len(), 2);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let reset_at = events
+            .iter()
+            .position(|event| matches!(event, AgentEvent::StreamReset { .. }))
+            .expect("a failed stream emits StreamReset");
+        let retry_text_at = events
+            .iter()
+            .position(|event| matches!(event, AgentEvent::TextDelta { text } if text == "complete"))
+            .expect("the retry streams its text");
+        assert!(reset_at < retry_text_at);
+        assert_eq!(
+            outcome.messages.last().map(|message| message.text()),
+            Some("complete".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_reset_keeps_text_stitched_before_the_failed_continuation() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                vec![
+                    Ok(StreamEvent::TextDelta {
+                        text: "first half ".to_string(),
+                    }),
+                    Ok(StreamEvent::Done {
+                        stop_reason: StopReason::MaxTokens,
+                    }),
+                ],
+                vec![
+                    Ok(StreamEvent::TextDelta {
+                        text: "second".to_string(),
+                    }),
+                    Err(ProviderError::Network("connection reset".to_string())),
+                ],
+                text_events("third"),
+            ],
+        ));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(ToolRegistry::new()),
+            LoopConfig::new("session-reset-keep"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        let reset = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::StreamReset { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .expect("a failed continuation emits StreamReset");
+        assert_eq!(reset, "first half ");
+        assert_eq!(
+            outcome.messages.last().map(|message| message.text()),
+            Some("first half third".to_string())
+        );
     }
 
     #[tokio::test]

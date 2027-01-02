@@ -53,6 +53,16 @@ impl Tool for ReadTool {
                     format!("file not found: {path}"),
                 ));
             }
+            Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                let size = fs::metadata(&full_path)
+                    .map(|meta| meta.len())
+                    .unwrap_or_default();
+                return Ok(ToolOutput::error(
+                    ToolKind::Read,
+                    path.to_string(),
+                    format!("binary file: {path} is not valid UTF-8 ({size} bytes)"),
+                ));
+            }
             Err(err) => return Err(ToolError::Io(err.to_string())),
         };
         let lines: Vec<&str> = content.lines().collect();
@@ -68,6 +78,13 @@ impl Tool for ReadTool {
                 ToolKind::Read,
                 path.to_string(),
                 format!("invalid line range {start}..{end}"),
+            ));
+        }
+        if total > 0 && start > total {
+            return Ok(ToolOutput::error(
+                ToolKind::Read,
+                path.to_string(),
+                format!("line {start} is past the end of the file ({total} lines)"),
             ));
         }
         let start_index = start.saturating_sub(1).min(total);
@@ -118,8 +135,10 @@ mod tests {
             .execute(json!({"path": "sample.txt", "start_line": 9}), &ctx)
             .await
             .unwrap();
-        assert!(!past_end.is_error);
-        assert!(past_end.content.is_empty());
+        assert!(past_end.is_error);
+        assert!(past_end
+            .content
+            .contains("line 9 is past the end of the file (4 lines)"));
         let invalid = tool
             .execute(
                 json!({"path": "sample.txt", "start_line": 3, "end_line": 2}),
@@ -128,6 +147,30 @@ mod tests {
             .await
             .unwrap();
         assert!(invalid.is_error);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn binary_file_is_flagged() {
+        let dir = std::env::temp_dir().join(format!("tipple-read-binary-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("blob.bin"), [0x89u8, 0x50, 0x4e, 0x47, 0xff, 0xfe]).unwrap();
+        let ctx = ToolContext::new(&dir);
+        let output = ReadTool
+            .execute(json!({"path": "blob.bin"}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("binary file: blob.bin"));
+        let empty = {
+            fs::write(dir.join("empty.txt"), "").unwrap();
+            ReadTool
+                .execute(json!({"path": "empty.txt", "start_line": 1}), &ctx)
+                .await
+                .unwrap()
+        };
+        assert!(!empty.is_error);
         let _ = fs::remove_dir_all(&dir);
     }
 }

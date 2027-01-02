@@ -641,6 +641,7 @@ Result: `{ "job": { ... } }` with `status: "killed"`.
 All turn notifications include `sessionId`.
 
 - `message/delta` — `{ "sessionId": "...", "text": "..." }`
+- `message/reset` — `{ "sessionId": "...", "text": "...", "thinking": "..." }` — the provider failed mid-stream and the turn is being retried; consumers drop the streaming text and keep only `text`/`thinking`, the part already committed by earlier auto-continued requests of the same turn
 - `reasoning/delta` — `{ "sessionId": "...", "text": "..." }`
 - `tool/start` — `{ "sessionId": "...", "id": "call_1", "name": "shell", "input": {} }`
 - `tool/update` — `{ "sessionId": "...", "id": "call_1", "name": "shell", "content": "...", "isError": false, "title": "shell" }`

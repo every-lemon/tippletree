@@ -385,3 +385,61 @@ fn codemod_renames_rust_type_and_field_names() {
         "struct new_user {\n    name: String,\n}\n\nfn load(u: &new_user) -> String {\n    u.name.clone()\n}\n"
     );
 }
+
+#[test]
+fn codemod_renames_typescript_method_definitions_with_calls() {
+    let root = temp_root("ts-method-defs");
+    let project = root.join("project");
+    fs::write(
+        project.join("service.ts"),
+        "interface Api {\n    old_run(): void;\n}\nabstract class Base {\n    abstract old_run(): void;\n}\nclass Service implements Api {\n    old_run() {}\n}\nconst service = new Service();\nservice.old_run();\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-method",
+            "--arg",
+            "from=old_run",
+            "--arg",
+            "to=new_run",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("service.ts")).unwrap(),
+        "interface Api {\n    new_run(): void;\n}\nabstract class Base {\n    abstract new_run(): void;\n}\nclass Service implements Api {\n    new_run() {}\n}\nconst service = new Service();\nservice.new_run();\n"
+    );
+}
+
+#[test]
+fn codemod_renames_python_method_definitions_with_calls() {
+    let root = temp_root("py-method-defs");
+    let project = root.join("project");
+    fs::write(
+        project.join("service.py"),
+        "class Service:\n    def old_run(self):\n        pass\n\ndef helper():\n    pass\n\nservice = Service()\nservice.old_run()\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-method",
+            "--arg",
+            "from=old_run",
+            "--arg",
+            "to=new_run",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("service.py")).unwrap(),
+        "class Service:\n    def new_run(self):\n        pass\n\ndef helper():\n    pass\n\nservice = Service()\nservice.new_run()\n"
+    );
+}

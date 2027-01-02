@@ -139,18 +139,21 @@ fn walk_files(root: &Path, current: &Path, collected: &mut Vec<PathBuf>) {
         return;
     };
     for entry in entries.filter_map(|entry| entry.ok()) {
-        let path = entry.path();
-        let Ok(metadata) = fs::metadata(&path) else {
+        let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        if metadata.is_dir() {
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if SKIPPED_DIRS.contains(&name.as_ref()) {
                 continue;
             }
             walk_files(root, &path, collected);
-        } else if metadata.is_file() {
+        } else if file_type.is_file() {
             if let Ok(relative) = path.strip_prefix(root) {
                 collected.push(relative.to_path_buf());
             }
@@ -330,7 +333,7 @@ pub fn replace_capture(
         updated.replace_range(*start..*end, rendered);
     }
     if write && !edits.is_empty() {
-        fs::write(path, updated)
+        tipple_sandbox::write_file_no_follow(path, updated.as_bytes())
             .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     }
     let changes: Vec<Value> = edits
@@ -422,7 +425,7 @@ pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Resu
         updated.replace_range(*start..*end, to);
     }
     if write && !edits.is_empty() {
-        fs::write(path, updated)
+        tipple_sandbox::write_file_no_follow(path, updated.as_bytes())
             .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     }
     let changes: Vec<Value> = edits
@@ -551,6 +554,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rename_refuses_to_write_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = temp_dir("ast-symlink");
+        let outside = dir.join("outside.rs");
+        fs::write(&outside, "fn alpha() {}\n").unwrap();
+        let link = dir.join("link.rs");
+        symlink(&outside, &link).unwrap();
+        let result = rename_identifier(&link, "alpha", "beta", true);
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "fn alpha() {}\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn go_struct_query_and_unsupported_files() {
         let dir = temp_dir("ast-go");
@@ -573,5 +591,44 @@ mod tests {
         let result = structural_search(&dir, "(identifier) @id", Some(&notes), None).unwrap_err();
         assert!(result.contains("unsupported language"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn walker_skips_symlinks_out_of_the_workspace() {
+        let base = temp_dir("ast-symlink");
+        let workspace = base.join("workspace");
+        let outside = base.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let outside_file = outside.join("lib.rs");
+        fs::write(&outside_file, "fn old_name() {}\n").unwrap();
+        fs::write(workspace.join("main.rs"), "fn old_name() {}\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, workspace.join("link")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside_file, workspace.join("alias.rs")).unwrap();
+        let targets = target_files(&workspace, None, None).unwrap();
+        assert_eq!(targets, vec![workspace.join("main.rs")]);
+        let found = structural_search(&workspace, "(identifier) @id", None, None).unwrap();
+        assert!(
+            found["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["file"].as_str().unwrap_or("") == "main.rs"),
+            "{found}"
+        );
+        for target in &targets {
+            rename_identifier(target, "old_name", "new_name", true).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(&outside_file).unwrap(),
+            "fn old_name() {}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.join("main.rs")).unwrap(),
+            "fn new_name() {}\n"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

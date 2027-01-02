@@ -4,10 +4,42 @@
 
 First release of TippleTree, a terminal coding agent.
 
+The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
+the segment separators and says what the glob match compares against, and a
+`documented_allowlist_guarantees_hold` test pins every documented guarantee.
+
+Shell allowlist mode now asks for commands that use variable expansion
+(`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
+the entries matched, and it looks through `busybox` applet prefixes.
+The TUI notification hook (`notify_command` / `TIPPLETREE_NOTIFY_COMMAND`) now
+runs on a waiter thread, so every notification no longer leaves an unreaped
+child behind for the rest of the session; the hook still gets the message only
+through `TIPPLETREE_NOTIFY_BODY`.
+
+`tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
+sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
+`[REDACTED]`, matching what the bundle's own README promises.
+
+- Partial text from a provider stream that fails mid-way is no longer left on
+  screen next to the retried answer: the agent emits `StreamReset` carrying
+  the text already committed by earlier auto-continued requests of the same
+  turn before retrying or falling back, the TUI and web UI replace the
+  streaming bubble with that text, the `tipple serve` protocol adds a
+  `message/reset` notification, and the replay transcript drops the abandoned
+  text.
+- `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
+Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+`tipple notify` now reports a failing `TIPPLETREE_NOTIFY_COMMAND`: the hook's
+non-zero exit (or signal death) is printed to stderr and the command exits 1
+instead of succeeding silently, and the title and body are handed to the hook
+only through `TIPPLETREE_NOTIFY_TITLE`/`TIPPLETREE_NOTIFY_BODY` so a message
+containing shell metacharacters is delivered verbatim.
+
 Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
 hex, octal and short host forms such as `http://2130706433/` or
 `http://127.1/` are recognised as the loopback or private address they resolve
 to and rejected by the private-host guard and by host deny entries.
+- A malformed org or project policy layer is skipped with a `warning: ignoring org policy <path>: <error>` on stderr at runtime instead of failing the session, while the rest of the merged policy still applies; `tipple policy layers` and `tipple policy diff` still report the parse error.
 - File write tools open the checked path with `O_NOFOLLOW` on Unix
   (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
   path check makes the write fail instead of landing outside the workspace.
@@ -24,6 +56,10 @@ command they wrap; `xargs` always asks.
   apply to it, so those tools can no longer run an arbitrary command past the
   approval gate.
 
+- `tipple dashboard` and its HTML report now list only sessions whose working
+  directory is inside one of the reported workspaces, so a single-repository
+  dashboard no longer pulls in the newest sessions from unrelated repositories
+  on the machine.
 - Dashboard HTML escapes everything it renders from a report: a dependency
   lockfile path or a coverage tool name containing `<`, `>` or `&` is written
   as escaped text instead of markup, so a repository path can no longer inject
@@ -63,6 +99,7 @@ approval gate.
   `members.toml` keep the owner-level local behaviour.
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket. It runs the same mock engine as `tipple http mock`; `[[route]]` and `[[routes]]` tables both work.
 - `tipple audit-log` reads the log as bytes line by line: a malformed or non-UTF-8 line is skipped on its own instead of making the whole audit log look empty.
+- Policy layers command and runtime wiring: `tipple policy layers` shows the org, project, and user layers with the merged rule set (each rule tagged by the layer it came from), `tipple policy diff` dry-runs what the org and project layers change, and `tipple policy check` plus the sandbox rule set now evaluate the merged policy, so an org policy pulled from the hub actually governs tool calls.
 - Policy presets no longer overwrite an explicit `[tools] default`: a
   `strict` preset leaves a user-set `allow` or `deny` default intact, and a
   `yolo` preset only raises the untouched default to `allow`, matching the
@@ -73,6 +110,7 @@ approval gate.
   host named instead of forwarding the bearer token, basic credential, or auth
   header; anonymous requests still follow up to five hops.
 
+- Layered policy scalars follow the documented order: the user's `[policy]` `preset`, `shell_allowlist_mode` and `shell_allowlist` now win over the org and project layers when set, and a default-valued `[policy]` no longer clobbers the layer values.
 - Layered policy documents: an org policy file, a project `.tippletree/policy.toml`, and the user's `[policy]` now merge as one policy set with org < project < user precedence, where a stronger layer overrides a rule with the same name (or action and pattern) and scalar settings take the strongest layer that sets them.
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
   `add_many`, and `remove` take a per-file lock (stale locks older than 30s
@@ -125,6 +163,22 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Zero HTTP timeouts are rejected: `timeout_secs = 0` now fails with
+  `timeout_secs must be at least 1 second` instead of being clamped to a
+  one-second timeout.
+- Saved HTTP requests keep run-time overrides: when `http_request` runs a
+  saved request by name, headers, query parameters, timeout, redirect and body
+  fields supplied in the call now override the saved values instead of being
+  ignored, and a run-time header replaces a saved header with the same name in
+  any casing.
+- Non-UTF-8 HTTP response bodies are summarised: a binary body is returned as
+  `[binary body: N bytes; not valid UTF-8]` instead of being decoded into
+  replacement characters in the transcript, while a UTF-8 body truncated in the
+  middle of a character keeps its valid prefix.
+- Sensitive request header values are redacted: a credential sent as
+  `Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or `API-Key`
+  in `headers` is now replaced with `***` in the response headers, body, and
+  final URL, the same way resolved `auth` secrets already were.
 - HTTP header validation: header names with characters outside the HTTP token
   set and header values carrying control characters, newlines, or non-ASCII
   text are now rejected up front with the offending header named, instead of
@@ -148,6 +202,10 @@ approval gate.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- Interrupted-update recovery at startup: if `tipple` starts with a `<binary>.backup` still beside it from an update that never finished, it runs its own `--version` check — a healthy binary drops the leftover backup with a note (`interrupted update cleaned up`), and a binary that fails the check has the previous binary restored over it with a message to rerun the command. The check is skipped when there is no backup and inside the spawned version probe.
+- Update rollback after a killed or panicking updater: `tipple update` now restores the installed backup it left beside the binary when the `--apply-update` child exits non-zero (including a signal or a panic, where the child never reaches its own restore step) and says `previous binary restored`; the restore is a no-op when the child already put the old binary back or never replaced it.
+- `tipple doctor` probes the sessions and log directories: both are write-tested like the state directory and an unwritable one is reported `[fail]` with its path, failing the health check instead of only listing the log directory as information.
+- Log scrubbing covers sensitive environment values too: the file logger now uses the same wider secret list as crash reports (values of KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL/AUTH-named environment variables, at least 8 characters) so a bare secret in a log line is redacted before it reaches disk.
 - Crash report secret scrubbing covers sensitive environment values: values of environment variables whose name contains KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or AUTH (at least 8 characters) are redacted wherever they appear in a report or the panic note, not only when prefixed by `NAME=`.
 - Panic hook can no longer abort the process: the hook body runs inside `catch_unwind` and falls back to the previous (default) hook when the crash report cannot be written or anything in the hook fails, and it writes its note with a failure-tolerant `writeln!` so a closed stderr cannot turn a panic into a double-panic abort.
 - Crash report log tail is read bounded: the panic hook seeks to the last 8 KB of the log file instead of reading the whole file into memory, so a large log (for example a `[general] log_file` pointing at a multi-gigabyte file) can no longer stall or exhaust memory while a crash report is being written.
@@ -180,6 +238,11 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- README command table now lists `tipple crash-report` and `tipple mock`, and a test checks every top-level command is named in the README.
+- `tipple sessions compact --write` drops bookmarks whose message index falls past the compacted transcript, so a compacted session no longer reports bookmarks pointing at messages the snapshot removed.
+- `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
+- `tipple sessions import` with `--format auto` (the default) recognizes a native Tipple export and restores its cwd, model, title, usage, and cost; previously such a file was read as an OpenAI message list, which rooted the imported session at the current directory and dropped the rest.
+- `tipple sessions export` and `tipple sessions import` with an unknown `--format` now return a usage error (exit 2) instead of exit 1, matching the CLI exit-code convention for an invalid option value.
 - `tipple remote run --target <unknown>` now reports a usage error (exit 2) naming the expected targets instead of treating the invalid option value as a handled failure (exit 1).
 - `tipple container run` with an empty command now exits `2` (bad usage) like `tipple remote run` and the CLI exit-code convention in docs/commands.md, instead of `1`.
 - Container sandbox command timeouts kill the whole process group: docker build/run/exec commands are isolated in their own process group and a timed-out command kills that group, so child processes spawned by a timed-out container command no longer survive the timeout.
@@ -466,6 +529,10 @@ approval gate.
   unanswered approvals as a deny, and streams `approval/pending`,
   `approval/pushed`, and `approval/resolved` events.
 - OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
+- `ast_edit` now checks its targets with the sandbox's write mode before
+  renaming or replacing and writes through `write_file_no_follow`, so read-only
+  and sensitive paths stay off limits and a symlink swapped in after the check
+  is not followed.
 - Remote execution backends: `[remote]` config with `local`, `docker`, `devcontainer`, and `ssh` targets; the `shell` tool routes commands through the configured target; devcontainer discovery (`image`, `build`, `workspaceFolder`, env, mounts), one-off `docker run` or `docker exec` into an existing container, SSH with optional `rsync` workspace sync, and `tipple remote status|run|sync` CLI commands.
 - Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
@@ -662,6 +729,11 @@ approval gate.
 
 ### TUI
 
+- Composer drafts are now preserved per session, so half-typed input returns when switching back to a session.
+- Tool output now strips ANSI escape sequences and control bytes and treats carriage returns as line breaks, so escapes can no longer corrupt the transcript gutter.
+- Reloading skills now closes the skill picker if no skills remain and clamps its selection when the list shrinks.
+- The settings shortcut no longer fires while the session picker or slash-command palette is open, as well as the model picker.
+- Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
 - Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
 - Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
@@ -956,3 +1028,11 @@ approval gate.
 - Pending approval order: the approval relay now bumps a new approval's `createdAt` past the latest pending one, so `list_pending()` keeps insertion order even when several approvals arrive inside the same millisecond (previously a flaky HashMap order); covered by `pending_approvals_keep_insertion_order_within_one_millisecond`.
 - Archive extraction limits: updater and marketplace `.tar.gz` extraction refuses archives whose inflated size passes 256 MiB instead of unpacking them without a cap; documented in docs/hardening.md.
 - tipple multi now drives a workspace manifest: the run targets every manifest repository (or the ones named by --repo <name>), checks out each repository branch (creating it from workspace.base when missing), and opens the pull request against workspace.base; a repository whose branch cannot be checked out is reported and skipped.
+- Workspace manifest repo names, paths, roles and branches are trimmed on load, so a padded name like  api  now matches --repo api instead of failing to resolve and slipping past the duplicate-name check.
+- The AST file walker (`part/tools/src/ast.rs`) skips symlinks the way the glob, grep and repo walkers already do, so `ast_search` and `ast_edit` no longer read or rewrite files reached through a symlinked directory or file link inside the workspace.
+- tipple multi prints a combined per-repository report table (repository, branch, base, commit, run state, pull request, error) and writes it to the state dir as multi/multi-report.md; --json carries the same branch, base, and commit fields per repository.
+- `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
+- `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
+- The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
+- `repo_map` now skips symlinked directories and files when it walks the workspace, so a link pointing outside it no longer pulls outside source files and symbols into the map.
+- `tipple serve --web` throttles `POST /api/login`: after five failed attempts inside a minute the endpoint answers `429` with `Retry-After` and stops comparing tokens for 30 seconds, and a successful login clears the failure count.

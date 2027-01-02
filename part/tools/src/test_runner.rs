@@ -321,7 +321,7 @@ fn pytest_failure_regex() -> Option<&'static Regex> {
 fn pytest_count_regex() -> Option<&'static Regex> {
     use std::sync::OnceLock;
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?)").ok())
+    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?|xfailed|xpassed)").ok())
         .as_ref()
 }
 
@@ -527,6 +527,9 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
 }
 
 pub fn parse_pytest(output: &str) -> ParsedTests {
+    if let Some(parsed) = parse_unittest(output) {
+        return parsed;
+    }
     let (Some(failure_re), Some(count_re)) = (pytest_failure_regex(), pytest_count_regex()) else {
         return ParsedTests::default();
     };
@@ -565,16 +568,16 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
                     .and_then(|value| value.as_str().parse::<usize>().ok())
                     .unwrap_or(0);
                 match captures.get(2).map(|value| value.as_str()).unwrap_or("") {
-                    "passed" => {
-                        passed = Some(count);
+                    "passed" | "xpassed" => {
+                        passed = Some(passed.unwrap_or(0) + count);
                         counts_here = true;
                     }
                     "failed" | "error" | "errors" => {
                         failed = count;
                         counts_here = true;
                     }
-                    "skipped" => {
-                        ignored = count;
+                    "skipped" | "xfailed" => {
+                        ignored = ignored + count;
                         counts_here = true;
                     }
                     _ => {}
@@ -602,6 +605,230 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
         ignored: Some(ignored),
         failures,
     }
+}
+
+fn parse_node_tap(output: &str) -> Option<ParsedTests> {
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut skipped = 0usize;
+    let mut failures: Vec<TestFailure> = Vec::new();
+    let mut active: Option<usize> = None;
+    let mut error_block: Option<usize> = None;
+    let mut saw_tap = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("TAP version") {
+            saw_tap = true;
+            continue;
+        }
+        if trimmed.starts_with("ok ") || trimmed.starts_with("not ok ") {
+            let failed_case = trimmed.starts_with("not ok ");
+            let rest = if failed_case {
+                &trimmed[7..]
+            } else {
+                &trimmed[3..]
+            };
+            let rest = rest.trim();
+            let without_number = match rest.find(' ') {
+                Some(index) => rest[index..].trim_start(),
+                None => rest,
+            };
+            let name = without_number
+                .strip_prefix("- ")
+                .unwrap_or(without_number)
+                .trim()
+                .to_string();
+            let directive = name.to_ascii_lowercase();
+            if directive.contains("# skip") || directive.contains("# todo") {
+                skipped += 1;
+                active = None;
+                continue;
+            }
+            if failed_case {
+                failed += 1;
+                failures.push(TestFailure {
+                    name,
+                    file: None,
+                    line: None,
+                    message: String::new(),
+                });
+                active = Some(failures.len() - 1);
+            } else {
+                passed += 1;
+                active = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("# ") {
+            if let Some(rest) = trimmed.strip_prefix("# pass ") {
+                if let Ok(count) = rest.trim().parse::<usize>() {
+                    passed = passed.max(count);
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("# skip ") {
+                if let Ok(count) = rest.trim().parse::<usize>() {
+                    skipped = skipped.max(count);
+                }
+            }
+            continue;
+        }
+        if let Some(index) = active {
+            if let Some(rest) = trimmed.strip_prefix("location:") {
+                let value = rest.trim().trim_matches('\'');
+                let mut path = value;
+                let mut line_number = None;
+                for _ in 0..2 {
+                    let Some((head, tail)) = path.rsplit_once(':') else {
+                        break;
+                    };
+                    if tail.is_empty() || !tail.chars().all(|ch| ch.is_ascii_digit()) {
+                        break;
+                    }
+                    line_number = tail.parse::<u32>().ok();
+                    path = head;
+                }
+                if let Some(failure) = failures.get_mut(index) {
+                    failure.file = Some(path.to_string());
+                    failure.line = line_number;
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("error:") {
+                let detail = rest.trim();
+                if detail == "|-" || detail.is_empty() {
+                    error_block = Some(index);
+                } else if let Some(failure) = failures.get_mut(index) {
+                    failure.message = clip(detail, 600);
+                }
+            } else if let Some(index) = error_block {
+                if !trimmed.is_empty() && trimmed != "..." {
+                    if let Some(failure) = failures.get_mut(index) {
+                        failure.message = clip(trimmed, 600);
+                    }
+                    error_block = None;
+                }
+            } else if trimmed == "..." {
+                active = None;
+            }
+        }
+    }
+    if !saw_tap || (passed == 0 && failed == 0 && skipped == 0) {
+        return None;
+    }
+    for failure in failures.iter_mut() {
+        if failure.message.is_empty() {
+            failure.message = "node test failed".to_string();
+        }
+    }
+    Some(ParsedTests {
+        passed: Some(passed),
+        failed,
+        ignored: Some(skipped),
+        failures,
+    })
+}
+
+fn parse_unittest(output: &str) -> Option<ParsedTests> {
+    let mut ran: Option<usize> = None;
+    let mut failures = 0usize;
+    let mut errors = 0usize;
+    let mut skipped = 0usize;
+    let mut expected_failures = 0usize;
+    let mut saw_result = false;
+    let mut cases: Vec<TestFailure> = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Ran ") {
+            if ran.is_none() {
+                ran = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|value| value.parse::<usize>().ok());
+            }
+            continue;
+        }
+        if trimmed == "OK" || trimmed.starts_with("OK (") {
+            saw_result = true;
+            if let Some(inner) = trimmed
+                .strip_prefix("OK (")
+                .and_then(|v| v.strip_suffix(')'))
+            {
+                for part in inner.split(',') {
+                    if let Some((label, value)) = part.trim().split_once('=') {
+                        let count = value.trim().parse::<usize>().unwrap_or(0);
+                        if label.trim() == "skipped" {
+                            skipped += count;
+                        } else if label.trim() == "expected failures" {
+                            expected_failures += count;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if trimmed == "FAILED" || trimmed.starts_with("FAILED (") {
+            saw_result = true;
+            if let Some(inner) = trimmed
+                .strip_prefix("FAILED (")
+                .and_then(|v| v.strip_suffix(')'))
+            {
+                for part in inner.split(',') {
+                    if let Some((label, value)) = part.trim().split_once('=') {
+                        let count = value.trim().parse::<usize>().unwrap_or(0);
+                        match label.trim() {
+                            "failures" => failures += count,
+                            "errors" => errors += count,
+                            "skipped" => skipped += count,
+                            "expected failures" => expected_failures += count,
+                            "unexpected successes" => failures += count,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("FAIL: ")
+            .or_else(|| trimmed.strip_prefix("ERROR: "))
+        {
+            cases.push(TestFailure {
+                name: rest.trim().to_string(),
+                file: None,
+                line: None,
+                message: String::new(),
+            });
+        }
+        if let Some(current) = cases.last_mut() {
+            if current.file.is_none() {
+                if let Some(trace) = trimmed.strip_prefix("File \"") {
+                    if let Some((path, remainder)) = trace.split_once('"') {
+                        current.file = Some(path.to_string());
+                        current.line = remainder.split_once("line ").and_then(|(_, digits)| {
+                            digits
+                                .split(|ch: char| !ch.is_ascii_digit())
+                                .next()
+                                .and_then(|value| value.parse::<u32>().ok())
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if !saw_result || ran.is_none() {
+        return None;
+    }
+    let failed = failures + errors;
+    let total = ran.unwrap_or(failed + skipped + expected_failures);
+    let passed = total.saturating_sub(failed + skipped + expected_failures);
+    for case in cases.iter_mut() {
+        if case.message.is_empty() {
+            case.message = "unittest failure".to_string();
+        }
+    }
+    Some(ParsedTests {
+        passed: Some(passed),
+        failed,
+        ignored: Some(skipped),
+        failures: cases,
+    })
 }
 
 fn pytest_collection_failure(output: &str) -> Option<TestFailure> {
@@ -643,7 +870,10 @@ fn looks_like_summary_line(line: &str) -> bool {
 }
 
 fn contains_summary(line: &str) -> bool {
-    (line.contains("passed") || line.contains("failed") || line.contains("error"))
+    (line.contains("passed")
+        || line.contains("failed")
+        || line.contains("skipped")
+        || line.contains("error"))
         && (line.starts_with('=') || line.contains(" in "))
 }
 
@@ -765,6 +995,9 @@ fn parse_any(output: &str) -> ParsedTests {
     if go.failed > 0 || go.passed.unwrap_or(0) > 0 {
         return go;
     }
+    if let Some(tap) = parse_node_tap(output) {
+        return tap;
+    }
     parse_pytest(output)
 }
 
@@ -782,9 +1015,11 @@ pub async fn run_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut process);
     let child = process
         .spawn()
         .map_err(|err| format!("{} is not available: {err}", command.program))?;
+    let pid = child.id();
     let timeout = if timeout_ms == 0 {
         DEFAULT_TIMEOUT_MS
     } else {
@@ -798,7 +1033,12 @@ pub async fn run_command(
     {
         Ok(Ok(output)) => output,
         Ok(Err(err)) => return Err(format!("{} failed: {err}", command.program)),
-        Err(_) => return Err(format!("{} timed out after {timeout} ms", command.label)),
+        Err(_) => {
+            if let Some(pid) = pid {
+                tipple_sandbox::kill_process_group(pid);
+            }
+            return Err(format!("{} timed out after {timeout} ms", command.label));
+        }
     };
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1087,6 +1327,92 @@ mod tests {
     }
 
     #[test]
+    fn counts_skipped_and_xfail_pytest_summaries() {
+        let skipped = parse_pytest(
+            "sss                                          [100%]\n3 skipped in 0.05s\n",
+        );
+        assert_eq!(skipped.passed, Some(0));
+        assert_eq!(skipped.failed, 0);
+        assert_eq!(skipped.ignored, Some(3));
+        assert!(skipped.failures.is_empty());
+
+        let mixed = parse_pytest("1 failed, 2 xfailed, 3 passed, 1 xpassed, 4 skipped in 0.44s\n");
+        assert_eq!(mixed.failed, 1);
+        assert_eq!(mixed.passed, Some(4));
+        assert_eq!(mixed.ignored, Some(6));
+
+        let xfailed_only = parse_pytest(
+            "xx                                           [100%]\n2 xfailed in 0.12s\n",
+        );
+        assert_eq!(xfailed_only.failed, 0);
+        assert_eq!(xfailed_only.passed, Some(0));
+        assert_eq!(xfailed_only.ignored, Some(2));
+    }
+
+    #[test]
+    fn parses_unittest_failures_and_summaries() {
+        let failing = "F..\n======================================================================\nFAIL: test_add (tests.test_math.TestMath)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/work/tests/test_math.py\", line 12, in test_add\n    self.assertEqual(1, 2)\nAssertionError: 1 != 2\n\n----------------------------------------------------------------------\nRan 3 tests in 0.001s\n\nFAILED (failures=1)\n";
+        let parsed = parse_pytest(failing);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.passed, Some(2));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(
+            parsed.failures[0].name,
+            "test_add (tests.test_math.TestMath)"
+        );
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("/work/tests/test_math.py")
+        );
+        assert_eq!(parsed.failures[0].line, Some(12));
+
+        let errors = "E\n======================================================================\nERROR: setUpClass (tests.test_db.TestDb)\n----------------------------------------------------------------------\nRan 4 tests in 0.010s\n\nFAILED (errors=1)\n";
+        let parsed = parse_pytest(errors);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "setUpClass (tests.test_db.TestDb)");
+
+        let green = "....\n----------------------------------------------------------------------\nRan 4 tests in 0.002s\n\nOK\n";
+        let parsed = parse_pytest(green);
+        assert_eq!(parsed.failed, 0);
+        assert_eq!(parsed.passed, Some(4));
+        assert!(parsed.failures.is_empty());
+
+        let skipped = "ss..\n----------------------------------------------------------------------\nRan 4 tests in 0.002s\n\nOK (skipped=2)\n";
+        let parsed = parse_pytest(skipped);
+        assert_eq!(parsed.passed, Some(2));
+        assert_eq!(parsed.ignored, Some(2));
+        assert_eq!(parsed.failed, 0);
+    }
+
+    #[test]
+    fn parses_node_tap_output() {
+        let green = "TAP version 13\n# Subtest: adds numbers\nok 1 - adds numbers\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# skipped 0\n";
+        let parsed = parse_any(green);
+        assert_eq!(parsed.failed, 0);
+        assert_eq!(parsed.passed, Some(1));
+        assert!(parsed.failures.is_empty());
+
+        let red = "TAP version 13\n# Subtest: adds numbers\nok 1 - adds numbers\n# Subtest: fails\nnot ok 2 - fails\n  ---\n  duration_ms: 0.31\n  location: '/tmp/demo.test.js:5:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    expected 1 to equal 2\n  code: 'ERR_ASSERTION'\n  ...\n1..2\n# tests 2\n# pass 1\n# fail 1\n# skipped 0\n";
+        let parsed = parse_any(red);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.passed, Some(1));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "fails");
+        assert_eq!(
+            parsed.failures[0].file.as_deref(),
+            Some("/tmp/demo.test.js")
+        );
+        assert_eq!(parsed.failures[0].line, Some(5));
+        assert_eq!(parsed.failures[0].message, "expected 1 to equal 2");
+
+        let skipped = parse_any("TAP version 13\nok 1 - adds # SKIP\nnot ok 2 - fails\n# tests 2\n# pass 0\n# fail 1\n# skipped 1\n");
+        assert_eq!(skipped.ignored, Some(1));
+        assert_eq!(skipped.failed, 1);
+        assert!(parse_node_tap("random output\nnot ok 1 - nope\n").is_none());
+    }
+
+    #[test]
     fn parses_go_test_output() {
         let output = "--- FAIL: TestAdd (0.00s)\n    math_test.go:12: got 1 want 2\n--- PASS: TestSub (0.00s)\nFAIL\nexit status 1\nFAIL\texample.com/demo\t0.01s\n";
         let parsed = parse_go_tests(output);
@@ -1122,6 +1448,49 @@ mod tests {
             report["failures"][0]["name"],
             Value::String("beta".to_string())
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_background_children() {
+        let root = temp_dir("timeout");
+        let command = TestCommand {
+            program: "sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "sleep 30 & echo $! > child.pid; wait".to_string(),
+            ],
+            label: "sh".to_string(),
+        };
+        let error = run_command(&command, &root, 1_000).await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        let pid_path = root.join("child.pid");
+        let mut pid = String::new();
+        for _ in 0..50 {
+            if let Ok(text) = std::fs::read_to_string(&pid_path) {
+                if !text.trim().is_empty() {
+                    pid = text.trim().to_string();
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!pid.is_empty(), "background child never wrote its pid");
+        let mut alive = true;
+        for _ in 0..40 {
+            let status = std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            alive = matches!(status, Ok(status) if status.success());
+            if !alive {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!alive, "background child {pid} survived the timeout");
         let _ = std::fs::remove_dir_all(&root);
     }
 

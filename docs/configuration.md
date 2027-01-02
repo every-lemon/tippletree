@@ -74,13 +74,16 @@ config_version = 1
 `tipple config validate` checks that the file parses and that values are
 usable: provider names are known, budgets are positive finite amounts, key
 chords parse and do not conflict, permission globs are valid, the theme
-exists, and the configured editor program is on `PATH`. Problems are printed
-with their config key path (`error: general.theme: ...`), warnings do not fail
-the command, and any error makes it exit non-zero.
+exists, and the configured editor program is on `PATH`. Unknown top-level keys
+in `config.toml` are reported as warnings, so a typo such as `[tool]` instead
+of `[tools]` does not pass silently. Problems are printed with their config key
+path (`error: general.theme: ...`), warnings do not fail the command, and any
+error makes it exit non-zero.
 
 `tipple config show` prints the effective configuration as TOML with secrets
-replaced by `<redacted>`: provider API keys, the web search API key, MCP
-bearer tokens, and MCP server env/header values.
+replaced by `<redacted>`: provider API keys, the web search API key, issue
+tracker tokens, the sync hub token, MCP bearer tokens, and MCP server
+env/header values.
 
 `tipple config set <key> <value>` edits common scalar values in place and
 validates the value before saving:
@@ -121,7 +124,7 @@ validates the value before saving:
 | `issues.repo`, `issues.linear_team_id` | repository `owner/name` or Linear team id (`none` clears) |
 | `issues.github_token`, `issues.linear_api_key` | token/key (`none` clears; stored value is redacted in output) |
 | `issues.labels` | comma-separated default labels (`none` clears) |
-| `issues.triage` | table: `rules`, `assignees`, `duplicate_threshold`, `comment`, `limit` (see [docs/triage.md](triage.md)) |
+| `issues.triage.assignees`, `issues.triage.duplicate_threshold`, `issues.triage.comment`, `issues.triage.limit` | triage scalars: comma-separated assignees (`none` clears), 0–1 number, `true`/`false`, integer (`rules` is a table in `config.toml`; see [docs/triage.md](triage.md)) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
@@ -183,7 +186,7 @@ See [secrets.md](secrets.md) for the lookup order and CLI setup.
 Profiles are named config overlays stored as `profiles/<name>.toml` under the
 config directory. Each file uses the same schema as `config.toml` and is
 deep-merged onto the base config, so a profile only needs the keys it
-overrides:
+overrides. Tables merge key by key, while arrays are replaced as a whole:
 
 ```toml
 # ~/.config/tippletree/profiles/work.toml
@@ -209,8 +212,9 @@ clears the project selection (`--global` clears the default).
 `tipple config profile create <name>` snapshots the current effective config
 into a new profile, `list`/`show`/`delete` manage profiles, and
 `tipple config profile set <name> <key> <value>` validates and sets a scalar
-key inside a profile. A missing, invalid, or misnamed profile fails with the
-profile path and the list of available profiles.
+key inside a profile. Deleting a profile also clears project and global
+selections that still reference it. A missing, invalid, or misnamed profile
+fails with the profile path and the list of available profiles.
 
 ### Hot reload
 
@@ -273,7 +277,7 @@ separate indexes, and each refresh records the current git `HEAD`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `theme` | string | `"tippletree"` | TUI theme: `tippletree`, `dark`, `light`, `high-contrast`, `forest`, `sunset`, or the name of a custom theme file |
+| `theme` | string | `"mono"` | TUI theme: `mono`, `tippletree`, `dark`, `light`, `high-contrast`, `forest`, `sunset`, or the name of a custom theme file |
 | `default_provider` | string | unset | provider used when `--provider` is not passed |
 | `default_model` | string | unset | model used when `--model` is not passed |
 | `fallback_models` | array of strings | `[]` | models tried in order when the primary model errors |
@@ -287,7 +291,7 @@ separate indexes, and each refresh records the current git `HEAD`.
 
 ```toml
 [general]
-theme = "tippletree"
+theme = "mono"
 default_provider = "anthropic"
 default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
@@ -441,7 +445,8 @@ File logging is off unless `--log-level <error|warn|info|debug>` is passed or
 `[general] log_level` is set. Lines are appended to
 `<state dir>/logs/tippletree.log` (or `[general] log_file`) as
 `timestamp LEVEL target: message` records. The log rotates at 5 MB, keeping
-three backups (`tippletree.log.1` … `.3`). Known provider API keys and
+three backups (`tippletree.log.1` … `.3`). Known provider API keys, values
+of environment variables with a KEY/TOKEN/SECRET/PASSWORD/AUTH-style name, and
 `Bearer` tokens are scrubbed from log text before writing, and headers are
 never logged.
 
@@ -458,8 +463,9 @@ one exists.
 
 ### Custom themes
 
-The TUI ships five built-in themes (`dark`, `light`, `high-contrast`,
-`forest`, `sunset`) and also loads custom themes from two folders:
+The TUI ships seven built-in themes (`mono`, `tippletree`, `dark`, `light`,
+`high-contrast`, `forest`, `sunset`), with `mono` as the neutral default, and
+also loads custom themes from two folders:
 
 - `$XDG_CONFIG_HOME/tippletree/themes/<name>.toml` (user themes; on first use
   a `template.toml.example` starter template is written there)
@@ -1444,7 +1450,7 @@ Sync hub settings written by `tipple sync connect <url> <token>`.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `url` | string | unset | hub base URL, e.g. `http://hub.local:8787` |
-| `token` | string | unset | bearer token the hub expects (or `TIPPLETREE_SYNC_TOKEN`) |
+| `token` | string | unset | bearer token the hub expects; a non-empty `TIPPLETREE_SYNC_TOKEN` overrides it for that run |
 | `workspace` | string | `default` | workspace name the records are stored under |
 
 ```toml

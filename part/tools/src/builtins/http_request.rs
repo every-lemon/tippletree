@@ -13,6 +13,56 @@ use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 
 pub struct HttpRequestTool;
 
+fn apply_runtime_overrides(spec: &mut HttpRequestSpec, input: &Value) -> Result<(), ToolError> {
+    if let Some(method) = input
+        .get("method")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        spec.method = method.to_string();
+    }
+    if let Some(url) = input
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        spec.url = url.to_string();
+    }
+    for (name, value) in string_map(input.get("headers"), "headers")? {
+        spec.headers
+            .retain(|key, _| !key.eq_ignore_ascii_case(&name));
+        spec.headers.insert(name, value);
+    }
+    for (name, value) in string_map(input.get("query"), "query")? {
+        spec.query.insert(name, value);
+    }
+    if let Some(body) = input.get("body").and_then(Value::as_str) {
+        spec.body = Some(body.to_string());
+    }
+    if let Some(json) = input.get("json").filter(|value| !value.is_null()) {
+        spec.json = Some(json.clone());
+    }
+    let form = string_map(input.get("form"), "form")?;
+    if !form.is_empty() {
+        spec.form = form;
+    }
+    if let Some(auth) = parse_auth(input.get("auth"))? {
+        spec.auth = Some(auth);
+    }
+    if let Some(timeout) = input.get("timeout_secs").and_then(Value::as_u64) {
+        spec.timeout_secs = Some(timeout.min(MAX_TIMEOUT_SECS));
+    }
+    if let Some(follow) = input.get("follow_redirects").and_then(Value::as_bool) {
+        spec.follow_redirects = Some(follow);
+    }
+    if let Some(cap) = input.get("max_body_bytes").and_then(Value::as_u64) {
+        spec.max_body_bytes = Some(cap as usize);
+    }
+    Ok(())
+}
+
 fn saved_request_name(input: &Value) -> Option<String> {
     input
         .get("request")
@@ -96,7 +146,7 @@ impl Tool for HttpRequestTool {
         json!({
             "type": "object",
             "properties": {
-                "request": {"type": "string", "description": "Saved request name from .tippletree/http-requests/ (replaces url and the other fields)"},
+                "request": {"type": "string", "description": "Saved request name from .tippletree/http-requests/; other fields given at run time (headers, query, timeout_secs, and so on) override the saved values"},
                 "params": {"type": "object", "description": "Values for {{placeholder}} parameters in a saved request"},
                 "method": {"type": "string", "description": "HTTP method (default GET)"},
                 "url": {"type": "string", "description": "HTTP or HTTPS URL"},
@@ -138,7 +188,10 @@ impl Tool for HttpRequestTool {
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let report = SavedRequestLoader::from_env(&cwd).load();
                 let overrides = string_map(input.get("params"), "params")?;
-                resolve_saved_request(&report, &name, &overrides).map_err(ToolError::InvalidArgs)?
+                let mut spec = resolve_saved_request(&report, &name, &overrides)
+                    .map_err(ToolError::InvalidArgs)?;
+                apply_runtime_overrides(&mut spec, &input)?;
+                spec
             }
             None => {
                 let url = input
@@ -200,5 +253,209 @@ impl Tool for HttpRequestTool {
             }
             Err(message) => Ok(ToolOutput::error(ToolKind::Other, "http_request", message)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn invalid_message(error: ToolError) -> String {
+        match error {
+            ToolError::InvalidArgs(message) => message,
+            other => panic!("expected an invalid-arguments error, got {other}"),
+        }
+    }
+
+    #[test]
+    fn saved_request_name_ignores_blank_and_missing_values() {
+        assert_eq!(
+            saved_request_name(&json!({"request": "  list-users  "})),
+            Some("list-users".to_string())
+        );
+        assert_eq!(saved_request_name(&json!({"request": "   "})), None);
+        assert_eq!(saved_request_name(&json!({"request": 7})), None);
+        assert_eq!(saved_request_name(&json!({})), None);
+    }
+
+    #[test]
+    fn string_map_accepts_scalars_and_rejects_containers() {
+        let map = string_map(
+            Some(&json!({"Accept": "text/plain", "X-Count": 3, "X-Flag": true})),
+            "headers",
+        )
+        .expect("scalar entries are accepted");
+        assert_eq!(map.get("Accept").map(String::as_str), Some("text/plain"));
+        assert_eq!(map.get("X-Count").map(String::as_str), Some("3"));
+        assert_eq!(map.get("X-Flag").map(String::as_str), Some("true"));
+
+        assert!(string_map(None, "headers")
+            .expect("missing map is empty")
+            .is_empty());
+        assert!(string_map(Some(&Value::Null), "query")
+            .expect("null map is empty")
+            .is_empty());
+
+        let nested = string_map(Some(&json!({"X-Tags": ["a"]})), "headers");
+        assert_eq!(
+            invalid_message(nested.err().expect("nested value is refused")),
+            "headers.X-Tags must be a string"
+        );
+        let wrong_shape = string_map(Some(&json!(["a"])), "query");
+        assert_eq!(
+            invalid_message(wrong_shape.err().expect("array is refused")),
+            "query must be an object of string values"
+        );
+    }
+
+    #[test]
+    fn parse_auth_defaults_to_bearer_and_requires_a_secret() {
+        assert!(parse_auth(None).expect("no auth").is_none());
+        assert!(parse_auth(Some(&Value::Null)).expect("null auth").is_none());
+
+        let auth = parse_auth(Some(&json!({"secret": " env:API_TOKEN "})))
+            .expect("secret alone is enough")
+            .expect("auth is present");
+        assert_eq!(auth.kind, "bearer");
+        assert_eq!(auth.secret, "env:API_TOKEN");
+        assert!(auth.username.is_none());
+        assert!(auth.header.is_none());
+
+        let basic = parse_auth(Some(&json!({
+            "kind": "basic",
+            "secret": "env:PASS",
+            "username": "svc",
+            "header": "  "
+        })))
+        .expect("basic auth parses")
+        .expect("auth is present");
+        assert_eq!(basic.kind, "basic");
+        assert_eq!(basic.username.as_deref(), Some("svc"));
+        assert!(basic.header.is_none());
+
+        let missing = parse_auth(Some(&json!({"kind": "bearer"})));
+        assert_eq!(
+            invalid_message(missing.err().expect("secret is required")),
+            "auth needs a secret reference such as env:API_TOKEN"
+        );
+        let wrong_shape = parse_auth(Some(&json!("token")));
+        assert_eq!(
+            invalid_message(wrong_shape.err().expect("string auth is refused")),
+            "auth must be an object"
+        );
+    }
+
+    #[tokio::test]
+    async fn offline_mode_refuses_before_touching_the_network() {
+        let ctx = ToolContext::new(".").with_offline(true);
+        let output = HttpRequestTool
+            .execute(json!({"url": "https://example.com/api"}), &ctx)
+            .await
+            .expect("offline refusal is a tool result");
+        assert!(output.is_error);
+        assert!(output
+            .content
+            .contains("offline mode: network access is disabled"));
+    }
+
+    #[tokio::test]
+    async fn missing_url_without_a_saved_request_is_invalid_arguments() {
+        let ctx = ToolContext::new(".");
+        let error = HttpRequestTool
+            .execute(json!({"method": "POST"}), &ctx)
+            .await
+            .expect_err("a request needs a url or a saved request name");
+        assert_eq!(
+            invalid_message(error),
+            "missing url (or a saved request name under `request`)"
+        );
+    }
+
+    #[test]
+    fn runtime_fields_override_a_saved_request_without_dropping_the_rest() {
+        let mut spec = HttpRequestSpec {
+            method: "GET".to_string(),
+            url: "https://api.example.test/users".to_string(),
+            query: BTreeMap::from([
+                ("page".to_string(), "1".to_string()),
+                ("sort".to_string(), "name".to_string()),
+            ]),
+            headers: BTreeMap::from([
+                ("Accept".to_string(), "application/json".to_string()),
+                ("X-Base".to_string(), "saved".to_string()),
+            ]),
+            timeout_secs: Some(10),
+            ..HttpRequestSpec::default()
+        };
+        apply_runtime_overrides(
+            &mut spec,
+            &json!({
+                "headers": {"accept": "text/plain", "X-Trace": "abc"},
+                "query": {"page": "2"},
+                "timeout_secs": 999,
+                "format": "json"
+            }),
+        )
+        .expect("overrides apply");
+
+        assert_eq!(spec.method, "GET");
+        assert_eq!(spec.url, "https://api.example.test/users");
+        assert_eq!(spec.headers.len(), 3, "{:?}", spec.headers);
+        assert_eq!(
+            spec.headers.get("accept").map(String::as_str),
+            Some("text/plain")
+        );
+        assert!(spec.headers.keys().all(|key| key != "Accept"));
+        assert_eq!(
+            spec.headers.get("X-Base").map(String::as_str),
+            Some("saved")
+        );
+        assert_eq!(spec.headers.get("X-Trace").map(String::as_str), Some("abc"));
+        assert_eq!(spec.query.get("page").map(String::as_str), Some("2"));
+        assert_eq!(spec.query.get("sort").map(String::as_str), Some("name"));
+        assert_eq!(spec.timeout_secs, Some(MAX_TIMEOUT_SECS));
+    }
+
+    #[test]
+    fn runtime_overrides_leave_an_untouched_saved_request_alone() {
+        let mut spec = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: "https://api.example.test/users".to_string(),
+            headers: BTreeMap::from([("Accept".to_string(), "application/json".to_string())]),
+            ..HttpRequestSpec::default()
+        };
+        let before = spec.clone();
+        apply_runtime_overrides(&mut spec, &json!({"params": {"id": "7"}}))
+            .expect("nothing to override");
+        assert_eq!(spec, before);
+    }
+
+    #[test]
+    fn input_schema_exposes_the_documented_fields() {
+        let schema = HttpRequestTool.input_schema();
+        let properties = schema["properties"].as_object().expect("properties object");
+        for field in [
+            "request",
+            "params",
+            "method",
+            "url",
+            "query",
+            "headers",
+            "json",
+            "form",
+            "body",
+            "auth",
+            "timeout_secs",
+            "follow_redirects",
+            "max_body_bytes",
+            "format",
+        ] {
+            assert!(properties.contains_key(field), "schema is missing {field}");
+        }
+        assert!(schema["required"]
+            .as_array()
+            .expect("required array")
+            .is_empty());
+        assert_eq!(HttpRequestTool.name(), "http_request");
     }
 }

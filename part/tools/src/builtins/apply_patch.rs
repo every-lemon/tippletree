@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 use tipple_config::Permission;
@@ -181,6 +182,8 @@ pub(crate) fn apply_hunks(
     force_trailing_newline: bool,
 ) -> Result<String, String> {
     let mut had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
+    let mut delta: i64 = 0;
+    let ending = if uses_crlf(content) { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = if content.is_empty() {
         Vec::new()
     } else {
@@ -188,7 +191,7 @@ pub(crate) fn apply_hunks(
             .strip_suffix('\n')
             .unwrap_or(content)
             .split('\n')
-            .map(str::to_string)
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
             .collect()
     };
     for hunk in hunks {
@@ -209,12 +212,16 @@ pub(crate) fn apply_hunks(
             })
             .collect();
         let preferred = if expected.is_empty() {
-            hunk.old_start
+            (hunk.old_start as i64 + delta).max(0) as usize
         } else {
-            hunk.old_start.saturating_sub(1)
+            (hunk.old_start as i64 - 1 + delta).max(0) as usize
         };
         let position = if expected.is_empty() {
-            Some(preferred.min(lines.len()))
+            if preferred > lines.len() {
+                None
+            } else {
+                Some(preferred)
+            }
         } else if expected.len() > lines.len() {
             None
         } else {
@@ -234,59 +241,129 @@ pub(crate) fn apply_hunks(
         };
         let start = position.ok_or_else(|| "hunk context not found".to_string())?;
         let ends_at_eof = start + expected.len() == lines.len();
+        let keeps_last_line = !replacement.is_empty();
+        delta += replacement.len() as i64 - expected.len() as i64;
         lines.splice(start..start + expected.len(), replacement);
-        if hunk.no_trailing_newline {
+        if ends_at_eof {
+            had_trailing = !hunk.no_trailing_newline && keeps_last_line;
+        } else if hunk.no_trailing_newline {
             had_trailing = false;
-        } else if ends_at_eof && matches!(hunk.lines.last(), Some(HunkLine::Add(_))) {
-            had_trailing = true;
         }
     }
-    let mut result = lines.join("\n");
+    let mut result = lines.join(ending);
     if had_trailing && !result.is_empty() {
-        result.push('\n');
+        result.push_str(ending);
     }
     Ok(result)
 }
 
-fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), ToolError> {
+fn uses_crlf(content: &str) -> bool {
+    let crlf = content.matches("\r\n").count();
+    let newlines = content.matches('\n').count();
+    crlf > 0 && crlf * 2 >= newlines
+}
+
+enum PlannedFile {
+    Add {
+        resolved: PathBuf,
+        label: String,
+        content: String,
+    },
+    Delete {
+        resolved: PathBuf,
+        label: String,
+    },
+    Update {
+        old_resolved: PathBuf,
+        new_resolved: PathBuf,
+        label: String,
+        content: String,
+    },
+}
+
+fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolError> {
     match (&file.old_path, &file.new_path) {
         (None, Some(new_path)) => {
             let resolved = ctx.check_path(new_path, PathMode::Write)?;
-            if let Some(parent) = resolved.parent() {
-                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
-            }
             let content = apply_hunks("", &file.hunks, true).map_err(ToolError::InvalidArgs)?;
-            tipple_sandbox::write_file_no_follow(&resolved, content.as_bytes())
-                .map_err(|err| ToolError::Io(err.to_string()))?;
-            ctx.record_content(&resolved, &content);
-            Ok(("added".to_string(), new_path.clone()))
+            Ok(PlannedFile::Add {
+                resolved,
+                label: new_path.clone(),
+                content,
+            })
         }
         (Some(old_path), None) => {
             let resolved = ctx.check_path(old_path, PathMode::Write)?;
-            match fs::remove_file(&resolved) {
-                Ok(()) => {
-                    ctx.forget_content(&resolved);
-                    Ok(("deleted".to_string(), old_path.clone()))
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    Err(ToolError::NotFound(format!("file not found: {old_path}")))
-                }
-                Err(err) => Err(ToolError::Io(err.to_string())),
+            if !resolved.exists() {
+                return Err(ToolError::NotFound(format!("file not found: {old_path}")));
             }
+            Ok(PlannedFile::Delete {
+                resolved,
+                label: old_path.clone(),
+            })
         }
         (Some(old_path), Some(new_path)) => {
             let old_resolved = ctx.check_path(old_path, PathMode::Write)?;
             let new_resolved = ctx.check_path(new_path, PathMode::Write)?;
-            let original =
-                fs::read_to_string(&old_resolved).map_err(|err| ToolError::Io(err.to_string()))?;
-            let updated =
+            let original = fs::read_to_string(&old_resolved).map_err(|err| {
+                if err.kind() == std::io::ErrorKind::NotFound {
+                    ToolError::NotFound(format!("file not found: {old_path}"))
+                } else {
+                    ToolError::Io(err.to_string())
+                }
+            })?;
+            let content =
                 apply_hunks(&original, &file.hunks, false).map_err(ToolError::InvalidArgs)?;
+            Ok(PlannedFile::Update {
+                old_resolved,
+                new_resolved,
+                label: new_path.clone(),
+                content,
+            })
+        }
+        (None, None) => Err(ToolError::InvalidArgs(
+            "patch file section has no paths".to_string(),
+        )),
+    }
+}
+
+fn apply_planned(planned: PlannedFile, ctx: &ToolContext) -> Result<(String, String), ToolError> {
+    match planned {
+        PlannedFile::Add {
+            resolved,
+            label,
+            content,
+        } => {
+            if let Some(parent) = resolved.parent() {
+                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
+            }
+            tipple_sandbox::write_file_no_follow(&resolved, content.as_bytes())
+                .map_err(|err| ToolError::Io(err.to_string()))?;
+            ctx.record_content(&resolved, &content);
+            Ok(("added".to_string(), label))
+        }
+        PlannedFile::Delete { resolved, label } => match fs::remove_file(&resolved) {
+            Ok(()) => {
+                ctx.forget_content(&resolved);
+                Ok(("deleted".to_string(), label))
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Err(ToolError::NotFound(format!("file not found: {label}")))
+            }
+            Err(err) => Err(ToolError::Io(err.to_string())),
+        },
+        PlannedFile::Update {
+            old_resolved,
+            new_resolved,
+            label,
+            content,
+        } => {
             if let Some(parent) = new_resolved.parent() {
                 fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
             }
-            tipple_sandbox::write_file_no_follow(&new_resolved, updated.as_bytes())
+            tipple_sandbox::write_file_no_follow(&new_resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
-            ctx.record_content(&new_resolved, &updated);
+            ctx.record_content(&new_resolved, &content);
             if old_resolved != new_resolved {
                 let _ = fs::remove_file(&old_resolved);
                 ctx.forget_content(&old_resolved);
@@ -297,12 +374,9 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
                 } else {
                     "renamed".to_string()
                 },
-                new_path.clone(),
+                label,
             ))
         }
-        (None, None) => Err(ToolError::InvalidArgs(
-            "patch file section has no paths".to_string(),
-        )),
     }
 }
 
@@ -351,9 +425,13 @@ impl Tool for ApplyPatchTool {
                 }
             }
         }
-        let mut summary = Vec::new();
+        let mut planned = Vec::new();
         for file in &files {
-            let (action, path) = apply_file(file, ctx)?;
+            planned.push(plan_file(file, ctx)?);
+        }
+        let mut summary = Vec::new();
+        for item in planned {
+            let (action, path) = apply_planned(item, ctx)?;
             summary.push(format!("{action} {path}"));
         }
         let content = summary.join("\n");
@@ -419,6 +497,89 @@ mod tests {
         assert_eq!(updated, "first\na\nb\n");
     }
 
+    #[test]
+    fn later_hunks_use_original_line_numbers_after_an_earlier_shift() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,2 @@\n alpha\n+inserted\n@@ -8,1 +9,1 @@\n-alpha\n+ALPHA\n",
+        )
+        .unwrap();
+        let original = "alpha\nbeta\ngamma\npad\npad\npad\npad\nalpha\nbeta\ngamma\n";
+        let updated = apply_hunks(original, &patch[0].hunks, false).unwrap();
+        assert_eq!(
+            updated,
+            "alpha\ninserted\nbeta\ngamma\npad\npad\npad\npad\nALPHA\nbeta\ngamma\n"
+        );
+    }
+
+    #[test]
+    fn rejects_an_insertion_past_the_end_of_the_file() {
+        let patch = parse_patch("--- a/f.txt\n+++ b/f.txt\n@@ -9,0 +10,1 @@\n+X\n").unwrap();
+        let error = apply_hunks("a\nb\n", &patch[0].hunks, false).unwrap_err();
+        assert!(error.contains("hunk context not found"), "{error}");
+    }
+
+    #[test]
+    fn removing_the_no_newline_marker_adds_the_trailing_newline() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n",
+        )
+        .unwrap();
+        let updated = apply_hunks("a\nb", &patch[0].hunks, false).unwrap();
+        assert_eq!(updated, "a\nb\n");
+    }
+
+    #[test]
+    fn adding_the_no_newline_marker_drops_the_trailing_newline() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n",
+        )
+        .unwrap();
+        let updated = apply_hunks("a\nb\n", &patch[0].hunks, false).unwrap();
+        assert_eq!(updated, "a\nb");
+    }
+
+    #[test]
+    fn dropping_the_unterminated_last_line_keeps_the_previous_line_terminated() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,1 @@\n a\n-b\n\\ No newline at end of file\n",
+        )
+        .unwrap();
+        let updated = apply_hunks("a\nb", &patch[0].hunks, false).unwrap();
+        assert_eq!(updated, "a\n");
+    }
+
+    #[test]
+    fn applies_hunks_to_crlf_files_and_keeps_crlf_endings() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,2 @@\n alpha\n+inserted\n@@ -8,1 +9,1 @@\n-alpha\n+ALPHA\n",
+        )
+        .unwrap();
+        let original =
+            "alpha\r\nbeta\r\ngamma\r\npad\r\npad\r\npad\r\npad\r\nalpha\r\nbeta\r\ngamma\r\n";
+        let updated = apply_hunks(original, &patch[0].hunks, false).unwrap();
+        assert_eq!(
+            updated,
+            "alpha\r\ninserted\r\nbeta\r\ngamma\r\npad\r\npad\r\npad\r\npad\r\nALPHA\r\nbeta\r\ngamma\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn patches_a_crlf_file_without_converting_its_line_endings() {
+        let dir = temp_dir("crlf");
+        let file = dir.join("win.txt");
+        fs::write(&file, "alpha\r\nbeta\r\ngamma\r\n").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- a/win.txt\n+++ b/win.txt\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n";
+        let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "alpha\r\nBETA\r\ngamma\r\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn removes_lines_that_start_with_double_dash() {
         let dir = temp_dir("dashes");
@@ -482,6 +643,30 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("existing.txt")).unwrap(),
             "ALPHA\nbeta"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failing_later_section_leaves_earlier_files_untouched() {
+        let dir = temp_dir("atomic");
+        fs::write(dir.join("one.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("three.txt"), "other\n").unwrap();
+        let patch = "--- a/one.txt\n+++ b/one.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- a/three.txt\n+++ b/three.txt\n@@ -1,1 +1,1 @@\n-missing context\n+replacement\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool
+            .execute(json!({"patch": patch}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("hunk context not found"));
+        assert_eq!(
+            fs::read_to_string(dir.join("one.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("three.txt")).unwrap(),
+            "other\n"
         );
         let _ = fs::remove_dir_all(&dir);
     }

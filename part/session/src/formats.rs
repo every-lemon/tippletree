@@ -137,7 +137,7 @@ fn openai_messages(state: &SessionState) -> Vec<Value> {
                         is_error,
                     } = block
                     {
-                        let content = if *is_error && !content.starts_with("error:") {
+                        let content = if *is_error {
                             format!("error: {content}")
                         } else {
                             content.clone()
@@ -595,6 +595,15 @@ pub fn parse_messages(
     }
 }
 
+pub fn is_native_export(contents: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(contents) else {
+        return false;
+    };
+    value.get("version").is_some()
+        && value.get("exported_at").is_some()
+        && value.get("messages").is_some()
+}
+
 impl SessionStore {
     pub fn export_openai(&self, id: &str) -> Result<String, SessionError> {
         let state = self.load(id)?;
@@ -623,6 +632,18 @@ impl SessionStore {
             session.append_message(message)?;
         }
         Ok(session)
+    }
+
+    pub fn import_auto(&self, contents: &str) -> Result<Session, SessionError> {
+        if is_native_export(contents) {
+            return self.import_json(contents);
+        }
+        self.import_messages(contents, "auto")
+    }
+
+    pub fn import_auto_from(&self, path: &Path) -> Result<Session, SessionError> {
+        let contents = fs::read_to_string(path).map_err(|err| SessionError::Io(err.to_string()))?;
+        self.import_auto(&contents)
     }
 
     pub fn import_messages_from(&self, path: &Path, format: &str) -> Result<Session, SessionError> {
@@ -818,6 +839,67 @@ mod tests {
     }
 
     #[test]
+    fn openai_round_trip_keeps_error_flag_for_prefixed_tool_output() {
+        let dir = TempDir::new("error-prefix");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "claude-sonnet-4").unwrap();
+        session.append_message(&Message::user("run it")).unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![
+                    Content::tool_use("call_1", "shell", json!({"command": "grep missing"})),
+                    Content::tool_use("call_2", "shell", json!({"command": "grep boom"})),
+                ],
+            ))
+            .unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Tool,
+                vec![
+                    Content::ToolResult {
+                        tool_use_id: "call_1".to_string(),
+                        content: "error:permission denied".to_string(),
+                        is_error: true,
+                    },
+                    Content::ToolResult {
+                        tool_use_id: "call_2".to_string(),
+                        content: "error: boom".to_string(),
+                        is_error: true,
+                    },
+                ],
+            ))
+            .unwrap();
+        let exported = store.export_openai(session.id()).unwrap();
+        let imported = store.import_messages(&exported, "openai").unwrap();
+        let state = store.load(imported.id()).unwrap();
+        assert!(
+            matches!(
+                &state.messages[2].content[0],
+                Content::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } if tool_use_id == "call_1" && content == "error:permission denied" && *is_error
+            ),
+            "{:?}",
+            state.messages[2]
+        );
+        assert!(
+            matches!(
+                &state.messages[3].content[0],
+                Content::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } if tool_use_id == "call_2" && content == "error: boom" && *is_error
+            ),
+            "{:?}",
+            state.messages[3]
+        );
+    }
+
+    #[test]
     fn anthropic_export_keeps_thinking_signatures() {
         let dir = TempDir::new("thinking-signature");
         let store = SessionStore::new(&dir.path);
@@ -856,5 +938,26 @@ mod tests {
             ),
             "{blocks:?}"
         );
+    }
+
+    #[test]
+    fn auto_import_keeps_the_exported_cwd_model_and_title() {
+        let dir = TempDir::new("native-auto-import");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "claude-sonnet-4").unwrap();
+        session
+            .append_message(&Message::user("List files"))
+            .unwrap();
+        session.set_title("Demo session").unwrap();
+        let id = session.id().to_string();
+        let exported = store.export_json(&id).unwrap();
+        let target = TempDir::new("native-auto-import-target");
+        let other = SessionStore::new(&target.path);
+        let imported = other.import_auto(&exported).unwrap();
+        let state = other.load(imported.id()).unwrap();
+        assert_eq!(state.cwd, "/workspace/demo");
+        assert_eq!(state.model, "claude-sonnet-4");
+        assert_eq!(state.title.as_deref(), Some("Demo session"));
+        assert_eq!(state.messages.len(), 1);
     }
 }

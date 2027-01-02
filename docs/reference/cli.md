@@ -10,7 +10,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a command or
 | `--agent <AGENT>` | Agent to run as: general, plan, explore, testgen, or a custom agent name |  |
 | `--demo` | Use the offline scripted provider (same as TIPPLETREE_DEMO=1) |  |
 | `--safe` | Safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace |  |
-| `--theme <THEME>` | Colour theme for the TUI: tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list` |  |
+| `--theme <THEME>` | Colour theme for the TUI: mono, tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list` |  |
 | `--cwd <CWD>` | Working directory for the TUI workspace |  |
 | `-i, --interactive` | Start the line-based interactive chat |  |
 | `--log-level <LEVEL>` | File logging level: error, warn, info, debug, or off (default off) |  |
@@ -1100,7 +1100,7 @@ List or revert file checkpoints
 
 ## `tipple policy`
 
-Dry-run the [policy] permission rules for an action and target
+Show the merged [policy] layers, diff what they change, or dry-run one action
 
 ### `tipple policy check`
 
@@ -1111,6 +1111,24 @@ Evaluate the configured policy rules for one action and target
 | `<ACTION>` | Action to evaluate: read, write, or exec |  |
 | `<TARGET>` | Path for read/write, or the command string for exec |  |
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy layers`
+
+Show the org, project, and user policy layers and the merged rule set
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory used to find .tippletree/policy.toml (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy diff`
+
+Dry-run what the org and project policy layers would change
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory used to find .tippletree/policy.toml (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
 ## `tipple undo-tree`
@@ -1607,7 +1625,7 @@ Run git commands in the workspace
 
 ## `tipple jobs`
 
-List, show, attach to, or kill background jobs
+List, show, attach to, wait for, or kill background jobs
 
 ### `tipple jobs list`
 
@@ -1638,6 +1656,16 @@ Stop a running background job
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<ID>` | Job id |  |
+
+### `tipple jobs wait`
+
+Wait for a background job to finish
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Job id |  |
+| `--timeout <TIMEOUT>` | Seconds to wait before giving up | `60` |
+| `--json` | Emit the job as JSON |  |
 
 ### `tipple jobs watch`
 

@@ -88,6 +88,14 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
    Each job also writes `<archive>.sha256` beside the archive, then extracts
    the archive and runs its `tipple --version` so a binary that does not start
    fails the release before anything is uploaded.
+   A **packages** job then turns the Linux archives into `.deb` and `.rpm`
+   packages with `nfpm` (`packaging/nfpm.yaml`), installs the deb and runs
+   `/usr/bin/tipple --version`, and inspects the rpm's metadata and file list;
+   a prerelease suffix is joined with `~` (`0.0.1-beta.1` becomes `0.0.1~beta.1`,
+   `scripts/package-version.sh`) so the packages sort below the final release;
+   a **windows-installer** job builds `tipple-windows-x86_64-setup.exe` from
+   `packaging/windows/tipple.iss` with Inno Setup, installs it silently, and
+   runs the installed `tipple.exe --version`.
 3. **publish** first checks that the tag matches the manifest version
    (`scripts/check-release-version.sh`, so a `v0.2.0` tag on a `0.0.1`
    manifest fails the run before anything is published), then merges the
@@ -118,7 +126,9 @@ Check the assets and a download:
 gh release view v0.0.1 --json assets --jq '.assets[].name'
 # tipple-linux-x86_64.tar.gz, .sha256, tipple-linux-aarch64.tar.gz,
 # tipple-linux-x86_64-musl.tar.gz, tipple-macos-universal.tar.gz,
-# tipple-windows-x86_64.zip, SHA256SUMS
+# tipple-windows-x86_64.zip, tipple-windows-aarch64.zip,
+# tipple_0.0.1~beta.1_amd64.deb, tipple-0.0.1~beta.1.x86_64.rpm,
+# tipple-windows-x86_64-setup.exe, SHA256SUMS
 
 curl -fLO https://github.com/every-lemon/tippletree/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz
 curl -fLO https://github.com/every-lemon/tippletree/releases/download/v0.0.1/tipple-linux-x86_64.tar.gz.sha256

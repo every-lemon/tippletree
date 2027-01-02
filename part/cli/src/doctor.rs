@@ -17,7 +17,10 @@ pub struct DoctorStatus {
     pub budget_daily: Option<f64>,
     pub state_dir: String,
     pub state_writable: bool,
+    pub sessions_dir: String,
+    pub sessions_writable: bool,
     pub log_dir: String,
+    pub log_writable: bool,
     pub last_crash: Option<String>,
     pub update_reachable: Option<bool>,
     pub session_index_sessions: usize,
@@ -30,7 +33,11 @@ pub struct DoctorStatus {
 
 impl DoctorStatus {
     pub fn healthy(&self) -> bool {
-        self.config_error.is_none() && self.config_issues.is_empty() && self.state_writable
+        self.config_error.is_none()
+            && self.config_issues.is_empty()
+            && self.state_writable
+            && self.sessions_writable
+            && self.log_writable
     }
 }
 
@@ -87,7 +94,26 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
         "[ok] sandbox: tools default {}, built-in exec policy\n",
         status.tools_default
     ));
-    out.push_str(&format!("[info] log dir: {}\n", status.log_dir));
+    out.push_str(&format!(
+        "{} sessions dir: {} ({})\n",
+        ok_line(status.sessions_writable),
+        status.sessions_dir,
+        if status.sessions_writable {
+            "writable"
+        } else {
+            "not writable"
+        }
+    ));
+    out.push_str(&format!(
+        "{} log dir: {} ({})\n",
+        ok_line(status.log_writable),
+        status.log_dir,
+        if status.log_writable {
+            "writable"
+        } else {
+            "not writable"
+        }
+    ));
     out.push_str(&format!(
         "[info] session index: {} sessions, {} documents, {} terms (rebuild with `tipple sessions reindex`)\n",
         status.session_index_sessions,
@@ -149,11 +175,11 @@ fn permission_label(permission: Permission) -> &'static str {
     }
 }
 
-fn check_state_writable(state_dir: &std::path::Path) -> bool {
-    if std::fs::create_dir_all(state_dir).is_err() {
+fn check_dir_writable(dir: &std::path::Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let probe = state_dir.join(format!(".doctor-probe-{}", std::process::id()));
+    let probe = dir.join(format!(".doctor-probe-{}", std::process::id()));
     match std::fs::write(&probe, b"ok") {
         Ok(()) => {
             let _ = std::fs::remove_file(&probe);
@@ -230,6 +256,7 @@ pub fn collect_doctor() -> DoctorStatus {
     let truecolor = colorterm.contains("truecolor")
         || colorterm.contains("24bit")
         || term.to_ascii_lowercase().contains("direct");
+    let log_dir = crate::logging::logs_dir(&paths.state_dir);
     let index = tipple_session::SessionStore::from_paths(&paths).read_index_stats();
     DoctorStatus {
         version: tipple_core::version_string(),
@@ -243,10 +270,11 @@ pub fn collect_doctor() -> DoctorStatus {
         budget_session: config.budget.session_usd,
         budget_daily: config.budget.daily_usd,
         state_dir: paths.state_dir.display().to_string(),
-        state_writable: check_state_writable(&paths.state_dir),
-        log_dir: crate::logging::logs_dir(&paths.state_dir)
-            .display()
-            .to_string(),
+        state_writable: check_dir_writable(&paths.state_dir),
+        sessions_dir: paths.sessions_dir.display().to_string(),
+        sessions_writable: check_dir_writable(&paths.sessions_dir),
+        log_dir: log_dir.display().to_string(),
+        log_writable: check_dir_writable(&log_dir),
         last_crash: crate::logging::last_crash_file(&paths.state_dir)
             .map(|path| path.display().to_string()),
         update_reachable: check_update_reachable(),
@@ -287,7 +315,10 @@ mod tests {
             budget_daily: None,
             state_dir: "/home/u/.local/state/tippletree".to_string(),
             state_writable: true,
+            sessions_dir: "/home/u/.local/state/tippletree/sessions".to_string(),
+            sessions_writable: true,
             log_dir: "/home/u/.local/state/tippletree/logs".to_string(),
+            log_writable: true,
             last_crash: None,
             update_reachable: Some(true),
             session_index_sessions: 2,
@@ -328,6 +359,41 @@ mod tests {
         let report = format_doctor(&status);
         assert!(report.contains("[fail] state dir"));
         assert!(report.contains("result: problems found"));
+    }
+
+    #[test]
+    fn unwritable_sessions_or_log_dir_marks_unhealthy() {
+        let mut status = sample_status();
+        status.sessions_writable = false;
+        assert!(!status.healthy());
+        let report = format_doctor(&status);
+        assert!(report.contains("[fail] sessions dir"));
+        assert!(report.contains("not writable"));
+
+        let mut status = sample_status();
+        status.log_writable = false;
+        assert!(!status.healthy());
+        let report = format_doctor(&status);
+        assert!(report.contains("[fail] log dir"));
+        assert!(report.contains("result: problems found"));
+    }
+
+    #[test]
+    fn writable_check_reports_failure_for_a_path_below_a_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-doctor-probe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        assert!(!check_dir_writable(&blocker.join("nested")));
+        assert!(check_dir_writable(&dir.join("ok")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

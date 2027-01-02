@@ -24,7 +24,8 @@ header, instead of failing later inside the HTTP client.
 Send at most one of `json`, `form`, and `body`; two of them is an argument
 error. The single field that is set is sent as given.
 
-`timeout_secs` defaults to 30 and is clamped to 300. `follow_redirects` defaults
+`timeout_secs` defaults to 30 and is clamped to 300; `0` is rejected because
+there is no unlimited timeout. `follow_redirects` defaults
 to `false`; `true` follows up to five redirects. When the request carries
 credentials (`auth`, or an `Authorization`, `Cookie`, `Proxy-Authorization`,
 `X-API-Key`, or `API-Key` header), a redirect to a different origin — another
@@ -65,7 +66,11 @@ names the missing parameters.
 
 - Run one from the tool with `request: "get_user"` plus `params: {"id": "42"}`
   in place of the request fields, or from the CLI with
-  `tipple http run get_user --param id=42`.
+  `tipple http run get_user --param id=42`. Fields given alongside `request`
+  (`headers`, `query`, `timeout_secs`, `follow_redirects`, `max_body_bytes`,
+  `body`/`json`/`form`, `auth`) override the saved request instead of being
+  dropped, and a run-time header replaces a saved header with the same name in
+  any casing.
 - `tipple http list` prints each saved request's name, method, URL, and
   description; `tipple http show get_user` prints its full definition with
   sensitive header values and auth secrets shown only as their reference.
@@ -139,7 +144,9 @@ a request that sets `authorization` in `headers` and also `auth` sends one
 Secrets never reach the transcript, tool output, or logs:
 
 - every resolved secret value is replaced with `***` in the response headers,
-  the response body, and the final URL;
+  the response body, and the final URL, along with the value of every sensitive
+  request header (`Authorization`, `Cookie`, `Proxy-Authorization`,
+  `X-API-Key`, `API-Key`) the request sent;
 - `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`,
   and `API-Key` response headers are always replaced with `***` and listed in
   `redacted_headers`;
@@ -155,4 +162,7 @@ Text output shows the status line, the final URL, the response headers, and the
 body (JSON bodies are pretty-printed). `format: "json"` returns the same data as
 `status`, `url`, `headers`, `body`, `truncated`, and `redacted_headers`.
 A non-2xx response is returned as normal output with its status so the agent can
-read and branch on it.
+read and branch on it. A body that is not valid UTF-8 (an image or archive, for
+example) is summarised as `[binary body: N bytes; not valid UTF-8]` instead of
+being decoded into replacement characters; a UTF-8 body cut mid-character by
+`max_body_bytes` keeps the valid prefix.

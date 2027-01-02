@@ -61,9 +61,9 @@ pub use plugins::{
     PluginToolSpec, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
 };
 pub use policy_layers::{
-    effective_policy, find_project_policy, org_policy_path, parse_policy_document,
-    parse_policy_overlay, project_policy_path, rule_key, EffectivePolicy, LayeredRule,
-    PolicyDocument, PolicyLayer, PolicyOverlay, PolicySource,
+    effective_config_policy, effective_policy, find_project_policy, load_layers, org_policy_path,
+    parse_policy_document, parse_policy_overlay, project_policy_path, read_layer, rule_key,
+    EffectivePolicy, LayeredRule, PolicyDocument, PolicyLayer, PolicyOverlay, PolicySource,
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
@@ -114,8 +114,9 @@ pub use knowledge::{
 };
 pub use marketplace::{
     canonical_entry_bytes, canonical_index_bytes, compare_versions, find_entry, is_newer_version,
-    is_remote_source, load_index_file, local_index_path, parse_index, search_index, validate_entry,
-    validate_index, validate_public_key, verify_ed25519_signature, verify_index_signature,
+    is_plain_http_source, is_remote_source, load_index_file, local_index_path, parse_index,
+    parse_index_lenient, record_verified_index, search_index, validate_entry, validate_index,
+    validate_public_key, verify_ed25519_signature, verify_index_signature, LenientIndex,
     MarketplaceConfig, MarketplaceEntry, MarketplaceIndex, MARKETPLACE_INDEX_VERSION,
     MARKETPLACE_KINDS,
 };
@@ -1777,10 +1778,20 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn max_concurrent_for(&self, provider: &str) -> usize {
+    pub fn provider_config(&self, provider: &str) -> Option<&ProviderConfig> {
         self.providers
             .get(provider)
             .or_else(|| self.providers.get(&provider.to_lowercase()))
+            .or_else(|| {
+                self.providers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(provider))
+                    .map(|(_, entry)| entry)
+            })
+    }
+
+    pub fn max_concurrent_for(&self, provider: &str) -> usize {
+        self.provider_config(provider)
             .and_then(|entry| entry.max_concurrent)
             .unwrap_or(self.general.max_concurrent)
             .max(1)
@@ -2089,15 +2100,74 @@ pub fn resolve_api_key_with(
             return Some(trimmed.to_string());
         }
     }
-    let lowered = provider.to_lowercase();
     config
-        .providers
-        .get(provider)
-        .or_else(|| config.providers.get(&lowered))
+        .provider_config(provider)
         .and_then(|entry| entry.api_key.as_deref())
         .map(str::trim)
         .filter(|key| !key.is_empty())
         .map(str::to_string)
+}
+
+pub const CONFIG_TOP_LEVEL_KEYS: [&str; 43] = [
+    "approval_push",
+    "audit",
+    "auto_pr",
+    "budget",
+    "changelog",
+    "ci_watch",
+    "commit",
+    "compaction",
+    "config_version",
+    "databases",
+    "general",
+    "hooks",
+    "issue_pr",
+    "issues",
+    "keys",
+    "local",
+    "long_session",
+    "lsp",
+    "marketplace",
+    "mcp",
+    "multi_repo",
+    "policy",
+    "pr_review",
+    "providers",
+    "release",
+    "remote",
+    "review",
+    "review_bots",
+    "roles",
+    "routing",
+    "safe_mode",
+    "safeguard",
+    "second_opinion",
+    "secrets",
+    "semantic_search",
+    "sessions",
+    "subagents",
+    "sync",
+    "sync_server",
+    "teams",
+    "telemetry",
+    "tools",
+    "workspace",
+];
+
+pub fn unknown_config_keys(contents: &str) -> Vec<String> {
+    let Ok(value) = toml::from_str::<toml::Value>(contents) else {
+        return Vec::new();
+    };
+    let Some(table) = value.as_table() else {
+        return Vec::new();
+    };
+    let mut unknown: Vec<String> = table
+        .keys()
+        .filter(|key| !CONFIG_TOP_LEVEL_KEYS.contains(&key.as_str()))
+        .cloned()
+        .collect();
+    unknown.sort();
+    unknown
 }
 
 #[cfg(test)]
@@ -3019,5 +3089,41 @@ tier = "quality"
         let reparsed = parse(&rendered, std::path::Path::new("default.toml"))
             .expect("rendered config parses again");
         assert_eq!(reparsed, parsed);
+    }
+
+    #[test]
+    fn top_level_key_list_matches_the_config_struct() {
+        let rendered = toml::to_string(&Config::default()).expect("default config serializes");
+        let value: toml::Value = toml::from_str(&rendered).unwrap();
+        let mut serialized: Vec<String> = value
+            .as_table()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        serialized.sort();
+        let mut listed: Vec<String> = CONFIG_TOP_LEVEL_KEYS
+            .iter()
+            .map(|key| (*key).to_string())
+            .collect();
+        listed.sort();
+        assert_eq!(listed, serialized);
+    }
+
+    #[test]
+    fn unknown_config_keys_flags_only_unknown_sections() {
+        assert!(unknown_config_keys(
+            "config_version = 1\n[general]\ntheme = \"dark\"\n\n[policy]\npreset = \"strict\"\n"
+        )
+        .is_empty());
+        let unknown = unknown_config_keys(
+            "config_version = 1\n[tool]\ndefault = \"allow\"\n\n[general]\ntheme = \"dark\"\n",
+        );
+        assert_eq!(unknown, vec!["tool".to_string()]);
+        let unknown = unknown_config_keys(
+            "[provider.anthropic]\napi_key = \"x\"\n\n[[hooks.entries]]\nevent = \"agent_stop\"\ncommand = \"true\"\n",
+        );
+        assert_eq!(unknown, vec!["provider".to_string()]);
+        assert!(unknown_config_keys("not toml = = =").is_empty());
     }
 }

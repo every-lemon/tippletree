@@ -73,6 +73,16 @@ impl Tool for EditTool {
                     format!("file not found: {path}"),
                 ));
             }
+            Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                let size = fs::metadata(&full_path)
+                    .map(|meta| meta.len())
+                    .unwrap_or_default();
+                return Ok(ToolOutput::error(
+                    ToolKind::Edit,
+                    path.to_string(),
+                    format!("binary file: {path} is not valid UTF-8 ({size} bytes)"),
+                ));
+            }
             Err(err) => return Err(ToolError::Io(err.to_string())),
         };
         let occurrences = original.matches(old_string).count();
@@ -226,6 +236,28 @@ mod tests {
             fs::read_to_string(dir.join("unread.txt")).unwrap(),
             "forced\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn refuses_to_edit_a_binary_file() {
+        let dir = temp_dir("binary");
+        let ctx = ToolContext::new(&dir);
+        let bytes: Vec<u8> = vec![0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe];
+        fs::write(dir.join("blob.bin"), &bytes).unwrap();
+        let edit = EditTool;
+        let output = edit
+            .execute(
+                json!({"path": "blob.bin", "old_string": "a", "new_string": "b"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output
+            .content
+            .contains("binary file: blob.bin is not valid UTF-8 (6 bytes)"));
+        assert_eq!(fs::read(dir.join("blob.bin")).unwrap(), bytes);
         let _ = fs::remove_dir_all(&dir);
     }
 }

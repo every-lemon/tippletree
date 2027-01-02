@@ -135,6 +135,7 @@ writes `config.toml` for you.
 | `tipple jobs list\|show <id>\|attach <id>\|kill <id>\|watch` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill, completion watch with notifications) |
 | `tipple safeguard status\|check\|log\|egress check` | Inspect the built-in Safeguard policy, classify a command or prompt, check outbound network egress, and read the audit log |
 | `tipple audit-log [--tail N] [--tool <name>] [--json]` | Read the tool-call audit log (decisions `allow`/`ask`/`deny`, session, arguments, denial reason) written by `[audit]` |
+| `tipple crash-report [--path|--list] [--limit N] [--json]` | Show the newest crash report written on panic, print only its path, or list recent reports (`--json` for structured output) |
 | `tipple team list\|show <name>` | List configured `[teams.<name>]` rosters and members, or show one team's members, agent types, models, and turn budgets |
 | `tipple swarm board\|add\|claim\|done\|release\|next\|queue\|push\|merge\|cancel` | Shared task board and FIFO merge queue for parallel agents; `merge` lands queued branches in order and records conflicts |
 | `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] [--rerun] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes; `--rerun` reruns the command when workspace files change |
@@ -144,6 +145,7 @@ writes `config.toml` for you.
 | `tipple failure-log [file\|-] [--context N] [--top N] [--json]` | Parse a stack trace or CI log, resolve Rust/Python/JS/Go frames to source, rank the likely culprit, show surrounding code and the last commit that touched it |
 | `tipple snippets list\|show <name>` | List built-in and user-defined prompt snippets (`$ARGUMENTS` expansion, project snippets under `.tippletree/snippets/`) or show one snippet's prompt and source |
 | `tipple http list\|show\|run <name> [--param k=v]` | List, show, or send saved HTTP requests from `.tippletree/http-requests/*.toml` with `{{param}}` substitution (the `http_request` tool runs them by name too); `tipple http mock <routes.toml>` serves canned responses for offline runs |
+| `tipple mock check\|serve [routes.toml]` | Validate a mock route table or serve canned HTTP responses on `--host`/`--port` until interrupted |
 | `tipple keys list\|set <action> <chord>\|preset [name]` | List TUI keybinding actions with chords, remap one action in config, or apply a `vim`, `emacs`, `chrome`, or `default` preset |
 | `tipple themes list` | List built-in and custom themes (`dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme) |
 | `tipple perf run\|sample\|list` | Time hot-path workloads in ns/iter with saved baselines and regression thresholds, profile the hottest functions, or list stored baselines |
@@ -461,7 +463,7 @@ The captures are golden renders of the TUI through the offscreen test backend in
   (`/screen-reader`, `TIPPLE_TREE_SCREEN_READER=1`) with high contrast,
   reduced motion, state-carrying terminal titles and reply announcements,
   plus `NO_COLOR` monochrome rendering.
-- Five built-in themes plus custom TOML themes loaded from
+- Seven built-in themes (`mono` default) plus custom TOML themes loaded from
   `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
   user; a starter template is written on first use; `tipple themes list` shows
   what is available), a `/theme editor` overlay that tunes the 16 colour

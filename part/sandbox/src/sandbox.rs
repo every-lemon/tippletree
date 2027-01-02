@@ -94,7 +94,9 @@ impl Sandbox {
     }
 
     pub fn from_config(config: &Config, workspace_root: impl Into<PathBuf>) -> Self {
-        let mut sandbox = Self::new(workspace_root);
+        let root: PathBuf = workspace_root.into();
+        let policy = tipple_config::effective_config_policy(&config.policy, &root);
+        let mut sandbox = Self::new(root);
         *sandbox.permissions.write().unwrap() = config.tools.permissions.clone();
         *sandbox.default_permission.write().unwrap() = config.tools.default;
         let mut rules = Vec::new();
@@ -108,10 +110,10 @@ impl Sandbox {
             }
         }
         sandbox.rules = rules;
-        sandbox.policy_rules = PolicyRuleSet::lenient(&config.policy.rules);
+        sandbox.policy_rules = PolicyRuleSet::lenient(&policy.policy.rules);
         sandbox.shell_allowlist = ShellAllowlist::new(
-            config.policy.shell_allowlist_mode,
-            &config.policy.shell_allowlist,
+            policy.policy.shell_allowlist_mode,
+            &policy.policy.shell_allowlist,
         );
         sandbox.safe_mode = config.safe_mode.enabled;
         sandbox
@@ -424,9 +426,7 @@ impl Sandbox {
     }
 
     pub fn scrubbed_env(&self) -> Vec<(String, String)> {
-        std::env::vars()
-            .filter(|(key, _)| Self::env_allowed(key))
-            .collect()
+        scrubbed_env()
     }
 
     pub fn env_var_names() -> Vec<String> {
@@ -568,11 +568,13 @@ impl Sandbox {
         } else {
             trimmed.to_string()
         };
-        if !expanded.starts_with('/') {
-            return None;
-        }
-        let normalized = normalize_lexical(Path::new(&expanded));
-        if normalized.starts_with(&self.workspace_root) {
+        let candidate = if expanded.starts_with('/') {
+            PathBuf::from(&expanded)
+        } else {
+            self.workspace_root.join(&expanded)
+        };
+        let resolved = canonicalize_best(&normalize_lexical(&candidate));
+        if resolved.starts_with(&self.workspace_root) {
             None
         } else {
             Some(format!(
@@ -580,6 +582,12 @@ impl Sandbox {
             ))
         }
     }
+}
+
+pub fn scrubbed_env() -> Vec<(String, String)> {
+    std::env::vars()
+        .filter(|(key, _)| Sandbox::env_allowed(key))
+        .collect()
 }
 
 #[cfg(unix)]
@@ -725,8 +733,13 @@ fn shell_tokens(command: &str) -> Vec<String> {
             character.is_whitespace()
                 || matches!(character, ';' | '|' | '&' | '(' | ')' | '`' | '\n')
         })
+        .map(|token| {
+            token
+                .chars()
+                .filter(|character| !matches!(character, '\'' | '"' | '\\'))
+                .collect::<String>()
+        })
         .filter(|token| !token.is_empty())
-        .map(str::to_string)
         .collect()
 }
 
@@ -1303,6 +1316,29 @@ mod tests {
     }
 
     #[test]
+    fn safe_mode_blocks_quoted_network_programs() {
+        let dir = TempDir::new("safe-mode-quoted");
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &dir.path);
+        for command in [
+            "'curl' https://example.com",
+            "sh -c 'curl https://example.com'",
+            "\"wget\" https://example.com/file",
+            "c\\url https://example.com",
+            "sh -c \"npm install left-pad\"",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Deny,
+                "{command}"
+            );
+        }
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo test"})),
+            Decision::Allow
+        );
+    }
+
+    #[test]
     fn safe_mode_confines_writes_to_workspace() {
         let dir = TempDir::new("safe-mode-writes");
         let workspace = dir.path.join("workspace");
@@ -1333,6 +1369,9 @@ mod tests {
             "rm -rf /usr/local/bin",
             "tee /var/log/app.log",
             "echo hi > ~/.bashrc",
+            "echo hi > ../outside.txt",
+            "echo hi > sub/../../outside.txt",
+            "cp file ../escaped.txt",
             "dd if=/dev/zero of=/dev/sda",
         ] {
             assert_eq!(
@@ -1341,6 +1380,33 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_mode_blocks_symlinked_write_targets() {
+        let dir = TempDir::new("safe-mode-symlink");
+        let workspace = dir.path.join("workspace");
+        let outside = dir.path.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join("link")).unwrap();
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &workspace);
+        for command in [
+            "echo hi > link/out.txt",
+            "echo hi >> link/out.txt",
+            "tee link/out.txt",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Deny,
+                "{command}"
+            );
+        }
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "echo hi >> src/out.txt"})),
+            Decision::Allow
+        );
     }
 
     #[test]
