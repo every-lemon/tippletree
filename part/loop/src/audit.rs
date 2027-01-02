@@ -1,5 +1,5 @@
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -244,17 +244,35 @@ pub fn read_entries(path: &Path) -> Vec<AuditEntry> {
     verify(path).entries
 }
 
-fn tail_hash(path: &Path) -> String {
-    let Ok(bytes) = std::fs::read(path) else {
-        return String::new();
-    };
+const TAIL_WINDOW_BYTES: u64 = 64 * 1024;
+
+fn last_hash_in(bytes: &[u8]) -> Option<String> {
     bytes
         .split(|byte| *byte == b'\n')
         .rev()
         .filter_map(|line| serde_json::from_slice::<AuditEntry>(line).ok())
         .map(|entry| entry.hash)
         .find(|hash| !hash.is_empty())
-        .unwrap_or_default()
+}
+
+fn tail_hash(path: &Path) -> String {
+    if let Ok(mut file) = std::fs::File::open(path) {
+        if let Ok(metadata) = file.metadata() {
+            let start = metadata.len().saturating_sub(TAIL_WINDOW_BYTES);
+            if start == 0 || file.seek(SeekFrom::Start(start)).is_ok() {
+                let mut bytes = Vec::new();
+                if file.read_to_end(&mut bytes).is_ok() {
+                    if let Some(hash) = last_hash_in(&bytes) {
+                        return hash;
+                    }
+                }
+            }
+        }
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return String::new();
+    };
+    last_hash_in(&bytes).unwrap_or_default()
 }
 
 fn hash_field(hasher: &mut Sha256, value: &str) {
@@ -486,6 +504,32 @@ mod tests {
         assert!(report.entries[0].prev_hash.is_empty());
         assert_eq!(report.entries[1].prev_hash, report.entries[0].hash);
         assert!(!report.entries[0].hash.is_empty());
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn chains_past_a_large_log_without_reading_the_whole_file() {
+        let path = chain_path("large");
+        let filler = "x".repeat(MAX_ARGS_CHARS);
+        for index in 0..400 {
+            let mut entry = entry("shell", "allow");
+            entry.args = format!("{{\"index\":{index},\"filler\":\"{filler}\"}}");
+            record(&path, &entry);
+        }
+        let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        assert!(
+            size > TAIL_WINDOW_BYTES,
+            "log should exceed the tail window, was {size}"
+        );
+        record(&path, &entry("write", "deny"));
+        let report = verify(&path);
+        assert!(report.intact(), "{:?}", report.problems);
+        assert_eq!(report.entries.len(), 401);
+        let last = report.entries.last().unwrap();
+        let previous = report.entries.get(399).unwrap();
+        assert_eq!(last.prev_hash, previous.hash);
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir_all(parent);
         }
