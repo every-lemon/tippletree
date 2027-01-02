@@ -56,6 +56,10 @@ command they wrap; `xargs` always asks.
   apply to it, so those tools can no longer run an arbitrary command past the
   approval gate.
 
+- `tipple dashboard` and its HTML report now list only sessions whose working
+  directory is inside one of the reported workspaces, so a single-repository
+  dashboard no longer pulls in the newest sessions from unrelated repositories
+  on the machine.
 - Dashboard HTML escapes everything it renders from a report: a dependency
   lockfile path or a coverage tool name containing `<`, `>` or `&` is written
   as escaped text instead of markup, so a repository path can no longer inject
@@ -234,6 +238,7 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- README command table now lists `tipple crash-report` and `tipple mock`, and a test checks every top-level command is named in the README.
 - `tipple sessions compact --write` drops bookmarks whose message index falls past the compacted transcript, so a compacted session no longer reports bookmarks pointing at messages the snapshot removed.
 - `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
 - `tipple sessions import` with `--format auto` (the default) recognizes a native Tipple export and restores its cwd, model, title, usage, and cost; previously such a file was read as an OpenAI message list, which rooted the imported session at the current directory and dropped the rest.
@@ -724,6 +729,7 @@ approval gate.
 
 ### TUI
 
+- Composer drafts are now preserved per session, so half-typed input returns when switching back to a session.
 - Tool output now strips ANSI escape sequences and control bytes and treats carriage returns as line breaks, so escapes can no longer corrupt the transcript gutter.
 - Reloading skills now closes the skill picker if no skills remain and clamps its selection when the list shrinks.
 - The settings shortcut no longer fires while the session picker or slash-command palette is open, as well as the model picker.
@@ -1029,3 +1035,4 @@ approval gate.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
 - `repo_map` now skips symlinked directories and files when it walks the workspace, so a link pointing outside it no longer pulls outside source files and symbols into the map.
+- `tipple serve --web` throttles `POST /api/login`: after five failed attempts inside a minute the endpoint answers `429` with `Retry-After` and stops comparing tokens for 30 seconds, and a successful login clears the failure count.

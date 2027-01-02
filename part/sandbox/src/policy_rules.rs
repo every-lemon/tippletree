@@ -582,12 +582,41 @@ struct Candidates {
     values: Vec<String>,
 }
 
+fn strip_leading_env_assignments(command: &str) -> String {
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let mut index = 0;
+    while index < tokens.len() {
+        let Some((name, _)) = tokens[index].split_once('=') else {
+            break;
+        };
+        let valid = !name.is_empty()
+            && name
+                .chars()
+                .next()
+                .map(|ch| ch.is_ascii_alphabetic() || ch == '_')
+                .unwrap_or(false)
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        if !valid {
+            break;
+        }
+        index += 1;
+    }
+    tokens[index..].join(" ")
+}
+
 fn target_candidates(action: PolicyAction, target: &str, root: &Path) -> Candidates {
     let trimmed = target.trim();
     if action == PolicyAction::Exec {
+        let mut values = vec![trimmed.to_string()];
+        let stripped = strip_leading_env_assignments(trimmed);
+        if !stripped.is_empty() && stripped != trimmed {
+            values.push(stripped);
+        }
         return Candidates {
             primary: trimmed.to_string(),
-            values: vec![trimmed.to_string()],
+            values,
         };
     }
     let raw = Path::new(trimmed);
@@ -1022,6 +1051,30 @@ mod tests {
         .unwrap();
         assert!(denied
             .evaluate(PolicyAction::Exec, "cargo test && rm -rf /", &root())
+            .denied());
+    }
+
+    #[test]
+    fn exec_rules_match_past_leading_env_assignments() {
+        let rules = PolicyRuleSet::from_config(&[config("exec", "cargo test*", "allow")]).unwrap();
+        assert!(rules
+            .evaluate(PolicyAction::Exec, "FOO=1 cargo test --all", &root())
+            .allowed());
+        assert_eq!(
+            rules
+                .evaluate(PolicyAction::Exec, "FOO=1 rm -rf /", &root())
+                .decision,
+            None
+        );
+        assert_eq!(
+            rules
+                .evaluate(PolicyAction::Exec, "FOO=1 cargo test && rm -rf /", &root())
+                .decision,
+            None
+        );
+        let deny = PolicyRuleSet::from_config(&[config("exec", "rm -rf *", "deny")]).unwrap();
+        assert!(deny
+            .evaluate(PolicyAction::Exec, "FOO=1 rm -rf /", &root())
             .denied());
     }
 

@@ -1450,7 +1450,7 @@ Sync hub settings written by `tipple sync connect <url> <token>`.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `url` | string | unset | hub base URL, e.g. `http://hub.local:8787` |
-| `token` | string | unset | bearer token the hub expects (or `TIPPLETREE_SYNC_TOKEN`) |
+| `token` | string | unset | bearer token the hub expects; a non-empty `TIPPLETREE_SYNC_TOKEN` overrides it for that run |
 | `workspace` | string | `default` | workspace name the records are stored under |
 
 ```toml
