@@ -873,6 +873,8 @@ mod tests {
         assert!(PAGE.contains("Active tasks"));
         assert!(PAGE.contains("Recent activity"));
         assert!(PAGE.contains("Sessions"));
+        assert!(PAGE.contains("id=\"spend-window\""));
+        assert!(PAGE.contains("/api/stats?days="));
         assert!(!PAGE.contains("http://"));
         assert!(!PAGE.contains("https://"));
     }
@@ -880,16 +882,17 @@ mod tests {
     #[test]
     fn spend_bars_scale_against_the_shown_window() {
         let shown_at = PAGE
-            .find("var shown = byDay.slice(-14);")
-            .expect("the chart slices the last 14 days");
+            .find("var shown = byDay.slice(-days);")
+            .expect("the chart slices the selected window of days");
         let max_at = PAGE
-            .find("shown.forEach(function (day) { if ((day.cost_usd || 0) > max) max = day.cost_usd; });")
+            .find("if ((day.cost_usd || 0) > max) max = day.cost_usd;")
             .expect("the bar maximum comes from the rendered days");
         assert!(
             shown_at < max_at,
             "the bar maximum must be taken from the sliced days, not the whole window"
         );
         assert!(!PAGE.contains("byDay.forEach(function (day) { if ((day.cost_usd || 0) > max)"));
+        assert!(PAGE.contains("id=\"spend-window\""));
     }
 
     fn workspace_state(members: &str, user: &str) -> (DashboardServerState, PathBuf) {
