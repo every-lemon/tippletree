@@ -908,7 +908,9 @@ commits since the latest tag (or `--from`) with `tipple changelog`, and renders
 GitHub-ready release notes with a compare link when `--repo-url` is known.
 
 Without `--apply` the plan is printed and nothing is written. With `--apply`
-the manifest version is rewritten, the changelog section is inserted under the
+the manifest version is rewritten (workspace crates get the same version in
+`Cargo.lock`, so a `--locked` build still works), the changelog section is
+inserted under the
 `# Changelog` title (any stale `## Unreleased` block is dropped, since its
 entries are in the new section), `--notes-file` is written when given, the
 changed files are committed, and the tag is created. Applying refuses to run on
