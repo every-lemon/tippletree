@@ -379,6 +379,7 @@ impl ToolRegistry {
             .unwrap_or_else(|| self.sandbox.permission_for(name));
         match self.sandbox.resolve_with_default(name, &input, fallback) {
             Decision::Allow => {}
+            Decision::Ask if ctx.hook_allow => {}
             Decision::Ask => {
                 return Execution::PermissionRequired {
                     tool: name.to_string(),

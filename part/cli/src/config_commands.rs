@@ -449,6 +449,19 @@ pub fn validate_config(
         }
     }
 
+    if !config.compaction.threshold.is_finite()
+        || config.compaction.threshold <= 0.0
+        || config.compaction.threshold > 1.0
+    {
+        issues.push(ConfigIssue::error(
+            "compaction.threshold",
+            format!(
+                "compaction threshold must be a fraction between 0 and 1, got {}",
+                config.compaction.threshold
+            ),
+        ));
+    }
+
     for (index, hook) in config.hooks.entries.iter().enumerate() {
         let key = format!("hooks.entries[{index}]");
         if hook.command.trim().is_empty() {
@@ -1862,6 +1875,41 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_compaction_threshold() {
+        let mut config = Config::default();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(!issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
+
+        config.compaction.threshold = 1.5;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains(
+                "error: compaction.threshold: compaction threshold must be a fraction between 0 and 1"
+            ),
+            "{joined}"
+        );
+
+        config.compaction.threshold = 0.0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
+
+        config.compaction.threshold = 1.0;
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(!issues
+            .iter()
+            .any(|issue| issue.key == "compaction.threshold"));
     }
 
     #[test]
