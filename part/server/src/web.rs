@@ -3,7 +3,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,6 +20,47 @@ const FAVICON: &str = include_str!("../../../assets/brand/tippletree-icon.svg");
 const MAX_HEADER_LINE: usize = 16 * 1024;
 const MAX_HEADERS: usize = 128;
 const MAX_BODY: usize = 32 * 1024 * 1024;
+const LOGIN_MAX_FAILURES: usize = 5;
+const LOGIN_FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const LOGIN_LOCKOUT: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct LoginThrottle {
+    failures: VecDeque<Instant>,
+    blocked_until: Option<Instant>,
+}
+
+impl LoginThrottle {
+    fn retry_after(&mut self, now: Instant) -> Option<Duration> {
+        let until = self.blocked_until?;
+        if now >= until {
+            self.blocked_until = None;
+            self.failures.clear();
+            return None;
+        }
+        Some(until.saturating_duration_since(now))
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        while let Some(front) = self.failures.front() {
+            if now.saturating_duration_since(*front) > LOGIN_FAILURE_WINDOW {
+                self.failures.pop_front();
+            } else {
+                break;
+            }
+        }
+        self.failures.push_back(now);
+        if self.failures.len() >= LOGIN_MAX_FAILURES {
+            self.blocked_until = Some(now + LOGIN_LOCKOUT);
+            self.failures.clear();
+        }
+    }
+
+    fn record_success(&mut self) {
+        self.failures.clear();
+        self.blocked_until = None;
+    }
+}
 
 pub struct WebHandle {
     pub addr: SocketAddr,
@@ -429,6 +470,7 @@ struct Bridge {
     task_tx: mpsc::UnboundedSender<String>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     relay: Arc<ApprovalRelay>,
+    login: Arc<Mutex<LoginThrottle>>,
     next_id: AtomicU64,
 }
 
@@ -572,6 +614,7 @@ impl Bridge {
             task_tx,
             pending,
             relay,
+            login: Arc::new(Mutex::new(LoginThrottle::default())),
             next_id: AtomicU64::new(1),
         })
     }
@@ -1174,6 +1217,19 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 200, bridge.status.clone()).await;
     }
     if path == "/api/login" && req.method == "POST" {
+        let now = Instant::now();
+        let retry = bridge.login.lock().unwrap().retry_after(now);
+        if let Some(retry) = retry {
+            let seconds = retry.as_secs().max(1).to_string();
+            return write_response(
+                &mut writer,
+                429,
+                "application/json",
+                &[("Retry-After", &seconds)],
+                br#"{"error":"too many login attempts"}"#,
+            )
+            .await;
+        }
         let candidate = req
             .body_json()
             .and_then(|body| {
@@ -1184,6 +1240,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             .or_else(|| req.query.get("token").cloned())
             .unwrap_or_default();
         if token_equal(candidate.trim(), &bridge.token) {
+            bridge.login.lock().unwrap().record_success();
             return write_response(
                 &mut writer,
                 200,
@@ -1199,6 +1256,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             )
             .await;
         }
+        bridge.login.lock().unwrap().record_failure(now);
         return write_json(&mut writer, 401, json!({"error": "invalid token"})).await;
     }
     if path == "/api/rpc" && req.method == "POST" {
@@ -1646,6 +1704,13 @@ fn event_session_id(record: &EventRecord) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+fn task_is_terminal(task: &TaskRecord) -> bool {
+    matches!(
+        task.status,
+        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Canceled
+    )
+}
+
 async fn stream_task_sse(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     bridge: &Bridge,
@@ -1659,9 +1724,10 @@ async fn stream_task_sse(
         .await?;
     writer.flush().await?;
     let mut rx = bridge.numbered_events.subscribe();
-    let mut last_sent = last_event_id.unwrap_or(0);
+    let last_event_id = last_event_id.unwrap_or(0);
+    let mut last_sent = last_event_id;
     let session_id = bridge.task(task_id).and_then(|task| task.session_id);
-    if let (Some(last_event_id), Some(session_id)) = (last_event_id, session_id) {
+    if let Some(session_id) = session_id {
         let replay: Vec<EventRecord> = bridge
             .event_history
             .lock()
@@ -1679,8 +1745,16 @@ async fn stream_task_sse(
             last_sent = record.id;
         }
     }
+    if bridge
+        .task(task_id)
+        .is_none_or(|task| task_is_terminal(&task))
+    {
+        return Ok(());
+    }
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
     ping.tick().await;
+    let mut status_check = tokio::time::interval(std::time::Duration::from_millis(100));
+    status_check.tick().await;
     loop {
         tokio::select! {
             event = rx.recv() => {
@@ -1689,7 +1763,10 @@ async fn stream_task_sse(
                         if record.id <= last_sent {
                             continue;
                         }
-                        let Some(session_id) = bridge.task(task_id).and_then(|task| task.session_id) else {
+                        let Some(task) = bridge.task(task_id) else {
+                            break;
+                        };
+                        let Some(session_id) = task.session_id.clone() else {
                             continue;
                         };
                         if event_session_id(&record) != Some(session_id.as_str()) {
@@ -1699,6 +1776,9 @@ async fn stream_task_sse(
                             break;
                         }
                         last_sent = record.id;
+                        if task_is_terminal(&task) {
+                            break;
+                        }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -1709,6 +1789,11 @@ async fn stream_task_sse(
                     break;
                 }
                 if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+            _ = status_check.tick() => {
+                if bridge.task(task_id).is_none_or(|task| task_is_terminal(&task)) {
                     break;
                 }
             }
@@ -2102,6 +2187,65 @@ mod tests {
         assert!(response.is_empty());
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn repeated_failed_logins_are_throttled() {
+        let (handle, dir) = start_test_server().await;
+        for attempt in 0..LOGIN_MAX_FAILURES {
+            let wrong = http_request(
+                handle.addr,
+                "POST",
+                "/api/login",
+                None,
+                Some(r#"{"token":"wrong"}"#),
+            )
+            .await;
+            assert_eq!(wrong.0, 401, "attempt {attempt}");
+        }
+        let throttled = http_request(
+            handle.addr,
+            "POST",
+            "/api/login",
+            None,
+            Some(r#"{"token":"wrong"}"#),
+        )
+        .await;
+        assert_eq!(throttled.0, 429);
+        let retry_after: u64 = throttled
+            .2
+            .get("retry-after")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        assert!(retry_after >= 1);
+        let correct = http_request(
+            handle.addr,
+            "POST",
+            "/api/login",
+            None,
+            Some(r#"{"token":"test-token"}"#),
+        )
+        .await;
+        assert_eq!(correct.0, 429);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn login_throttle_unblocks_after_the_lockout_and_clears_on_success() {
+        let mut throttle = LoginThrottle::default();
+        let start = Instant::now();
+        for attempt in 0..LOGIN_MAX_FAILURES {
+            throttle.record_failure(start + Duration::from_millis(attempt as u64));
+        }
+        let retry = throttle.retry_after(start + Duration::from_secs(1));
+        assert!(retry.is_some());
+        let after = start + LOGIN_LOCKOUT + Duration::from_secs(1);
+        assert!(throttle.retry_after(after).is_none());
+        throttle.record_failure(after);
+        throttle.record_success();
+        assert!(throttle.retry_after(after).is_none());
+        assert!(throttle.failures.is_empty());
     }
 
     #[tokio::test]
@@ -3213,6 +3357,78 @@ mod tests {
         );
         assert_eq!(store.next_id, 7);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn completed_task_sse_replays_full_history_and_closes() {
+        let (handle, dir) = start_test_server().await;
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"hello replay"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let created: Value = serde_json::from_str(&body).unwrap();
+        let task_id = created["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &task_id, "completed").await;
+
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /tasks/{task_id}/events HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer test-token\r\n\r\n",
+                    handle.addr
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await.unwrap();
+        assert!(status_line.contains("200"), "{status_line}");
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let ready = read_sse_until(&mut reader, |value| value.get("ok").is_some()).await;
+        assert_eq!(ready.len(), 1);
+        let events = read_sse_until(&mut reader, |value| {
+            value.get("method").and_then(Value::as_str) == Some("turn/complete")
+        })
+        .await;
+        assert!(events.iter().any(|event| {
+            event.get("method").and_then(Value::as_str) == Some("message/delta")
+                && event["params"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("web hello")
+        }));
+        loop {
+            let mut trailing = String::new();
+            let read = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                reader.read_line(&mut trailing),
+            )
+            .await
+            .expect("task SSE did not close after terminal event")
+            .unwrap();
+            if read == 0 {
+                break;
+            }
+            assert!(
+                trailing.trim().is_empty(),
+                "unexpected trailing SSE data: {trailing}"
+            );
+        }
+        handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

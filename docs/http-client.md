@@ -74,6 +74,10 @@ names the missing parameters.
 - `tipple http list` prints each saved request's name, method, URL, and
   description; `tipple http show get_user` prints its full definition with
   sensitive header values and auth secrets shown only as their reference.
+- `tipple http run` refuses loopback, private, and link-local targets (such as
+  `127.0.0.1` or the `169.254.169.254` metadata address) with a clear message;
+  pass `--allow-private` to allow them, as a run against the local mock server
+  needs.
 - A malformed TOML file is reported as a warning and skipped instead of
   breaking the other files.
 

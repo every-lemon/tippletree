@@ -353,16 +353,17 @@ jobs:
         run: |
           set -euo pipefail
           version="$(awk '/^\[workspace.package\]/{f=1} f && /^version/{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)"
-          echo "version: $version"
+          pkg_version="$(bash scripts/package-version.sh "$version")"
+          echo "version: $version (packages: $pkg_version)"
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
           nfpm="$(go env GOPATH)/bin/nfpm"
           for pair in "amd64:x86_64" "arm64:aarch64"; do
             arch="${pair%%:*}"
             target="${pair##*:}"
             tar -xzf "archives/linux-${target}/tipple-linux-${target}.tar.gz" -C dist tipple
-            NFPM_ARCH="$arch" NFPM_VERSION="$version" "$nfpm" package --config packaging/nfpm.yaml --packager deb --target "dist/tipple_${version}_${arch}.deb"
-            NFPM_ARCH="$arch" NFPM_VERSION="$version" "$nfpm" package --config packaging/nfpm.yaml --packager rpm --target "dist/tipple-${version}.${target}.rpm"
-            ( cd dist && sha256sum "tipple_${version}_${arch}.deb" > "tipple_${version}_${arch}.deb.sha256" && sha256sum "tipple-${version}.${target}.rpm" > "tipple-${version}.${target}.rpm.sha256" )
+            NFPM_ARCH="$arch" NFPM_VERSION="$pkg_version" "$nfpm" package --config packaging/nfpm.yaml --packager deb --target "dist/tipple_${pkg_version}_${arch}.deb"
+            NFPM_ARCH="$arch" NFPM_VERSION="$pkg_version" "$nfpm" package --config packaging/nfpm.yaml --packager rpm --target "dist/tipple-${pkg_version}.${target}.rpm"
+            ( cd dist && sha256sum "tipple_${pkg_version}_${arch}.deb" > "tipple_${pkg_version}_${arch}.deb.sha256" && sha256sum "tipple-${pkg_version}.${target}.rpm" > "tipple-${pkg_version}.${target}.rpm.sha256" )
           done
           ls -l dist/*.deb dist/*.rpm
 
