@@ -151,6 +151,10 @@ one in `[general] editor` / `$EDITOR` / `nvim`/`vim`/`nano`, suspending the
 TUI and redrawing on exit; `/open <path>[:line]` opens a path directly and the
 Files panel shows files touched this session for the same action.
 
+`Ctrl+F` or `/find` searches the transcript: matching lines are highlighted
+with the matched text picked out, and `n`/`N` (or `↑↓`) cycle matches while the
+view jumps to the selected one; `Esc` closes the find bar.
+
 `Ctrl+Shift+F` or `/search <query>` opens the workspace search overlay: it
 runs a background content search (built-in ripgrep-style walk, no external
 `rg` required) with a short debounce after typing, shows matches grouped by

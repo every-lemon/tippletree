@@ -1417,19 +1417,37 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
     let scroll = state.scroll_from_bottom.min(max_scroll);
     if state.find.is_some() && !state.find_matches.is_empty() {
         let selected = state.find_selected_line();
+        let query = state
+            .find
+            .as_ref()
+            .map(|find| find.query.to_ascii_lowercase())
+            .unwrap_or_default();
         for line_index in &state.find_matches {
-            if *line_index < body.len() {
-                let is_selected = selected == Some(*line_index);
-                let style = if is_selected {
-                    Style::default()
-                        .fg(theme.selected_fg)
-                        .bg(theme.selected_bg)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().bg(theme.warning).fg(theme.selected_fg)
-                };
-                body[*line_index] = Line::from(body[*line_index].spans.to_vec()).style(style);
-            }
+            let Some(index) = line_index.checked_sub(body_offset) else {
+                continue;
+            };
+            let Some(line) = body.get_mut(index) else {
+                continue;
+            };
+            let is_selected = selected == Some(*line_index);
+            let base = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.selected_bg)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            let highlight = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().bg(theme.warning).fg(theme.selected_fg)
+            };
+            let highlighted = highlight_match_line(line, &query, base, highlight);
+            *line = highlighted;
         }
     }
     lines.extend(body);
@@ -1487,6 +1505,33 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
 
     let _ = scroll;
     draw_scroll_hint(frame, state, inner);
+}
+
+fn highlight_match_line(line: &Line, query: &str, base: Style, highlight: Style) -> Line {
+    let text: String = line
+        .spans
+        .iter()
+        .map(|span| span.content.as_str())
+        .collect();
+    let lower = text.to_ascii_lowercase();
+    let mut spans: Vec<Span> = Vec::new();
+    let mut cursor = 0;
+    while !query.is_empty() {
+        let Some(offset) = lower[cursor..].find(query) else {
+            break;
+        };
+        let start = cursor + offset;
+        let end = start + query.len();
+        if start > cursor {
+            spans.push(Span::styled(text[cursor..start].to_string(), base));
+        }
+        spans.push(Span::styled(text[start..end].to_string(), highlight));
+        cursor = end;
+    }
+    if cursor < text.len() || spans.is_empty() {
+        spans.push(Span::styled(text[cursor..].to_string(), base));
+    }
+    Line::from(spans).style(base)
 }
 
 fn transcript_viewport(
@@ -5909,6 +5954,32 @@ mod tests {
         assert!(text.contains("Find: needle"));
         assert!(text.contains("1/2"));
         assert_eq!(state.find_matches.len(), 2);
+    }
+
+    #[test]
+    fn find_bar_highlights_only_the_matched_text() {
+        let base = Style::default();
+        let highlight = Style::default().bg(Color::Rgb(1, 2, 3));
+        let line = Line::from("plain needle tail");
+        let highlighted = highlight_match_line(&line, "needle", base, highlight);
+        let texts: Vec<&str> = highlighted
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(texts, vec!["plain ", "needle", " tail"]);
+        assert_eq!(highlighted.spans[0].style, base);
+        assert_eq!(highlighted.spans[1].style, highlight);
+        assert_eq!(highlighted.spans[2].style, base);
+        let case = highlight_match_line(&Line::from("Needle needle"), "needle", base, highlight);
+        let texts: Vec<&str> = case
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(texts, vec!["Needle", " ", "needle"]);
+        assert_eq!(case.spans[0].style, highlight);
+        assert_eq!(case.spans[2].style, highlight);
     }
 
     #[test]
