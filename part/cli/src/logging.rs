@@ -438,22 +438,30 @@ fn read_log_tail(path: &Path, max_bytes: usize) -> String {
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
-pub fn last_crash_file(state_dir: &Path) -> Option<PathBuf> {
+pub fn crash_files(state_dir: &Path) -> Vec<PathBuf> {
     let dir = logs_dir(state_dir);
     let mut crashes: Vec<PathBuf> = fs::read_dir(&dir)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(|name| name.starts_with("crash-") && name.ends_with(".log"))
-                    .unwrap_or(false)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.is_file()
+                        && path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .map(|name| name.starts_with("crash-") && name.ends_with(".log"))
+                            .unwrap_or(false)
+                })
+                .collect()
         })
-        .collect();
+        .unwrap_or_default();
     crashes.sort();
-    crashes.pop()
+    crashes.reverse();
+    crashes
+}
+
+pub fn last_crash_file(state_dir: &Path) -> Option<PathBuf> {
+    crash_files(state_dir).into_iter().next()
 }
 
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {

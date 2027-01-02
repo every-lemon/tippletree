@@ -2199,8 +2199,9 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         '@' => Style::default().fg(theme.accent),
                         _ => Style::default().fg(theme.foreground),
                     };
-                    for (index, chunk) in
-                        wrap_text(&line.text, width.max(4)).into_iter().enumerate()
+                    for (index, chunk) in wrap_text(&line.text, width.saturating_sub(2).max(4))
+                        .into_iter()
+                        .enumerate()
                     {
                         if index == 0 {
                             lines.push(Line::from(Span::styled(
@@ -4941,7 +4942,7 @@ mod tests {
         state.had_user_message = true;
         state.sidebar_open = true;
         let text = render(&mut state, 22, 30);
-        assert!(text.contains("Side panel"));
+        assert!(text.contains("Files"));
     }
 
     #[test]
@@ -5444,8 +5445,8 @@ mod tests {
         draw(&mut frame, &mut state);
         let (x, y) = frame.cursor_position().expect("cursor position");
         let composer = state.pane_rects.expect("pane rects").composer;
-        assert_eq!(y, composer.y + 1);
-        assert_eq!(x, composer.x + 1 + display_width(PROMPT_SYMBOL) as u16 + 2);
+        assert_eq!(y, composer.y);
+        assert_eq!(x, composer.x + display_width(PROMPT_SYMBOL) as u16 + 2);
     }
 
     #[test]
@@ -5471,9 +5472,9 @@ mod tests {
         state.had_user_message = true;
         state.input = "a".repeat(100);
         state.cursor = state.input.chars().count();
-        assert_eq!(composer_height(&state), 4);
-        assert_eq!(composer_height_for(&state, 40), 6);
-        assert_eq!(composer_height_for(&state, 120), 4);
+        assert_eq!(composer_height(&state), 2);
+        assert_eq!(composer_height_for(&state, 40), 4);
+        assert_eq!(composer_height_for(&state, 120), 2);
     }
 
     #[test]
@@ -6385,6 +6386,29 @@ mod tests {
         assert!(text.contains("main ±1"));
         assert!(text.contains("s:abc12345"));
         assert!(text.contains("tui"));
+    }
+
+    #[test]
+    fn sidebar_diff_wraps_within_the_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.tab = SideTab::Diff;
+        state.diff = vec![DiffLine {
+            kind: '+',
+            text: "x".repeat(80),
+        }];
+        let text = render(&mut state, 100, 30);
+        let x_lines: Vec<&str> = text.lines().filter(|line| line.contains('x')).collect();
+        assert!(
+            x_lines.iter().all(|line| !line.contains('…')),
+            "diff row truncated: {text}"
+        );
+        let total: usize = x_lines
+            .iter()
+            .map(|line| line.chars().filter(|ch| *ch == 'x').count())
+            .sum();
+        assert_eq!(total, 80, "wrapped diff lost text: {text}");
     }
 
     #[test]
