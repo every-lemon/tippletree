@@ -71,9 +71,9 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
    ubuntu-latest, writes the roff man pages with `tipple man --dir dist/man`,
    and writes completions for bash, zsh, fish, PowerShell, and elvish into
    `dist/completions/`.
-2. **build** (one job per target: Linux x86_64 and aarch64, macOS aarch64 and
-   x86_64, Windows x86_64) downloads that artifact, builds the release
-   binary, and packs the archive:
+2. **build** (one job per target: Linux x86_64, x86_64 static-musl and
+   aarch64, macOS aarch64 and x86_64, Windows x86_64) downloads that
+   artifact, builds the release binary, and packs the archive:
 
    | Path | Contents |
    | --- | --- |
@@ -83,7 +83,9 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
    | `man/` | `tipple.1` and one page per subcommand |
    | `completions/` | `tipple.bash`, `_tipple`, `tipple.fish`, `_tipple.ps1`, `tipple.elv` |
 
-   Each job also writes `<archive>.sha256` beside the archive.
+   Each job also writes `<archive>.sha256` beside the archive, then extracts
+   the archive and runs its `tipple --version` so a binary that does not start
+   fails the release before anything is uploaded.
 3. **publish** first checks that the tag matches the manifest version
    (`scripts/check-release-version.sh`, so a `v0.2.0` tag on a `0.0.1`
    manifest fails the run before anything is published), then merges the

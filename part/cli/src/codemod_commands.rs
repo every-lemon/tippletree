@@ -60,8 +60,14 @@ const RECIPES: &[Recipe] = &[
         description: "Rename an identifier or API symbol in every supported source file",
         args: &["from", "to"],
         query: |language| {
-            matches!(language, "rust" | "python" | "typescript" | "go")
-                .then_some("(identifier) @target")
+            match language {
+            "go" => Some("[(identifier) (field_identifier)] @target"),
+            "typescript" => Some(
+                "[(identifier) (property_identifier) (shorthand_property_identifier) (shorthand_property_identifier_pattern) (type_identifier)] @target",
+            ),
+            "rust" | "python" => Some("(identifier) @target"),
+            _ => None,
+        }
         },
     },
     Recipe {
@@ -71,7 +77,7 @@ const RECIPES: &[Recipe] = &[
         args: &["from", "to"],
         query: |language| {
             (language == "rust").then_some(
-                "(macro_invocation macro: [(identifier) @target (scoped_identifier name: (identifier) @target)])",
+                "(macro_invocation macro: [(identifier) @target (scoped_identifier name: (identifier) @target)])\n(token_tree (identifier) @target . \"!\")",
             )
         },
     },

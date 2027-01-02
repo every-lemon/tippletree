@@ -214,6 +214,123 @@ fn replace_version_in_section(text: &str, target: &str, next: &str) -> Option<St
     replaced.map(|_| out)
 }
 
+fn workspace_members(manifest: &str) -> Vec<String> {
+    let mut members = Vec::new();
+    let mut in_workspace = false;
+    let mut collecting = false;
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_workspace = trimmed == "[workspace]";
+            collecting = false;
+            continue;
+        }
+        if !in_workspace {
+            continue;
+        }
+        if collecting {
+            for quoted in trimmed.split('"').skip(1).step_by(2) {
+                members.push(quoted.trim().trim_end_matches('/').to_string());
+            }
+            if trimmed.contains(']') {
+                collecting = false;
+            }
+            continue;
+        }
+        if let Some((key, value)) = trimmed.split_once('=') {
+            if key.trim() == "members" {
+                for quoted in value.split('"').skip(1).step_by(2) {
+                    members.push(quoted.trim().trim_end_matches('/').to_string());
+                }
+                collecting = !value.contains(']');
+            }
+        }
+    }
+    members
+}
+
+fn package_name(manifest: &str) -> Option<String> {
+    let mut section = String::new();
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = trimmed
+                .trim_matches(|ch| ch == '[' || ch == ']')
+                .trim()
+                .to_string();
+            continue;
+        }
+        if section != "package" {
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "name" {
+            continue;
+        }
+        let value = value.trim();
+        return value
+            .strip_prefix('"')
+            .and_then(|rest| rest.split('"').next())
+            .map(str::to_string);
+    }
+    None
+}
+
+fn workspace_crate_names(dir: &Path, manifest: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(name) = package_name(manifest) {
+        names.push(name);
+    }
+    for member in workspace_members(manifest) {
+        let path = resolve_path(dir, &format!("{member}/Cargo.toml"));
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Some(name) = package_name(&text) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+pub fn set_lock_versions(text: &str, crates: &[String], next: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut in_package = false;
+    let mut current = String::new();
+    let mut replaced = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_package = trimmed == "[[package]]";
+            if in_package {
+                current.clear();
+            }
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if in_package {
+            if let Some(name) = trimmed
+                .strip_prefix("name = \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+            {
+                current = name.to_string();
+            } else if trimmed.starts_with("version = \"")
+                && crates.iter().any(|name| *name == current)
+            {
+                out.push_str(&format!("version = \"{next}\""));
+                out.push('\n');
+                replaced = true;
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    replaced.then_some(out)
+}
+
 pub fn render_release_notes(
     next_version: &str,
     date: &str,
@@ -308,6 +425,9 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
         options.repo_url.as_deref(),
     );
     let mut files = vec![options.version_file.clone()];
+    if resolve_path(dir, "Cargo.lock").exists() {
+        files.push("Cargo.lock".to_string());
+    }
     if options.write_changelog {
         files.push(options.changelog_file.clone());
     }
@@ -365,9 +485,19 @@ pub fn apply_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleaseOutc
     std::fs::write(&version_path, updated)
         .map_err(|err| format!("failed to write {}: {err}", version_path.display()))?;
     files_written.push(options.version_file.clone());
+    let lock_path = resolve_path(dir, "Cargo.lock");
+    if let Ok(lock) = std::fs::read_to_string(&lock_path) {
+        let crates = workspace_crate_names(dir, &manifest);
+        if let Some(updated) = set_lock_versions(&lock, &crates, &plan.next_version) {
+            std::fs::write(&lock_path, updated)
+                .map_err(|err| format!("failed to write {}: {err}", lock_path.display()))?;
+            files_written.push("Cargo.lock".to_string());
+        }
+    }
     if options.write_changelog {
         let changelog_path = resolve_path(dir, &options.changelog_file);
         let existing = std::fs::read_to_string(&changelog_path).unwrap_or_default();
+        let existing = changelog::strip_unreleased(&existing);
         let merged = changelog::insert_section(&existing, &plan.changelog, &plan.next_version);
         if let Some(parent) = changelog_path.parent() {
             std::fs::create_dir_all(parent)
@@ -672,6 +802,85 @@ mod tests {
             ..ReleaseOptions::default()
         };
         assert!(plan_release(&dir, &no_op).is_err());
+    }
+
+    #[test]
+    fn applies_release_updates_the_lockfile_versions() {
+        let dir = temp_dir("release-lock");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST).unwrap();
+        std::fs::create_dir_all(dir.join("part/cli")).unwrap();
+        std::fs::write(
+            dir.join("part/cli/Cargo.toml"),
+            "[package]\nname = \"tipple-cli\"\nversion.workspace = true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Cargo.lock"),
+            "[[package]]\nname = \"serde\"\nversion = \"0.0.1\"\n\n[[package]]\nname = \"tipple-cli\"\nversion = \"0.0.1\"\ndependencies = []\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("CHANGELOG.md"),
+            "# Changelog\n\n## 0.0.1\n\nFirst release.\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.1"]);
+        commit(&dir, "a.txt", "Fixed for flaky parser");
+
+        let options = ReleaseOptions {
+            bump: Some(VersionBump::Patch),
+            date: Some("2027-01-01".into()),
+            from: Some("v0.0.1".into()),
+            ..ReleaseOptions::default()
+        };
+        let plan = plan_release(&dir, &options).unwrap();
+        assert!(plan.files.contains(&"Cargo.lock".to_string()));
+        let outcome = apply_release(&dir, &options).unwrap();
+        assert!(outcome.files_written.contains(&"Cargo.lock".to_string()));
+        let lock = std::fs::read_to_string(dir.join("Cargo.lock")).unwrap();
+        assert!(
+            lock.contains("name = \"tipple-cli\"\nversion = \"0.0.2\""),
+            "{lock}"
+        );
+        assert!(
+            lock.contains("name = \"serde\"\nversion = \"0.0.1\""),
+            "{lock}"
+        );
+        let status = git_ops::run_git(&dir, &["status", "--porcelain"]).unwrap();
+        assert!(status.trim().is_empty());
+    }
+
+    #[test]
+    fn applies_release_clears_the_stale_unreleased_section() {
+        let dir = temp_dir("release-unreleased");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST).unwrap();
+        std::fs::write(
+            dir.join("CHANGELOG.md"),
+            "# Changelog\n\n## Unreleased\n\n### Fixed\n\n- Flaky parser\n\n## 0.0.1\n\nFirst release.\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.1"]);
+        commit(&dir, "a.txt", "Fixed for flaky parser");
+
+        let options = ReleaseOptions {
+            bump: Some(VersionBump::Patch),
+            date: Some("2027-01-01".into()),
+            from: Some("v0.0.1".into()),
+            ..ReleaseOptions::default()
+        };
+        apply_release(&dir, &options).unwrap();
+        let changelog = std::fs::read_to_string(dir.join("CHANGELOG.md")).unwrap();
+        assert!(!changelog.contains("Unreleased"), "{changelog}");
+        assert_eq!(
+            changelog,
+            "# Changelog\n\n## 0.0.2 (2027-01-01)\n\n### Fixed\n\n- Flaky parser\n\n## 0.0.1\n\nFirst release.\n"
+        );
     }
 
     #[test]

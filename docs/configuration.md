@@ -451,7 +451,8 @@ platform, a backtrace, and the tail of the log is written to
 printed. The report is redacted before it is written: known secrets and
 `Bearer` tokens, credential-shaped tokens (`ghp_`, `sk-`, `AKIA`, `xoxb-`),
 `NAME=value` environment assignments, and absolute paths outside the
-workspace never reach the file. The TUI restores the terminal through its existing cleanup path.
+workspace never reach the file. The newest 20 reports are kept and older
+files under `logs/` are pruned when a new report is written. The TUI restores the terminal through its existing cleanup path.
 `tipple doctor` lists the log directory and the most recent crash file when
 one exists.
 

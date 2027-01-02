@@ -35,7 +35,7 @@ pub async fn container_command(args: ContainerArgs) -> Output {
         } => {
             let text = command.join(" ");
             if text.trim().is_empty() {
-                return Output::error(
+                return Output::usage(
                     "tipple container run: command must not be empty".to_string(),
                 );
             }
@@ -199,7 +199,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_without_command_reports_an_error() {
+    async fn run_without_command_reports_usage_exit_code() {
         let output = container_command(args(ContainerAction::Run {
             cwd: None,
             timeout_ms: None,
@@ -207,7 +207,7 @@ mod tests {
             command: Vec::new(),
         }))
         .await;
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("command must not be empty"));
         assert!(output.stdout.is_empty());
     }
