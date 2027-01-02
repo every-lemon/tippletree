@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use tipple_config::Permission;
@@ -335,6 +335,18 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolErr
     }
 }
 
+fn create_parent_directory(parent: Option<&Path>) -> Result<(), ToolError> {
+    let Some(parent) = parent else {
+        return Ok(());
+    };
+    fs::create_dir_all(parent).map_err(|err| {
+        ToolError::Io(format!(
+            "cannot create directory {}: {err}",
+            parent.display()
+        ))
+    })
+}
+
 fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, String), ToolError> {
     match planned {
         PlannedFile::Add {
@@ -342,9 +354,7 @@ fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, St
             label,
             content,
         } => {
-            if let Some(parent) = resolved.parent() {
-                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
-            }
+            create_parent_directory(resolved.parent())?;
             tipple_sandbox::write_file_no_follow(resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
             ctx.record_content(resolved, content);
@@ -369,9 +379,7 @@ fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, St
             content,
             ..
         } => {
-            if let Some(parent) = new_resolved.parent() {
-                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
-            }
+            create_parent_directory(new_resolved.parent())?;
             tipple_sandbox::write_file_no_follow(new_resolved, content.as_bytes())
                 .map_err(|err| ToolError::Io(err.to_string()))?;
             ctx.record_content(new_resolved, content);
@@ -630,6 +638,39 @@ mod tests {
             fs::read_to_string(&file).unwrap(),
             "alpha\r\nBETA\r\ngamma\r\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn creates_missing_parent_directories_for_added_files() {
+        let dir = temp_dir("parents");
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- /dev/null\n+++ b/deep/nested/new.txt\n@@ -0,0 +1,1 @@\n+hello\n";
+        let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(
+            fs::read_to_string(dir.join("deep/nested/new.txt")).unwrap(),
+            "hello\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn names_the_directory_when_a_parent_cannot_be_created() {
+        let dir = temp_dir("blocked-parent");
+        fs::write(dir.join("blocker"), "x").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- /dev/null\n+++ b/blocker/new.txt\n@@ -0,0 +1,1 @@\n+hello\n";
+        let error = tool.execute(json!({"patch": patch}), &ctx).await;
+        match error {
+            Err(ToolError::Io(message)) => {
+                assert!(message.contains("cannot create directory"), "{message}");
+                assert!(message.contains("blocker"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

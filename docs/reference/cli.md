@@ -278,6 +278,14 @@ Compare two forks side by side
 
 Rebuild the session search index
 
+### `tipple sessions rm`
+
+Delete a saved session along with its index entry
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+
 ### `tipple sessions prune`
 
 Delete sessions older than a number of days
@@ -841,6 +849,18 @@ Check for and apply updates
 
 Show, validate, migrate, or set configuration
 
+### `tipple config list`
+
+List effective config keys with secret values masked
+
+### `tipple config get`
+
+Print one effective config value
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<KEY>` | Config key, e.g. providers.openai.api_key |  |
+
 ### `tipple config show`
 
 Print the effective config as redacted TOML
@@ -1057,6 +1077,7 @@ Send one saved HTTP request
 | --- | --- | --- |
 | `<NAME>` | Saved request name |  |
 | `--param <NAME=VALUE>` | Override a saved request parameter |  |
+| `--allow-private` | Allow loopback, private, and link-local targets such as a local mock server |  |
 
 ### `tipple http mock`
 
@@ -1630,6 +1651,10 @@ List, show, attach to, wait for, or kill background jobs
 ### `tipple jobs list`
 
 List background jobs
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the jobs as JSON |  |
 
 ### `tipple jobs show`
 
