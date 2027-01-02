@@ -59,10 +59,15 @@ const RECIPES: &[Recipe] = &[
         id: "rename-identifier",
         description: "Rename an identifier or API symbol in every supported source file",
         args: &["from", "to"],
-        query: |language| match language {
+        query: |language| {
+            match language {
             "go" => Some("[(identifier) (field_identifier)] @target"),
-            "rust" | "python" | "typescript" => Some("(identifier) @target"),
+            "typescript" => Some(
+                "[(identifier) (property_identifier) (shorthand_property_identifier) (shorthand_property_identifier_pattern) (type_identifier)] @target",
+            ),
+            "rust" | "python" => Some("(identifier) @target"),
             _ => None,
+        }
         },
     },
     Recipe {
