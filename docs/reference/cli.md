@@ -1057,6 +1057,7 @@ Send one saved HTTP request
 | --- | --- | --- |
 | `<NAME>` | Saved request name |  |
 | `--param <NAME=VALUE>` | Override a saved request parameter |  |
+| `--allow-private` | Allow loopback, private, and link-local targets such as a local mock server |  |
 
 ### `tipple http mock`
 
