@@ -384,7 +384,7 @@ fn normalize_issue_id(id: &str) -> String {
 }
 
 fn github_number(id: &str) -> Result<String, String> {
-    let number = github_number(id)?;
+    let number = normalize_issue_id(id);
     if number.is_empty() || !number.chars().all(|ch| ch.is_ascii_digit()) {
         return Err(format!("invalid GitHub issue number `{id}`"));
     }
