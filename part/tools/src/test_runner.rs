@@ -674,15 +674,21 @@ fn parse_node_tap(output: &str) -> Option<ParsedTests> {
         if let Some(index) = active {
             if let Some(rest) = trimmed.strip_prefix("location:") {
                 let value = rest.trim().trim_matches('\'');
-                if let Some((path, position)) = value.rsplit_once(':') {
-                    let line_number = position
-                        .split(':')
-                        .next()
-                        .and_then(|value| value.parse::<u32>().ok());
-                    if let Some(failure) = failures.get_mut(index) {
-                        failure.file = Some(path.to_string());
-                        failure.line = line_number;
+                let mut path = value;
+                let mut line_number = None;
+                for _ in 0..2 {
+                    let Some((head, tail)) = path.rsplit_once(':') else {
+                        break;
+                    };
+                    if tail.is_empty() || !tail.chars().all(|ch| ch.is_ascii_digit()) {
+                        break;
                     }
+                    line_number = tail.parse::<u32>().ok();
+                    path = head;
+                }
+                if let Some(failure) = failures.get_mut(index) {
+                    failure.file = Some(path.to_string());
+                    failure.line = line_number;
                 }
             } else if let Some(rest) = trimmed.strip_prefix("error:") {
                 let detail = rest.trim();
