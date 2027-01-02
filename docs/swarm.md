@@ -49,8 +49,9 @@ tipple swarm merge --once     # merge only the next queued branch
 tipple swarm cancel Q-2
 ```
 
-`tipple swarm merge` runs `git merge --no-ff --no-edit <branch>` in the current
-checkout for the head of the queue. A clean merge marks the item `merged` and,
+`tipple swarm merge` runs `git merge --no-ff --no-edit -- <branch>` in the current
+checkout for the head of the queue; `push`/`enqueue` reject a branch name that
+starts with `-` so it can never be read as a git option. A clean merge marks the item `merged` and,
 when the item was queued with a `--task` id, marks that board task `done` with a
 `merged <branch>` note; a conflict aborts the merge, records the error on the
 item as `failed`, and stops

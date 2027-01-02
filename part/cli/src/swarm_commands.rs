@@ -147,7 +147,10 @@ fn merge_queue(directory: &Path, queue: &MergeQueue, board: &SwarmBoard, once: b
             }
             Err(err) => return Output::error(format!("tipple swarm: {err}")),
         };
-        match git(directory, &["merge", "--no-ff", "--no-edit", &item.branch]) {
+        match git(
+            directory,
+            &["merge", "--no-ff", "--no-edit", "--", &item.branch],
+        ) {
             Ok(_) => match queue.complete(&item.id) {
                 Ok(done) => {
                     out.push_str(&format!("{} merged\n", format_item(&done)));
