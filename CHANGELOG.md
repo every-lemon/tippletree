@@ -10,6 +10,7 @@ Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
 hex, octal and short host forms such as `http://2130706433/` or
 `http://127.1/` are recognised as the loopback or private address they resolve
 to and rejected by the private-host guard and by host deny entries.
+- A malformed org or project policy layer is skipped with a `warning: ignoring org policy <path>: <error>` on stderr at runtime instead of failing the session, while the rest of the merged policy still applies; `tipple policy layers` and `tipple policy diff` still report the parse error.
 - File write tools open the checked path with `O_NOFOLLOW` on Unix
   (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
   path check makes the write fail instead of landing outside the workspace.
