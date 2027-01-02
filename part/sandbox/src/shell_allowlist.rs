@@ -48,25 +48,15 @@ impl ShellAllowlist {
             return self.ask(&target, "empty command".to_string());
         }
         let mut matched: Vec<(String, String)> = Vec::new();
-        let mut missing: Vec<String> = Vec::new();
         for segment in &segments {
             match self.match_segment(segment) {
-                Some(entry) => matched.push((entry, segment.clone())),
-                None => missing.push(segment.clone()),
+                Ok(entries) => {
+                    for entry in entries {
+                        matched.push((entry, segment.clone()));
+                    }
+                }
+                Err(reason) => return self.ask(&target, reason),
             }
-        }
-        if let Some(segment) = missing.first() {
-            let explanation = format!(
-                "ask exec `{target}`: shell allowlist is on and `{segment}` did not match any entry"
-            );
-            return PolicyEvaluation {
-                action: PolicyAction::Exec,
-                target,
-                decision: Some(PolicyDecision::Ask),
-                rule: None,
-                matching: Vec::new(),
-                explanation,
-            };
         }
         let mut unique: Vec<String> = Vec::new();
         for (entry, _) in &matched {
@@ -111,32 +101,46 @@ impl ShellAllowlist {
         }
     }
 
-    fn match_segment(&self, segment: &str) -> Option<String> {
-        let mut tokens = strip_env_assignments(tokenize(segment)?);
+    fn match_segment(&self, segment: &str) -> Result<Vec<String>, String> {
+        let Some(tokenized) = tokenize(segment) else {
+            return Err(format!("`{segment}` could not be parsed"));
+        };
+        let mut tokens = strip_env_assignments(tokenized);
         loop {
             match unwrap_wrapper(&tokens) {
                 Wrapper::NotWrapper => break,
-                Wrapper::AlwaysAsk => return None,
+                Wrapper::AlwaysAsk => return Err(format!("`{segment}` requires approval")),
                 Wrapper::Inner(inner) => {
                     tokens = strip_env_assignments(inner);
                     if tokens.is_empty() {
-                        return None;
+                        return Err(format!("`{segment}` did not match any entry"));
                     }
                 }
             }
         }
         if tokens.is_empty() {
-            return None;
+            return Err(format!("`{segment}` did not match any entry"));
         }
         if tokens.iter().any(|token| has_parent_component(token)) {
-            return None;
+            return Err(format!("`{segment}` traverses a parent directory"));
+        }
+        if let Some(inner) = nested_shell_command(&tokens)? {
+            let inner_segments = parse_command(&inner)?;
+            if inner_segments.is_empty() {
+                return Err("nested shell command is empty".to_string());
+            }
+            let mut entries = Vec::new();
+            for inner_segment in &inner_segments {
+                entries.extend(self.match_segment(inner_segment)?);
+            }
+            return Ok(entries);
         }
         let joined = tokens.join(" ");
         for entry in &self.entries {
             if contains_glob(entry) {
                 if let Ok(compiled) = Pattern::new(entry) {
                     if compiled.matches(&joined) {
-                        return Some(entry.clone());
+                        return Ok(vec![entry.clone()]);
                     }
                 }
                 continue;
@@ -152,10 +156,10 @@ impl ShellAllowlist {
                 .zip(tokens.iter())
                 .all(|(entry, token)| entry == token)
             {
-                return Some(entry.clone());
+                return Ok(vec![entry.clone()]);
             }
         }
-        None
+        Err(format!("`{segment}` did not match any entry"))
     }
 }
 
@@ -228,6 +232,34 @@ fn unwrap_wrapper(tokens: &[String]) -> Wrapper {
         return Wrapper::AlwaysAsk;
     }
     Wrapper::Inner(tokens[index..].to_vec())
+}
+
+fn nested_shell_command(tokens: &[String]) -> Result<Option<String>, String> {
+    let Some(first) = tokens.first() else {
+        return Ok(None);
+    };
+    let program = first.rsplit('/').next().unwrap_or(first);
+    if !matches!(program, "sh" | "bash" | "zsh" | "dash" | "ksh") {
+        return Ok(None);
+    }
+    let mut index = 1;
+    while index < tokens.len() {
+        let token = tokens[index].as_str();
+        if token == "--" {
+            return Ok(None);
+        }
+        if !token.starts_with('-') || token.len() == 1 {
+            return Ok(None);
+        }
+        if token[1..].contains('c') {
+            return tokens
+                .get(index + 1)
+                .map(|inner| Some(inner.clone()))
+                .ok_or_else(|| "nested shell -c is missing its command".to_string());
+        }
+        index += 1;
+    }
+    Ok(None)
 }
 
 fn strip_env_assignments(mut tokens: Vec<String>) -> Vec<String> {
@@ -725,6 +757,37 @@ mod tests {
             Some(PolicyDecision::Allow)
         );
         assert_eq!(decision(&scoped, "env rm -rf /"), Some(PolicyDecision::Ask));
+    }
+
+    #[test]
+    fn nested_shell_commands_match_their_inner_commands() {
+        let list = allowlist(&["cargo test", "echo"]);
+        assert_eq!(
+            decision(&list, "bash -c \"cargo test --all\""),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "sh -c 'echo hello'"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "timeout 5 bash -c 'cargo test'"),
+            Some(PolicyDecision::Allow)
+        );
+        for command in [
+            "bash -c 'rm -rf /'",
+            "sh -c 'cargo test && rm -rf /'",
+            "bash -c 'cargo test | tee out.log'",
+            "bash -c 'echo $(whoami)'",
+            "bash -c 'cargo test",
+            "bash -c",
+        ] {
+            assert_eq!(
+                decision(&list, command),
+                Some(PolicyDecision::Ask),
+                "{command}"
+            );
+        }
     }
 
     #[test]
