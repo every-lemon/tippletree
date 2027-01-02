@@ -67,7 +67,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/audit", "Audit dependencies for known vulnerabilities"),
     (
         "/compact",
-        "Compact the conversation now (`preview` shows the summary plan first)",
+        "Compact the conversation now (`preview` shows the summary plan, or pass your own summary text to pin it)",
     ),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -1264,6 +1264,7 @@ pub enum Effect {
     SetAgent(String),
     Compact,
     CompactPreview,
+    CompactWithSummary(String),
     RefreshWorkspace,
     GitCommand(String),
     GitWorkflowCommand(String),
@@ -6528,8 +6529,12 @@ impl TuiState {
                 return vec![Effect::RefreshPermissions];
             }
             "/compact" => {
-                if argument.trim().eq_ignore_ascii_case("preview") {
+                let trimmed = argument.trim();
+                if trimmed.eq_ignore_ascii_case("preview") {
                     return vec![Effect::CompactPreview];
+                }
+                if !trimmed.is_empty() {
+                    return vec![Effect::CompactWithSummary(trimmed.to_string())];
                 }
                 return vec![Effect::Compact];
             }
@@ -9602,6 +9607,16 @@ mod tests {
         typed(&mut state, "/compact preview");
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::CompactPreview]);
+        assert_eq!(state.input, "");
+
+        typed(&mut state, "/compact goal: ship the rename");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::CompactWithSummary(
+                "goal: ship the rename".to_string()
+            )]
+        );
         assert_eq!(state.input, "");
     }
 

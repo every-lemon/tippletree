@@ -477,7 +477,7 @@ Slash commands:
 | --- | --- |
 | `/model <name>` | switch model (`/model` shows the current one) |
 | `/agent <name>` | switch agent (`general`, `plan`, `explore`, `testgen`, or custom) |
-| `/compact [preview]` | compact the conversation history, or preview the summary without applying it |
+| `/compact [preview | <summary text>]` | compact the conversation history, preview the summary without applying it, or pin your own edited summary text instead of the model's |
 | `/git <action>` | interactive Git actions on the workspace (`status`, `stage`, `unstage`, `discard --yes`, `commit`, `branch`, `stash`, `fetch`, `pull`, `push`, `pr`, `log`, `blame`, `conflicts`, `resolve`) |
 | `/pr [title]` | commit, push, and open a pull request for workspace changes |
 | `/pr narrative [--issue ref] [--base ref]` | generate a PR narrative from the diff |

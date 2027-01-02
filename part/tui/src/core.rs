@@ -53,6 +53,7 @@ pub enum CoreCommand {
     SetAgent(String),
     Compact,
     CompactPreview,
+    CompactWithSummary(String),
     RefreshWorkspace,
     GitCommand(String),
     GitWorkflowCommand(String),
@@ -1367,6 +1368,10 @@ impl Worker {
     }
 
     async fn compact_history(&mut self) {
+        self.compact_history_with_summary(None).await
+    }
+
+    async fn compact_history_with_summary(&mut self, summary: Option<String>) {
         let provider = match self.resolve_provider() {
             Ok(provider) => provider,
             Err(err) => {
@@ -1382,7 +1387,15 @@ impl Worker {
             .with_provider_registry(&self.registry)
             .with_mcp_config(self.config.clone());
         let (sink, _rx) = mpsc::unbounded_channel();
-        match agent.compact_now(&mut self.history, &sink).await {
+        let outcome = match summary {
+            Some(text) => {
+                agent
+                    .compact_now_with_summary(&mut self.history, &sink, &text)
+                    .await
+            }
+            None => agent.compact_now(&mut self.history, &sink).await,
+        };
+        match outcome {
             Ok(outcome) if outcome.compacted => self.emit(AppEvent::Compacted {
                 saved_tokens: outcome.saved_tokens,
             }),
@@ -2404,7 +2417,9 @@ async fn run_worker(
                         Some(CoreCommand::SetAgent(name)) => {
                             worker.set_agent(name);
                         }
-                        Some(CoreCommand::Compact) | Some(CoreCommand::CompactPreview) => {}
+                        Some(CoreCommand::Compact)
+                        | Some(CoreCommand::CompactPreview)
+                        | Some(CoreCommand::CompactWithSummary(_)) => {}
                         Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                         Some(CoreCommand::GitCommand(command)) => {
                             worker.run_git_command(&command)
@@ -2504,6 +2519,9 @@ async fn run_worker(
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,
                 Some(CoreCommand::CompactPreview) => worker.compact_preview().await,
+                Some(CoreCommand::CompactWithSummary(summary)) => {
+                    worker.compact_history_with_summary(Some(summary)).await
+                }
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                 Some(CoreCommand::GitCommand(command)) => worker.run_git_command(&command),
                 Some(CoreCommand::GitWorkflowCommand(command)) => {
