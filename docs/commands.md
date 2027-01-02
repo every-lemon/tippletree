@@ -1750,7 +1750,7 @@ the pull requests linked to one another.
 | --- | --- |
 | `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
-| `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
+| `--json` | emit per-repository outcomes (`repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error`) |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
 | `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
 
@@ -1772,6 +1772,14 @@ by name. Before the prompt runs, each repository checks out its manifest
 branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository
 whose branch cannot be checked out is reported and skipped.
+
+After the run tipple multi prints one combined report table: repository,
+manifest branch, base branch, the short commit each repository ended on,
+the run state, the pull request URL, and any error. The same table is written
+to the state dir at multi/multi-report.md (usually
+~/.local/state/tippletree/multi/multi-report.md), and the printed output ends
+with a report: line naming that file; --json keeps the per-repository array
+with the same fields.
 
 ### Workspace manifest
 
