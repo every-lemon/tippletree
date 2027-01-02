@@ -187,6 +187,7 @@ impl PluginManifest {
             let Ok(script) = resolve_within(plugin_dir, "hook command", &hook.command) else {
                 continue;
             };
+            let script = absolute_path(script);
             if !script.is_file() {
                 continue;
             }
@@ -203,6 +204,16 @@ impl PluginManifest {
             });
         }
         entries
+    }
+}
+
+fn absolute_path(path: PathBuf) -> PathBuf {
+    if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&path))
+            .unwrap_or(path)
     }
 }
 
@@ -378,6 +389,31 @@ mod tests {
         assert!(entries[0].command.contains("it'\\''s fine"));
         fs::remove_file(&script).unwrap();
         assert!(manifest.hook_entries(&dir.path).is_empty());
+    }
+
+    #[test]
+    fn relative_plugin_dir_still_yields_absolute_hook_commands() {
+        let name = format!(".tipple-plugin-hook-path-{}", std::process::id());
+        let plugin_dir = PathBuf::from(name);
+        let absolute_dir = std::env::current_dir().unwrap().join(&plugin_dir);
+        let _ = fs::remove_dir_all(&absolute_dir);
+        fs::create_dir_all(absolute_dir.join("hooks")).unwrap();
+        fs::write(
+            absolute_dir.join(MANIFEST_FILE),
+            "name = \"kit\"\nversion = \"1.0.0\"\n[[hooks]]\nevent = \"agent_stop\"\ncommand = \"hooks/stop.sh\"\n",
+        )
+        .unwrap();
+        fs::write(absolute_dir.join("hooks").join("stop.sh"), "#!/bin/sh\n").unwrap();
+        let manifest = PluginManifest::load(&plugin_dir).unwrap();
+        let entries = manifest.hook_entries(&plugin_dir);
+        assert_eq!(entries.len(), 1);
+        let expected = absolute_dir.join("hooks").join("stop.sh");
+        assert!(
+            entries[0].command.contains(expected.to_string_lossy().as_ref()),
+            "{}",
+            entries[0].command
+        );
+        let _ = fs::remove_dir_all(&absolute_dir);
     }
 
     #[test]
