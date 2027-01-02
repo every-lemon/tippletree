@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 pub mod approvals;
 pub mod framing;
 pub mod live;
+pub mod tokens;
 pub mod web;
 
 pub type ProviderFactory =
@@ -55,6 +56,7 @@ pub struct ServeOptions {
     pub live: LiveOptions,
     pub on_config_reload: Option<ConfigReloadHandler>,
     pub task_store: Option<std::path::PathBuf>,
+    pub token_store: Option<std::path::PathBuf>,
 }
 
 impl ServeOptions {
@@ -77,6 +79,7 @@ impl ServeOptions {
             live: LiveOptions::default(),
             on_config_reload: None,
             task_store: None,
+            token_store: None,
         }
     }
 }
@@ -2939,6 +2942,7 @@ mod tests {
             live: Default::default(),
             on_config_reload: None,
             task_store: None,
+            token_store: None,
         }
     }
 
