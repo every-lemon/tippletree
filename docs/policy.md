@@ -91,7 +91,7 @@ and commands, independently of the preset:
 ```toml
 [[policy.rules]]
 name = "no-private-keys"
-action = "write"          # read | write | exec
+action = "write"          # read | write | exec | net
 pattern = "**/*.pem"
 decision = "deny"         # allow | deny
 reason = "private keys must stay untouched"
@@ -109,8 +109,8 @@ decision = "deny"
 
 | Field | Meaning |
 | --- | --- |
-| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, the git tools matched by their equivalent `git …` command, and the `command` override of `lint`, `coverage`, `dependency_audit`, `test_run` and `fix_build`) |
-| `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), `exec` (shell, background_jobs, the git tools matched by their equivalent `git …` command, and the `command` override of `lint`, `coverage`, `dependency_audit`, `test_run` and `fix_build`), or `net` (the host of an `http_request` or `web_fetch` URL; see Network allowlist below) |
+| `pattern` | glob over the target: a workspace-relative path for `read`/`write`, the command string for `exec`, or a lowercased host pattern for `net` |
 | `decision` | `allow`, `ask`, or `deny` |
 | `name` | optional rule label used in messages and the dry run |
 | `reason` | optional explanation printed with the decision |
@@ -124,7 +124,7 @@ path arguments are checked against `write` rules; `git_status`, `git_diff`,
 `git_log`, and `git_blame` use `read` rules. A `deny` on either the command or
 a path blocks the call.
 
-Rules are evaluated for every read, write, and exec tool call. Precedence is
+Rules are evaluated for every read, write, exec, and net tool call. Precedence is
 `deny` over `ask` over `allow`; when no rule matches, the normal permission
 defaults apply. Paths are normalized against the workspace root (so
 `./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both match
@@ -142,7 +142,7 @@ deny rule still catches it. `deny` rules still match the whole command string.
 
 An `exec` allow rule also inspects path-like arguments in the command. If any path matches a `read` or `write` deny rule, the shell call is denied. Paths that expand outside the workspace through `$HOME`, `${HOME}`, or `~`, and paths with unresolved variable expansions, ask for approval instead of running under an exec allow rule.
 
-Rules are evaluated for every read, write, and exec tool call. Git tools are
+Rules are evaluated for every read, write, exec, and net tool call. Git tools are
 mapped to their equivalent command and paths: `git_sync` (`push`/`pull`/`fetch`),
 `git_commit`, `git_merge`, `git_rebase`, `git_stash`, `git_tag`, `git_branch`,
 `git_remote`, `git_worktree`, `git_reset`, and `git_stage` are checked against
