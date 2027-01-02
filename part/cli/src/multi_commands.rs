@@ -186,6 +186,7 @@ pub fn multi_command(args: MultiArgs) -> Output {
     Output::ok(summary(&outcomes))
 }
 
+#[derive(Debug)]
 struct Target {
     path: PathBuf,
     branch: Option<String>,
@@ -202,11 +203,12 @@ fn manifest_path(args: &MultiArgs, cwd: &Path) -> Option<PathBuf> {
 fn load_workspace_manifest(
     args: &MultiArgs,
     cwd: &Path,
-) -> Result<Option<tipple_config::RepoManifest>, String> {
+) -> Result<Option<(PathBuf, tipple_config::RepoManifest)>, String> {
     let Some(path) = manifest_path(args, cwd) else {
         return Ok(None);
     };
-    tipple_config::load_manifest(&path).map(Some)
+    let manifest = tipple_config::load_manifest(&path)?;
+    Ok(Some((path, manifest)))
 }
 
 fn manifest_target(
@@ -601,7 +603,7 @@ mod tests {
         let manifest_path = root.join("repos.toml");
         let manifest = tipple_config::parse_manifest(
             "[workspace]\nbase = \"main\"\nbranch = \"feature/retry\"\n\n[[repo]]\nname = \"api\"\npath = \"api\"\n\n[[repo]]\nname = \"web\"\npath = \"web\"\n",
-            &manifest_path,
+            manifest_path.to_str().unwrap_or("repos.toml"),
         )
         .unwrap();
         let all =
@@ -629,7 +631,7 @@ mod tests {
         let manifest_path = root.join("repos.toml");
         let manifest = tipple_config::parse_manifest(
             "[[repo]]\nname = \"web\"\npath = \"web\"\n",
-            &manifest_path,
+            manifest_path.to_str().unwrap_or("repos.toml"),
         )
         .unwrap();
         let err = resolve_targets(&[], &root, Some((manifest_path, manifest))).unwrap_err();
