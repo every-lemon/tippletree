@@ -2965,6 +2965,8 @@ pub struct GitArgs {
 
 #[derive(Args, Debug)]
 pub struct AuditLogArgs {
+    #[command(subcommand)]
+    pub action: Option<AuditLogAction>,
     #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
     pub tail: usize,
     #[arg(long, help = "Emit raw entries as JSON")]
@@ -2978,6 +2980,32 @@ pub struct AuditLogArgs {
         help = "Write the chained log as JSONL to a file, or - for stdout"
     )]
     pub export: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AuditLogAction {
+    #[command(about = "Search audit entries by tool and time")]
+    Search(AuditLogSearchArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct AuditLogSearchArgs {
+    #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
+    pub tail: usize,
+    #[arg(long, help = "Emit matching entries as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Only show entries for one tool")]
+    pub tool: Option<String>,
+    #[arg(
+        long,
+        help = "Only show entries at or after this time (unix seconds, unix milliseconds, or a span like 30m, 2h, 7d)"
+    )]
+    pub since: Option<String>,
+    #[arg(
+        long,
+        help = "Only show entries at or before this time (unix seconds, unix milliseconds, or a span like 30m, 2h, 7d)"
+    )]
+    pub until: Option<String>,
 }
 
 #[derive(Args, Debug)]
