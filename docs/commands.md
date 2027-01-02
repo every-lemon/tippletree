@@ -2298,6 +2298,33 @@ tipple rewind --turn 2 --no-files
 the last `n` user turns from the transcript before the new prompt, without
 touching workspace files.
 
+## `tipple revert`
+
+Revert to a message: keeps the messages up to and including the target message,
+drops every later message from the transcript, and reverts the file checkpoints
+recorded after that message so the workspace matches the files as they were at
+that point. A `session_revert` event with the kept message count is appended to
+the session.
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | list messages (index, time, role, preview) without changing anything |
+| `--message <n>` | keep messages 1..=n and drop later ones; `0` drops every message |
+| `--no-files` | revert the conversation only and leave workspace files untouched |
+| `--session <id>` | target a specific session (defaults to the most recent) |
+
+Without `--message` the command only lists the messages, the same as `--list`;
+`--list` takes precedence when both flags are given.
+
+```sh
+tipple revert --list
+tipple revert --message 4
+tipple revert --message 0 --session 1a2cd91e9c3f34405
+tipple revert --message 4 --no-files
+```
+
+`tipple rewind` does the same thing at user-turn granularity.
+
 ## `tipple policy check`
 
 Dry-run the `[[policy.rules]]` allow/deny globs from `[policy]` for one action
