@@ -788,7 +788,13 @@ impl Server {
             self.gate.resolve(&message);
             self.review_gate.resolve(&message);
             self.second_opinion_gate.resolve(&message);
+            return;
         }
+        self.send_value(json!({
+            "jsonrpc": "2.0",
+            "id": id.unwrap_or(Value::Null),
+            "error": {"code": -32600, "message": "invalid request"}
+        }));
     }
 
     async fn handle_request(&mut self, method: &str, params: Value) -> RequestOutcome {
@@ -3006,6 +3012,26 @@ mod tests {
             },
             task,
         )
+    }
+
+    #[tokio::test]
+    async fn malformed_json_rpc_requests_get_an_invalid_request_error() {
+        let dir = temp_dir("invalid-request");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.send(&json!([1, 2])).await;
+        let response = client.read().await;
+        assert_eq!(response["id"], Value::Null, "{response}");
+        assert_eq!(response["error"]["code"], -32600, "{response}");
+        client.send(&json!({"jsonrpc": "2.0", "id": 7})).await;
+        let response = client.read().await;
+        assert_eq!(response["id"], 7, "{response}");
+        assert_eq!(response["error"]["code"], -32600, "{response}");
+        let initialized = client.request(8, "initialize", json!({})).await;
+        assert!(initialized["result"].is_object(), "{initialized}");
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
