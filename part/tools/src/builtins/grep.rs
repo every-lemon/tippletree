@@ -12,6 +12,12 @@ use tipple_config::Permission;
 use tipple_sandbox::PathMode;
 
 const MAX_MATCHES: usize = 500;
+const BINARY_SNIFF_BYTES: usize = 8000;
+
+fn binary_file(bytes: &[u8]) -> bool {
+    let sniff = &bytes[..bytes.len().min(BINARY_SNIFF_BYTES)];
+    sniff.contains(&0) || std::str::from_utf8(bytes).is_err()
+}
 
 pub struct GrepTool;
 
@@ -22,7 +28,7 @@ impl Tool for GrepTool {
     }
 
     fn description(&self) -> &str {
-        "Search files for a regular expression and return matching lines"
+        "Search files for a regular expression and return matching lines; binary files are reported as matching instead of dumping their bytes"
     }
 
     fn input_schema(&self) -> Value {
@@ -105,10 +111,20 @@ impl Tool for GrepTool {
                     continue;
                 }
             }
-            let content = match fs::read_to_string(&full_path) {
-                Ok(content) => content,
+            let bytes = match fs::read(&full_path) {
+                Ok(bytes) => bytes,
                 Err(_) => continue,
             };
+            if binary_file(&bytes) {
+                if regex.is_match(&String::from_utf8_lossy(&bytes)) {
+                    matches.push(format!("{display_path}: binary file matches"));
+                    if matches.len() >= MAX_MATCHES {
+                        break;
+                    }
+                }
+                continue;
+            }
+            let content = String::from_utf8_lossy(&bytes).into_owned();
             ctx.record_content(&full_path, &content);
             for (line_number, line) in content.lines().enumerate() {
                 if regex.is_match(line) {
@@ -212,6 +228,58 @@ mod tests {
             .await
             .unwrap();
         assert!(skipped.content.is_empty(), "{}", skipped.content);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reports_binary_files_without_dumping_their_bytes() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-grep-binary-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut with_nul = b"prefix needle suffix".to_vec();
+        with_nul.extend_from_slice(&[0, 0xff, 0xfe, b'\n']);
+        fs::write(dir.join("blob.dat"), &with_nul).unwrap();
+        fs::write(dir.join("encoded.dat"), b"needle \xff\xfe tail\n").unwrap();
+        fs::write(dir.join("notes.txt"), "first\nneedle line\n").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let output = GrepTool
+            .execute(json!({"pattern": "needle"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert!(
+            output.content.contains("notes.txt:2:needle line"),
+            "{}",
+            output.content
+        );
+        assert!(
+            output.content.contains("blob.dat: binary file matches"),
+            "{}",
+            output.content
+        );
+        assert!(
+            output.content.contains("encoded.dat: binary file matches"),
+            "{}",
+            output.content
+        );
+        assert!(
+            !output.content.contains("needle suffix"),
+            "{}",
+            output.content
+        );
+        assert!(!output.content.contains('\0'), "{}", output.content);
+        let miss = GrepTool
+            .execute(json!({"pattern": "absent-token"}), &ctx)
+            .await
+            .unwrap();
+        assert!(miss.content.is_empty(), "{}", miss.content);
         let _ = fs::remove_dir_all(&dir);
     }
 }

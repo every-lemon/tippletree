@@ -724,13 +724,13 @@ mod tests {
             changelog,
             Some("v0.0.1"),
             "v0.1.0",
-            Some("https://github.com/every-lemon/tippletree"),
+            Some("https://github.com/TippleTree/tippleagent"),
         );
         assert!(notes.starts_with(
             "## TippleTree 0.1.0 (2027-01-01)\n\n### Added\n\n- Changelog generation (#150)\n"
         ));
         assert!(notes.contains(
-            "**Full changelog**: https://github.com/every-lemon/tippletree/compare/v0.0.1...v0.1.0"
+            "**Full changelog**: https://github.com/TippleTree/tippleagent/compare/v0.0.1...v0.1.0"
         ));
         let plain = render_release_notes(
             "0.1.0",
@@ -763,7 +763,7 @@ mod tests {
             bump: Some(VersionBump::Minor),
             date: Some("2027-01-01".into()),
             from: Some("v0.0.1".into()),
-            repo_url: Some("https://github.com/every-lemon/tippletree".into()),
+            repo_url: Some("https://github.com/TippleTree/tippleagent".into()),
             ..ReleaseOptions::default()
         };
         let plan = plan_release(&dir, &options).unwrap();

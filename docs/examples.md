@@ -67,6 +67,12 @@ for where each folder is loaded from.
   probe the unauthenticated `/healthz` endpoint, and call the `/api/*` routes
   with the cookie, bearer token, or header. See
   [dashboard.md](dashboard.md) for the data model and team roles.
+- [examples/multi-repo.md](../examples/multi-repo.md) — a walkthrough for
+  multi-repository orchestration: define a workspace in
+  `.tippletree/repos.toml`, run one prompt across the repositories with
+  `tipple multi`, and review the outcomes in the combined
+  `tipple dashboard` report. See [commands.md](commands.md#tipple-multi) for
+  every flag.
 
 ## Global config
 

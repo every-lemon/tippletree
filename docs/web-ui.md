@@ -80,10 +80,10 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
 | `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
-| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}` |
+| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}`; a missing `id` returns `400` |
 | `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
 | `GET /api/approval?id=<id>` | required | Read one forwarded approval (`approvalId`, `tool`, `input`, `status`, `decision`, `url`) |
-| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}` |
+| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}`; unknown decisions return `400`, already-answered approvals `409` |
 | `GET /api/approvals` | required | List pending forwarded approvals |
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
 | `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
@@ -101,12 +101,15 @@ Tokens are accepted from `Authorization: Bearer <token>`,
 output, tool output, paths, and diffs are written with DOM text nodes; the
 client never injects model output through `innerHTML`.
 
-When the server is bound to a loopback address, a request must arrive with a
-loopback `Host` for the server's port (`127.0.0.1`, `localhost`, or `[::1]`)
-and, if it carries an `Origin` header, that origin must be the same loopback
-origin; anything else is refused with `403` `host not allowed` or
-`origin not allowed`, so a page served from another site cannot drive the API
-even though it can reach the local port.
+Every request must arrive with a `Host` for the address it connected to: on a
+loopback connection a loopback name for the server's port (`127.0.0.1`,
+`localhost`, or `[::1]`), and on any other connection the literal
+`<ip>:<port>` it was accepted on. If it carries an `Origin` header, that origin
+must be the same origin as the connection (the matching loopback origin, or
+`http://<ip>:<port>` for a non-loopback connection). Anything else is refused
+with `403` `host not allowed` or `origin not allowed`, so a page served from
+another site cannot drive the API even though it can reach the port, and no
+route answers with `Access-Control-Allow-Origin`.
 
 ### Headless tasks
 
@@ -130,8 +133,10 @@ finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
 `GET /tasks/<id>/events`, which filters the shared event stream to the task's
 session and replays missed events. Without `Last-Event-ID` the task stream
 replays its full history from the start, so connecting after completion still
-returns every event; the stream closes once the task reaches `completed`,
-`failed`, or `canceled`. `GET /api/status`
+returns every event. The stream closes once the task reaches `completed`,
+`failed`, or `canceled` (promptly after `DELETE` on a running task); if no
+terminal app-server event was seen, it emits a final `task/complete` event with
+the task id, status, and error before closing. `GET /api/status`
 reports `tasks` counts by state. The server binds to `127.0.0.1` by default and
 every `/tasks` route requires a bearer token, so exposing it beyond localhost
 follows the same rules as the UI.
@@ -139,7 +144,9 @@ follows the same rules as the UI.
 On `Ctrl-C` (or when the `WebHandle` shuts down), the server stops accepting
 connections and cancels all headless work: queued tasks are marked `canceled`,
 a running task receives `session/cancel`, and shutdown waits briefly for the
-turn to stop before forcing any remaining running task to `canceled`.
+turn to stop before forcing any remaining running task to `canceled`. While
+shutdown is in progress, `POST /tasks` is rejected with `503` ("server is
+shutting down") instead of accepting work that would be dropped.
 
 Pending tasks are journaled to `<state dir>/headless-tasks.json` while `queued`
 or `running`; the journal is rewritten only on task state transitions (enqueue,

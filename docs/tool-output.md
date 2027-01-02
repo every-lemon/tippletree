@@ -82,6 +82,9 @@ tail_lines = 20
   `read` cap at 100,000 characters). Tool output compression sits after those
   caps and catches everything that still reaches the loop oversized: MCP
   results, custom tools, diagnostics appended to edits, and combined outputs.
+- `read` also clips each line at 2,000 characters on a character boundary and
+  marks it `… [line truncated: <n> chars]`, so a single minified line cannot
+  fill the whole result.
 - Set `compress = false` to return results verbatim; the `tool_output` tool
   then only lists and reads whatever earlier runs stored.
 - Stored outputs are plain text files under the state directory; deleting the
