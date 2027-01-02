@@ -2534,7 +2534,9 @@ extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
-binary fails verification the previous binary is restored. Because
+binary fails verification, or the apply process exits non-zero (a signal or a
+panic included), `tipple update` restores the backup it finds beside the
+binary and reports `previous binary restored`. Because
 `--apply-update` runs the installed binary itself, a replace the operating
 system refuses (Windows locks the running `.exe`) is retried by moving the
 running binary to `tipple.old` beside the target first, clearing any leftover
@@ -2726,7 +2728,7 @@ List and run tree-sitter migration recipes that rewrite AST nodes instead of
 raw text. `tipple codemod run` prints a unified diff per changed file by
 default and only writes files when `--apply` is passed. Built-in recipes are
 `rename-identifier` (Rust, Python, TypeScript, Go), `rename-macro` (Rust
-macro invocations), and `rename-method` (method calls in all four languages).
+macro invocations), and `rename-method` (methods and their call sites in all four languages).
 Overlapping targets or unknown placeholders fail without writing anything.
 
 ```sh

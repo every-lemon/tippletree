@@ -128,6 +128,9 @@ impl ShellAllowlist {
         if tokens.is_empty() {
             return None;
         }
+        if tokens.iter().any(|token| has_parent_component(token)) {
+            return None;
+        }
         let joined = tokens.join(" ");
         for entry in &self.entries {
             if contains_glob(entry) {
@@ -154,6 +157,10 @@ impl ShellAllowlist {
         }
         None
     }
+}
+
+fn is_shell_boundary(ch: char) -> bool {
+    matches!(ch, ';' | '|' | '&' | ')' | '(' | '`' | '\n')
 }
 
 fn contains_glob(entry: &str) -> bool {
@@ -189,7 +196,7 @@ fn unwrap_wrapper(tokens: &[String]) -> Wrapper {
     }
     if !matches!(
         program,
-        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "time" | "command" | "exec"
+        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "time" | "command" | "exec" | "busybox"
     ) {
         return Wrapper::NotWrapper;
     }
@@ -283,6 +290,9 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                 if character == '`' || (character == '$' && chars.peek() == Some(&'(')) {
                     return Err("command substitution requires approval".to_string());
                 }
+                if character == '$' {
+                    return Err("variable expansion requires approval".to_string());
+                }
                 current.push(character);
                 continue;
             }
@@ -298,8 +308,11 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                 current.push(character);
             }
             '`' => return Err("backtick command substitution requires approval".to_string()),
-            '$' if chars.peek() == Some(&'(') => {
-                return Err("command substitution requires approval".to_string())
+            '$' => {
+                if chars.peek() == Some(&'(') {
+                    return Err("command substitution requires approval".to_string());
+                }
+                return Err("variable expansion requires approval".to_string());
             }
             '(' | ')' => return Err("subshell syntax requires approval".to_string()),
             '>' | '<' => {
@@ -308,16 +321,62 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                     let mut duplicate = String::new();
                     duplicate.push('&');
                     chars.next();
+                    let mut target = String::new();
                     while let Some(peek) = chars.peek().copied() {
                         if peek.is_ascii_digit() || peek == '-' {
-                            duplicate.push(peek);
+                            target.push(peek);
                             chars.next();
                         } else {
                             break;
                         }
                     }
+                    if target.is_empty() {
+                        let mut look = chars.clone();
+                        while let Some(peek) = look.peek().copied() {
+                            if peek.is_whitespace() {
+                                look.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        while let Some(peek) = look.peek().copied() {
+                            if peek.is_ascii_digit() || peek == '-' {
+                                target.push(peek);
+                                look.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        let boundary = look
+                            .peek()
+                            .copied()
+                            .map(|ch| ch.is_whitespace() || is_shell_boundary(ch))
+                            .unwrap_or(true);
+                        if target.is_empty() || !boundary {
+                            return Err("file redirection requires approval".to_string());
+                        }
+                        while let Some(peek) = chars.peek().copied() {
+                            if peek.is_whitespace() {
+                                chars.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        for _ in 0..target.chars().count() {
+                            chars.next();
+                        }
+                    }
+                    let boundary = chars
+                        .peek()
+                        .copied()
+                        .map(|ch| ch.is_whitespace() || is_shell_boundary(ch))
+                        .unwrap_or(true);
+                    if !boundary {
+                        return Err("file redirection requires approval".to_string());
+                    }
                     current.push(character);
                     current.push_str(&duplicate);
+                    current.push_str(&target);
                     continue;
                 }
                 return Err("file redirection requires approval".to_string());
@@ -372,6 +431,12 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
         segments.push(segment);
     }
     Ok(segments)
+}
+
+fn has_parent_component(token: &str) -> bool {
+    token
+        .split(['/', '\\'])
+        .any(|component| component.trim() == "..")
 }
 
 fn tokenize(segment: &str) -> Option<Vec<String>> {
@@ -448,6 +513,33 @@ mod tests {
 
     fn decision(allowlist: &ShellAllowlist, command: &str) -> Option<PolicyDecision> {
         allowlist.evaluate(command).decision
+    }
+
+    #[test]
+    fn prefix_entries_ask_when_an_argument_traverses_parents() {
+        let list = allowlist(&["cat logs", "cargo *"]);
+        assert_eq!(
+            decision(&list, "cat logs/../../etc/passwd"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cat logs/../secrets"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "cat .. "), Some(PolicyDecision::Ask));
+        assert_eq!(
+            decision(&list, "cargo test ../other"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "cat logs"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "cat logs extra"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo build a..b"),
+            Some(PolicyDecision::Allow)
+        );
     }
 
     #[test]
@@ -636,6 +728,35 @@ mod tests {
     }
 
     #[test]
+    fn variable_expansion_and_busybox_ask() {
+        let list = allowlist(&["cargo test", "echo", "busybox", "cat logs"]);
+        for command in [
+            "cargo test $HOME",
+            "cargo test ${HOME}",
+            "cargo test --target $TARGET",
+            "echo $PATH",
+            "echo \"$PATH\"",
+            "cat logs/$FILE",
+            "busybox rm -rf /",
+            "busybox sh -c 'rm -rf /'",
+        ] {
+            assert_eq!(
+                decision(&list, command),
+                Some(PolicyDecision::Ask),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            decision(&list, "echo 'literal $PATH'"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test --all"),
+            Some(PolicyDecision::Allow)
+        );
+    }
+
+    #[test]
     fn quoted_arguments_and_redirections_stay_intact() {
         let list = allowlist(&["cargo test", "echo"]);
         assert_eq!(
@@ -709,6 +830,26 @@ mod tests {
             Some(PolicyDecision::Ask)
         );
         assert_eq!(decision(&list, "echo hi 2>&1"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "cargo test >&out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >& out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>&1 out.txt"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>& 1"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >&1x"),
+            Some(PolicyDecision::Ask)
+        );
         assert_eq!(
             decision(&list, "echo \"a > b\""),
             Some(PolicyDecision::Allow)

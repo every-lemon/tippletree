@@ -65,7 +65,11 @@ names the missing parameters.
 
 - Run one from the tool with `request: "get_user"` plus `params: {"id": "42"}`
   in place of the request fields, or from the CLI with
-  `tipple http run get_user --param id=42`.
+  `tipple http run get_user --param id=42`. Fields given alongside `request`
+  (`headers`, `query`, `timeout_secs`, `follow_redirects`, `max_body_bytes`,
+  `body`/`json`/`form`, `auth`) override the saved request instead of being
+  dropped, and a run-time header replaces a saved header with the same name in
+  any casing.
 - `tipple http list` prints each saved request's name, method, URL, and
   description; `tipple http show get_user` prints its full definition with
   sensitive header values and auth secrets shown only as their reference.
