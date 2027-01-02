@@ -1774,6 +1774,18 @@ Read the tool-call audit log
 | `--verify` | Check the hash chain and report broken records |  |
 | `--export <EXPORT>` | Write the chained log as JSONL to a file, or - for stdout |  |
 
+### `tipple audit-log search`
+
+Search audit entries by tool and time
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--tail <TAIL>` | Maximum entries to show | `20` |
+| `--json` | Emit matching entries as JSON |  |
+| `--tool <TOOL>` | Only show entries for one tool |  |
+| `--since <SINCE>` | Only show entries at or after this time (unix seconds, unix milliseconds, or a span like 30m, 2h, 7d) |  |
+| `--until <UNTIL>` | Only show entries at or before this time (unix seconds, unix milliseconds, or a span like 30m, 2h, 7d) |  |
+
 ## `tipple watch`
 
 Re-run a failing command and auto-fix until it passes

@@ -2681,7 +2681,15 @@ tipple audit-log
 tipple audit-log --tail 100
 tipple audit-log --tool shell
 tipple audit-log --json
+tipple audit-log search --tool shell --since 2h --json
+tipple audit-log search --since 1700000000 --until 1700003600
 ```
+
+`tipple audit-log search` filters the same chained log by `--tool`, `--since`
+and `--until` (a unix timestamp in seconds or milliseconds, or a span such as
+`30m`, `2h`, or `7d` counted back from now) and prints the matching entries
+oldest first, or as `{path, intact, problems, filters, matches, entries}` JSON
+with `--json`.
 
 ## `tipple watch`
 
