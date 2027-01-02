@@ -24,7 +24,7 @@ impl tipple_safeguard::Confirmer for CliConfirmer {
         let mut err = std::io::stderr();
         let _ = writeln!(
             err,
-            "TippleTree Safeguard requires confirmation: rule `{}` ({}) matched for {scope}",
+            "Tipple Safeguard requires confirmation: rule `{}` ({}) matched for {scope}",
             finding.rule,
             finding.category.label()
         );
