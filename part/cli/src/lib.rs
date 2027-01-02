@@ -1382,6 +1382,21 @@ pub enum PluginsAction {
         #[arg(long, help = "Print the matching entries as JSON")]
         json: bool,
     },
+    #[command(about = "Verify marketplace index signatures")]
+    Verify {
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(
+            long,
+            help = "Ed25519 public key in hex (overrides [marketplace] public_key)"
+        )]
+        public_key: Option<String>,
+        #[arg(long, help = "Print the verification result as JSON")]
+        json: bool,
+    },
     #[command(about = "Update installed plugins from the marketplace index")]
     Update {
         #[arg(help = "Installed plugin to update (all installed plugins when omitted)")]

@@ -415,6 +415,7 @@ mod tests {
             source: source.to_string(),
             sha256: sha256.to_string(),
             tags: vec!["rust".to_string()],
+            signature: None,
         }
     }
 
@@ -564,6 +565,7 @@ mod tests {
             version: 1,
             updated: "2027-01-02".to_string(),
             plugins: vec![entry],
+            signature: None,
         };
 
         let same = update_plugin(&config_dir, &index_with(first.clone()), "rust-review").await;
@@ -588,6 +590,7 @@ mod tests {
                 version: 1,
                 updated: String::new(),
                 plugins: vec![sample_entry("other", "1.0.0", "x", &hash)],
+                signature: None,
             },
             "rust-review",
         )
