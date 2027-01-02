@@ -629,11 +629,10 @@ impl Tool for NotebookTool {
                 if write_back {
                     let rendered = serde_json::to_string_pretty(&notebook)
                         .map_err(|err| ToolError::Io(err.to_string()))?;
-                    tipple_sandbox::write_file_no_follow(
-                        &full_path,
-                        format!("{rendered}\n").as_bytes(),
-                    )
-                    .map_err(|err| ToolError::Io(err.to_string()))?;
+                    let written = format!("{rendered}\n");
+                    tipple_sandbox::write_file_no_follow(&full_path, written.as_bytes())
+                        .map_err(|err| ToolError::Io(err.to_string()))?;
+                    ctx.record_content(&full_path, &written);
                     content.push_str(&format!(
                         "\nwrote {} executed cell(s) back to notebook\n",
                         runs.len()
@@ -730,6 +729,35 @@ mod tests {
         assert!(!selected.is_error);
         assert!(selected.content.contains("[1] code"));
         assert!(!selected.content.contains("[0] markdown"));
+    }
+
+    #[tokio::test]
+    async fn execution_records_written_content_for_later_edits() {
+        let root = temp_dir("fresh");
+        let mut notebook = sample_notebook();
+        notebook["cells"][1]["source"] = json!(["print('fresh')"]);
+        let path = root.join("run.ipynb");
+        std::fs::write(&path, serde_json::to_string(&notebook).unwrap()).unwrap();
+        let ctx = ToolContext::new(&root);
+        let read = crate::builtins::read::ReadTool;
+        read.execute(json!({"path": "run.ipynb"}), &ctx)
+            .await
+            .unwrap();
+        let executed = NotebookTool
+            .execute(json!({"path": "run.ipynb", "action": "execute"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!executed.is_error, "{}", executed.content);
+        let edit = crate::builtins::edit::EditTool;
+        let edited = edit
+            .execute(
+                json!({"path": "run.ipynb", "old_string": "# Demo", "new_string": "# Renamed"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!edited.is_error, "{}", edited.content);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
