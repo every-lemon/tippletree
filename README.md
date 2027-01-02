@@ -1,13 +1,13 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/tippletree-mono.svg">
-    <img src="assets/brand/tippletree-logo.svg" alt="Tipple" width="420">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/tipple-mono.svg">
+    <img src="assets/brand/tipple-logo.svg" alt="Tipple" width="420">
   </picture>
 </p>
 
-# Tipple
+# TippleTree
 
-Tipple is a single-binary coding agent for the terminal, written in pure
+TippleTree is a single-binary coding agent for the terminal, written in pure
 Rust for Linux, macOS, and Windows. One binary — `tipple`, also installed as
 `tt` —
 carries the provider layer, agent loop, tool registry, session store,
@@ -16,7 +16,7 @@ configuration, interactive TUI, one-shot CLI, and in-place self-updater.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/tipplelabs/tippleagent/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/TippleTree/tippleagent/main/scripts/install.sh | sh
 ```
 
 The installer picks the release archive for the machine it runs on, verifies
@@ -173,9 +173,9 @@ writes `config.toml` for you.
 
 ### Screenshots
 
-![Tipple welcome screen](docs/screenshots/welcome.png)
+![TippleTree welcome screen](docs/screenshots/welcome.png)
 
-![Tipple transcript with a tool call, composer, and slash command palette](docs/screenshots/transcript.png)
+![TippleTree transcript with a tool call, composer, and slash command palette](docs/screenshots/transcript.png)
 
 The captures are golden renders of the TUI through the offscreen test backend in
 `part/tui/tests/snapshot_render.rs`; refresh them with
@@ -239,7 +239,7 @@ The captures are golden renders of the TUI through the offscreen test backend in
   teammates keep their conversation between calls — and `team_parallel`;
   `tipple run --team <name>` and `tipple team list|show`; see
   [docs/teams.md](docs/teams.md).
-- Default Tipple brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
+- Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
 - Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
@@ -498,7 +498,7 @@ The captures are golden renders of the TUI through the offscreen test backend in
 
 ### Offline demo mode
 
-Set `TIPPLETREE_DEMO=1` (or pass `--demo`) to run Tipple with an
+Set `TIPPLETREE_DEMO=1` (or pass `--demo`) to run TippleTree with an
 in-process scripted provider: no API key and no network are needed. Both
 `tipple --demo` and `tipple run --demo "prompt"` stream a reasoning block,
 a couple of tool calls (writing and reading `tipple-demo.md`), and a
@@ -606,7 +606,7 @@ command reference, and the generated reference pages in sync.
 
 ## Safeguard
 
-Tipple ships with **Safeguard**, a built-in safety layer that blocks
+TippleTree ships with **Safeguard**, a built-in safety layer that blocks
 offensive security work — hacking, password/hash cracking, credential
 stuffing or theft, malware, exploit delivery, third-party scanning, and DDoS
 tooling — at both the user prompt and every tool call. Blocks name the
@@ -637,7 +637,7 @@ TUI/chat/serve sessions hot-reload config edits.
 Config lives at `~/.config/tippletree/config.toml` (or
 `$XDG_CONFIG_HOME/tippletree/config.toml`), with state under
 `~/.local/state/tippletree/`. If a `tippletree-data/` folder sits beside the
-binary, Tipple runs in portable mode and keeps config and state inside
+binary, TippleTree runs in portable mode and keeps config and state inside
 it.
 
 ```toml
@@ -686,6 +686,6 @@ cargo test
 
 ## License
 
-Tipple is licensed under the MIT License — see [LICENSE](LICENSE).
+TippleTree is licensed under the MIT License — see [LICENSE](LICENSE).
 Vendored upstream reference sources and their licenses are recorded in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
