@@ -39,15 +39,6 @@ fn text_of(content: &[Content]) -> String {
     parts.join("\n")
 }
 
-fn image_data_url(image: &tipple_provider::image::ImageContent) -> Option<String> {
-    match &image.source {
-        tipple_provider::image::ImageSource::Base64 { data } => {
-            Some(format!("data:{};base64,{data}", image.media_type))
-        }
-        tipple_provider::image::ImageSource::Path { .. } => None,
-    }
-}
-
 fn openai_messages(state: &SessionState) -> Vec<Value> {
     let mut out = Vec::new();
     for message in &state.messages {
@@ -68,12 +59,22 @@ fn openai_messages(state: &SessionState) -> Vec<Value> {
                                 parts.push(json!({"type": "text", "text": text}));
                             }
                         }
-                        Content::Image(image) => {
-                            if let Some(url) = image_data_url(image) {
+                        Content::Image(image) => match &image.source {
+                            tipple_provider::image::ImageSource::Base64 { data } => {
                                 non_text = true;
-                                parts.push(json!({"type": "image_url", "image_url": {"url": url}}));
+                                parts.push(json!({
+                                    "type": "image_url",
+                                    "image_url": {
+                                        "url": format!("data:{};base64,{data}", image.media_type)
+                                    }
+                                }));
                             }
-                        }
+                            tipple_provider::image::ImageSource::Path { path } => {
+                                parts.push(
+                                    json!({"type": "text", "text": format!("[image: {path}]")}),
+                                );
+                            }
+                        },
                         _ => {}
                     }
                 }
@@ -814,6 +815,35 @@ mod tests {
         assert_eq!(messages[2]["content"][0]["tool_use_id"], "call_1");
         assert_eq!(messages[3]["role"], "assistant");
         assert_eq!(messages[3]["content"][0]["text"], "Two files.");
+    }
+
+    #[test]
+    fn openai_export_keeps_path_image_attachments() {
+        let dir = TempDir::new("openai-image-path");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "gpt-5").unwrap();
+        session
+            .append_message(&Message::new(
+                Role::User,
+                vec![Content::Image(tipple_provider::image::ImageContent {
+                    media_type: "image/png".to_string(),
+                    source: tipple_provider::image::ImageSource::Path {
+                        path: "/tmp/shot.png".to_string(),
+                    },
+                    hash: None,
+                    size_bytes: None,
+                })],
+            ))
+            .unwrap();
+        let exported = store.export_openai(session.id()).unwrap();
+        let value: Value = serde_json::from_str(&exported).unwrap();
+        let messages = value["messages"].as_array().unwrap();
+        assert_eq!(
+            messages.len(),
+            1,
+            "a message with only a path image must not be dropped"
+        );
+        assert_eq!(messages[0]["content"], "[image: /tmp/shot.png]");
     }
 
     #[test]
