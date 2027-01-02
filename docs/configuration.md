@@ -81,8 +81,9 @@ path (`error: general.theme: ...`), warnings do not fail the command, and any
 error makes it exit non-zero.
 
 `tipple config show` prints the effective configuration as TOML with secrets
-replaced by `<redacted>`: provider API keys, the web search API key, MCP
-bearer tokens, and MCP server env/header values.
+replaced by `<redacted>`: provider API keys, the web search API key, issue
+tracker tokens, the sync hub token, MCP bearer tokens, and MCP server
+env/header values.
 
 `tipple config set <key> <value>` edits common scalar values in place and
 validates the value before saving:
