@@ -610,6 +610,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.
 - Session picker rows truncate long session titles and metadata with an ellipsis inside the overlay border instead of overflowing or clipping.
 - Up/Down composer cursor movement across multi-line input now targets display columns, so wide glyphs land on the matching visual column.
 - Composer history recall preserves and restores the in-progress draft when navigating back past the newest history entry.
