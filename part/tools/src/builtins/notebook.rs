@@ -239,8 +239,8 @@ fn read_notebook(full_path: &Path) -> Result<Value, ToolError> {
             "notebook exceeds {MAX_NOTEBOOK_BYTES} bytes"
         )));
     }
-    let content =
-        std::fs::read_to_string(full_path).map_err(|err| ToolError::Io(err.to_string()))?;
+    let content = tipple_sandbox::read_to_string_no_follow(full_path)
+        .map_err(|err| ToolError::Io(err.to_string()))?;
     let notebook: Value = serde_json::from_str(&content)
         .map_err(|err| ToolError::InvalidArgs(format!("invalid notebook JSON: {err}")))?;
     let cells = notebook
@@ -672,6 +672,36 @@ impl Tool for NotebookTool {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(unix)]
+    #[test]
+    fn read_notebook_refuses_a_symlink() {
+        let dir = temp_dir_link();
+        let target = dir.join("target.ipynb");
+        std::fs::write(&target, sample_notebook().to_string()).unwrap();
+        let link = dir.join("link.ipynb");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = read_notebook(&link).unwrap_err();
+        assert!(
+            matches!(err, ToolError::Io(message) if message.contains("Too many levels of symbolic links")),
+            "{err:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_dir_link() -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-notebook-link-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now()
