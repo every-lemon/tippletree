@@ -186,7 +186,7 @@ fn tui_in_pty_streams_demo_reply_and_restores_terminal() {
     };
 
     assert!(
-        wait_for(&captured, "TippleTree", 10_000),
+        wait_for(&captured, "Tipple", 10_000),
         "startup never rendered; output tail: {}",
         tail(&captured_text(&captured), 500)
     );
@@ -298,7 +298,7 @@ fn tui_explain_command_sends_fenced_prompt() {
         let _ = writer.flush();
     };
     assert!(
-        wait_for(&captured, "TippleTree", 10_000),
+        wait_for(&captured, "Tipple", 10_000),
         "startup never rendered; output tail: {}",
         tail(&captured_text(&captured), 500)
     );
