@@ -475,7 +475,7 @@ mod tests {
     async fn rejects_dimension_mismatch_and_bad_threshold() {
         let dir = temp_dir("mismatch");
         write_to_dir(&dir, "a.png", &RED, 2, 2);
-        write_to_dir(&dir, "b.png", &RED, 1, 1);
+        write_to_dir(&dir, "b.png", &RED[..4], 1, 1);
         let ctx = ToolContext::new(&dir);
         let mismatch = ScreenshotCompareTool
             .execute(json!({"baseline": "a.png", "current": "b.png"}), &ctx)
