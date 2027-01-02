@@ -238,6 +238,9 @@ same order: the strongest layer that sets them wins, and your own `config.toml`
 wins over both when you actually set the value there (a non-default preset, an
 enabled allowlist mode, or a non-empty `shell_allowlist`). A `[policy]` table
 that leaves them at their defaults never overrides the org or project layer.
+The list-valued `shell_allowlist` follows the same rule: a stronger layer
+replaces the weaker list as a whole rather than appending to it, and a layer
+that omits the setting leaves the weaker value in place.
 Within the merged set the evaluation order is unchanged: `deny` over `ask` over
 `allow`.
 
