@@ -1681,6 +1681,7 @@ impl AgentLoop {
                     break 'turns;
                 }
 
+                compaction_blocked = false;
                 total_usage.input_tokens += turn_usage.input_tokens;
                 total_usage.output_tokens += turn_usage.output_tokens;
                 total_usage.cache_creation_input_tokens += turn_usage.cache_creation_input_tokens;
@@ -3951,6 +3952,53 @@ mod tests {
         assert!(!events
             .iter()
             .any(|event| matches!(event, AgentEvent::Compacted { .. })));
+    }
+
+    #[tokio::test]
+    async fn compaction_retries_after_transient_summary_failure() {
+        let old_user = format!("old context {}", "q".repeat(2000));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                vec![Ok(StreamEvent::Error {
+                    message: "summary boom".to_string(),
+                    retryable: true,
+                })],
+                tool_events("call_1", "echo", json!({"text": "work"})),
+                text_events("RETRIED SUMMARY"),
+                text_events("final answer"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let config = LoopConfig::new("custom-model")
+            .with_context_window(200)
+            .with_compaction_threshold(0.5)
+            .with_keep_recent_turns(1);
+        let agent = AgentLoop::new(provider.clone(), registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(
+            vec![
+                Message::user(old_user),
+                Message::assistant("past reply"),
+                Message::user("recent question"),
+            ],
+            cancel,
+        );
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert!(events.iter().any(
+            |event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)
+        ));
+        assert!(outcome
+            .messages
+            .iter()
+            .any(|message| message.text().contains("RETRIED SUMMARY")));
+        assert!(provider.requests()[2]
+            .system
+            .as_deref()
+            .unwrap_or_default()
+            .contains("summarize"));
     }
 
     #[tokio::test]
