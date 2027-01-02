@@ -1188,6 +1188,16 @@ Explain which policy rule or allowlist entry matches a shell command, or that it
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
+### `tipple policy simulate`
+
+Simulate a shell command and show whether it is allowed and by which rule or allowlist entry
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Shell command line to simulate |  |
+| `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
 ### `tipple policy layers`
 
 Show the org, project, and user policy layers and the merged rule set
