@@ -45,8 +45,6 @@ is_musl() {
   ls /lib/ld-musl-*.so.1 >/dev/null 2>&1
 }
 
-ARCHIVE="${TIPPLETREE_ARCHIVE:-$(detect_archive)}"
-
 usage() {
   cat <<'EOF'
 Install Tipple from GitHub releases.
@@ -96,6 +94,8 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+ARCHIVE="${TIPPLETREE_ARCHIVE:-$(detect_archive)}"
 
 if [ "$PREFIX" != "/" ]; then
   PREFIX="${PREFIX%/}"
