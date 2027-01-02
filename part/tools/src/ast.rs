@@ -307,7 +307,9 @@ pub fn replace_capture(
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
     let tree = parse(&source, language, path)?;
-    ensure_parses(&tree, &source, path)?;
+    if write {
+        ensure_parses(&tree, &source, path)?;
+    }
     let grammar = language.grammar(path);
     let query =
         Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
@@ -423,7 +425,9 @@ pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Resu
     let source =
         fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     let tree = parse(&source, language, path)?;
-    ensure_parses(&tree, &source, path)?;
+    if write {
+        ensure_parses(&tree, &source, path)?;
+    }
     let grammar = language.grammar(path);
     let query =
         Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
@@ -588,7 +592,7 @@ mod tests {
     #[test]
     fn rename_refuses_to_write_through_a_symlink() {
         use std::os::unix::fs::symlink;
-        let dir = temp_dir("ast-symlink");
+        let dir = temp_dir("ast-symlink-write");
         let outside = dir.join("outside.rs");
         fs::write(&outside, "fn alpha() {}\n").unwrap();
         let link = dir.join("link.rs");
