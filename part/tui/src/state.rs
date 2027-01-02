@@ -667,6 +667,8 @@ pub struct SessionTab {
     pub bookmarks: Vec<usize>,
     pub bookmark_cursor: usize,
     pub second_opinion: Option<SecondOpinionPrompt>,
+    pub touched_files: Vec<String>,
+    pub touched_selected: usize,
 }
 
 fn tab_label_text(text: &str, max: usize) -> String {
@@ -703,6 +705,8 @@ impl SessionTab {
             bookmarks: Vec::new(),
             bookmark_cursor: 0,
             second_opinion: None,
+            touched_files: Vec::new(),
+            touched_selected: 0,
         }
     }
 
@@ -4217,6 +4221,8 @@ impl TuiState {
         tab.bookmarks = self.bookmarks.clone();
         tab.bookmark_cursor = self.bookmark_cursor;
         tab.second_opinion = self.second_opinion.clone();
+        tab.touched_files = self.touched_files.clone();
+        tab.touched_selected = self.touched_selected;
     }
 
     fn load_active_tab(&mut self, index: usize) {
@@ -4250,6 +4256,8 @@ impl TuiState {
         self.bookmarks = tab.bookmarks;
         self.bookmark_cursor = tab.bookmark_cursor;
         self.second_opinion = tab.second_opinion;
+        self.touched_files = tab.touched_files;
+        self.touched_selected = tab.touched_selected;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4288,6 +4296,8 @@ impl TuiState {
         self.bookmark_cursor = 0;
         self.review = None;
         self.second_opinion = None;
+        self.touched_files.clear();
+        self.touched_selected = 0;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4358,6 +4368,8 @@ impl TuiState {
             self.bookmark_cursor = 0;
             self.review = None;
             self.second_opinion = None;
+            self.touched_files.clear();
+            self.touched_selected = 0;
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
             return Vec::new();
@@ -11463,6 +11475,25 @@ mod tests {
             .iter()
             .any(|message| message.role == Role::System
                 && message.text().contains("file not found in workspace")));
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn touched_files_stay_with_their_tab_across_switches() {
+        let workspace = temp_workspace("touched-tabs");
+        let mut state = TuiState::new();
+        state.cwd = workspace.display().to_string();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Tool)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "write".to_string(),
+            summary: r#"{"path":"src/lib.rs","content":"x"}"#.to_string(),
+        }));
+        state.refresh_file_links();
+        assert_eq!(state.touched_files, vec!["src/lib.rs".to_string()]);
+        state.open_new_tab();
+        assert!(state.touched_files.is_empty());
+        state.switch_tab(0);
+        assert_eq!(state.touched_files, vec!["src/lib.rs".to_string()]);
         let _ = std::fs::remove_dir_all(&workspace);
     }
 
