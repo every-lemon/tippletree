@@ -181,6 +181,9 @@ fn image_overlay_rects(state: &TuiState, area: Rect) -> Option<(Rect, Rect)> {
 }
 
 fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
+    if state.error_card.is_some() {
+        return;
+    }
     let Some(info) = &state.info else {
         return;
     };
@@ -6520,6 +6523,23 @@ mod tests {
         }];
         let text = render(&mut state, 120, 30);
         assert_eq!(text.matches("tipple-demo.md").count(), 1);
+    }
+
+    #[test]
+    fn toast_does_not_cover_error_card() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.error_card = Some(crate::errors::classify_error(
+            "provider request failed: unauthorized",
+            Some("anthropic"),
+        ));
+        state.info = Some("copied 12 chars".to_string());
+        let text = render(&mut state, 100, 30);
+        assert!(!text.contains("copied 12 chars"), "{text}");
+        assert!(
+            text.contains("Authentication") || text.contains("auth"),
+            "{text}"
+        );
     }
 
     #[test]

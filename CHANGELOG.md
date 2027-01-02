@@ -5,9 +5,6 @@
 First release of TippleTree, a terminal coding agent.
 
 - Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
-<<<<<<< HEAD
-=======
->>>>>>> origin/main
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
 - A model-supplied `command` override passed to `lint`, `coverage`,
   `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
@@ -15,6 +12,10 @@ First release of TippleTree, a terminal coding agent.
   apply to it, so those tools can no longer run an arbitrary command past the
   approval gate.
 
+- Dashboard HTML escapes everything it renders from a report: a dependency
+  lockfile path or a coverage tool name containing `<`, `>` or `&` is written
+  as escaped text instead of markup, so a repository path can no longer inject
+  HTML into `tipple dashboard serve` or `tipple health --html`.
 The tool-call audit log is now hash-chained: each entry carries the previous
 entry's hash and its own SHA-256 over the entry fields, so a rewritten or
 deleted line is detected. `tipple audit-log` reports the first broken line and
@@ -635,6 +636,7 @@ approval gate.
 
 ### TUI
 
+- Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.
 - Session picker rows truncate long session titles and metadata with an ellipsis inside the overlay border instead of overflowing or clipping.
 - Up/Down composer cursor movement across multi-line input now targets display columns, so wide glyphs land on the matching visual column.
 - Composer history recall preserves and restores the in-progress draft when navigating back past the newest history entry.
