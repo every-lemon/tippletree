@@ -906,6 +906,11 @@ pub enum SessionsAction {
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
+    #[command(about = "List the folders sessions are filed under, with session counts")]
+    Folders {
+        #[arg(long, help = "Emit the folder counts as JSON")]
+        json: bool,
+    },
     #[command(about = "Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic")]
     Export {
         #[arg(help = "Session id")]
@@ -6429,6 +6434,53 @@ fn narrow_search_results(
     }
 }
 
+fn summarize_session_folders(
+    summaries: &[tipple_session::SessionSummary],
+) -> (Vec<(String, usize)>, usize) {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut unfiled = 0usize;
+    for summary in summaries {
+        match summary.folder.as_deref().map(str::trim) {
+            Some(folder) if !folder.is_empty() => {
+                *counts.entry(folder.to_string()).or_insert(0) += 1
+            }
+            _ => unfiled += 1,
+        }
+    }
+    let mut folders: Vec<(String, usize)> = counts.into_iter().collect();
+    folders.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    (folders, unfiled)
+}
+
+fn format_session_folders(folders: &[(String, usize)], unfiled: usize) -> String {
+    let plural = |count: usize| if count == 1 { "" } else { "s" };
+    if folders.is_empty() {
+        return format!(
+            "no session folders yet ({unfiled} unfiled session{}).\n",
+            plural(unfiled)
+        );
+    }
+    let width = folders
+        .iter()
+        .map(|(folder, _)| folder.chars().count())
+        .chain(std::iter::once("unfiled".len()))
+        .max()
+        .unwrap_or(0);
+    let mut out = String::new();
+    for (folder, count) in folders {
+        out.push_str(&format!(
+            "{folder:<width$}  {count} session{}\n",
+            plural(*count)
+        ));
+    }
+    out.push_str(&format!(
+        "{:<width$}  {unfiled} session{}\n",
+        "unfiled",
+        plural(unfiled)
+    ));
+    out
+}
+
 fn session_matches_text(summary: &tipple_session::SessionSummary, needle: &str) -> bool {
     let contains = |value: &str| value.to_ascii_lowercase().contains(needle);
     if [
@@ -6862,6 +6914,32 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     }
                 }
             }
+            SessionsAction::Folders { json } => match store.list_with_skipped() {
+                Ok((summaries, skipped)) => {
+                    let (folders, unfiled) = summarize_session_folders(&summaries);
+                    let mut output = if json {
+                        let entries: Vec<serde_json::Value> = folders
+                            .iter()
+                            .map(|(folder, count)| {
+                                serde_json::json!({"folder": folder, "sessions": count})
+                            })
+                            .collect();
+                        Output::ok(format!(
+                            "{}\n",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "folders": entries,
+                                "unfiled": unfiled,
+                            }))
+                            .unwrap_or_else(|_| "{}".to_string())
+                        ))
+                    } else {
+                        Output::ok(format_session_folders(&folders, unfiled))
+                    };
+                    output.stderr = skipped_session_warnings(&skipped);
+                    output
+                }
+                Err(err) => sessions_error(err),
+            },
             SessionsAction::Tag { id, tags } => match session_tag_command(&store, &id, &tags, true)
             {
                 Ok(message) => Output::ok(message),
@@ -11605,6 +11683,46 @@ mod tests {
         assert_eq!(by_id[0].id, "bbb");
         let ui = filter_sessions(summaries, &["ui".to_string()], None, false, None, false);
         assert_eq!(ui.len(), 2);
+    }
+
+    #[test]
+    fn session_folders_are_counted_and_sorted_by_size() {
+        let make = |id: &str, folder: Option<&str>| tipple_session::SessionSummary {
+            id: id.to_string(),
+            created_at: 1,
+            updated_at: 2,
+            cwd: "/repo".to_string(),
+            model: "m".to_string(),
+            parent_id: None,
+            origin_id: None,
+            label: None,
+            title: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: folder.map(str::to_string),
+            message_count: 1,
+        };
+        let summaries = vec![
+            make("a", Some("release")),
+            make("b", Some("ui")),
+            make("c", Some("ui")),
+            make("d", None),
+            make("e", Some("   ")),
+        ];
+        let (folders, unfiled) = summarize_session_folders(&summaries);
+        assert_eq!(
+            folders,
+            vec![("ui".to_string(), 2), ("release".to_string(), 1)]
+        );
+        assert_eq!(unfiled, 2);
+        let text = format_session_folders(&folders, unfiled);
+        assert!(text.contains("ui"), "{text}");
+        assert!(text.contains("2 sessions"), "{text}");
+        assert!(text.contains("unfiled"), "{text}");
+        assert!(
+            format_session_folders(&[], 0).contains("no session folders yet"),
+            "empty listing"
+        );
     }
 
     #[test]
