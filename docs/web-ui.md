@@ -105,9 +105,10 @@ the record from `queued` to `running` to `completed`, `failed`, or `canceled`.
 Prompts over 64 KiB are rejected with `413`, and up to 32 tasks may wait in the
 queue before `POST /tasks` returns `429`. An optional `cwd` must resolve to an
 existing directory inside the server's working directory; paths outside the
-workspace are rejected with `400`. The same confinement applies to
-`session/new` calls sent through `POST /api/rpc`, so web clients cannot open a
-session in a directory outside the workspace. `DELETE /tasks/<id>` cancels a queued
+workspace are rejected with `400`. The same confinement applies to any `cwd`
+parameter sent through `POST /api/rpc` (for example `session/new`,
+`commit/scan`, `pr/create`, or `issue/list`), so web clients cannot open a
+session or run a repository operation in a directory outside the workspace. `DELETE /tasks/<id>` cancels a queued
 task immediately (the worker skips it), or interrupts a running task by sending
 `session/cancel` to its session and marking it `canceled` once the turn stops;
 finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow

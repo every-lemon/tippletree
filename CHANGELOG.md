@@ -5,6 +5,10 @@
 First release of TippleTree, a terminal coding agent.
 
 - Safeguard confirmation prompts now name the actual tool that triggered the finding instead of the generic `safeguard` label, while still showing the rule, category, reason, and alternative in the TUI and server approval payloads.
+Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
+hex, octal and short host forms such as `http://2130706433/` or
+`http://127.1/` are recognised as the loopback or private address they resolve
+to and rejected by the private-host guard and by host deny entries.
 - File write tools open the checked path with `O_NOFOLLOW` on Unix
   (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
   path check makes the write fail instead of landing outside the workspace.
@@ -13,7 +17,6 @@ Shell allowlist mode now looks through wrapper programs (`env`, `nice`,
 `nohup`, `timeout`, `stdbuf`, `time`, `command`, `exec`) and requires the wrapped
 command to match an entry, so listing `env` or `timeout` no longer allows any
 command they wrap; `xargs` always asks.
-
 - Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
 - A model-supplied `command` override passed to `lint`, `coverage`,
@@ -180,6 +183,7 @@ approval gate.
 - `tipple remote run --target <unknown>` now reports a usage error (exit 2) naming the expected targets instead of treating the invalid option value as a handled failure (exit 1).
 - `tipple container run` with an empty command now exits `2` (bad usage) like `tipple remote run` and the CLI exit-code convention in docs/commands.md, instead of `1`.
 - Container sandbox command timeouts kill the whole process group: docker build/run/exec commands are isolated in their own process group and a timed-out command kills that group, so child processes spawned by a timed-out container command no longer survive the timeout.
+- `tipple sessions compact <id> [--write] [--json]` rewrites a session file losslessly: messages superseded by the latest compaction snapshot are replaced by that snapshot, earlier compaction events and stale usage lines are dropped, and the session reloads with the same messages, usage, and cost.
 - Session files migrate on open: loading a session written before the schema `version` field (or at an older version) rewrites its header to the current version atomically, keeping every message and event line; if the file cannot be rewritten the session still loads.
 - Persistent shell `cwd` overrides fail cleanly: a `cwd` that does not exist now exits with status 2 and skips the command instead of warning and running it in the previous directory, and the session stays usable afterward.
 - Session file schema version: the session header line now records a `version` (current 2), and files written before the field existed load as version 1, exposed as `SessionState.schema_version`; documented in docs/configuration.md.
@@ -658,6 +662,7 @@ approval gate.
 
 ### TUI
 
+- Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
 - Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
 - Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.
@@ -950,3 +955,4 @@ approval gate.
 - Replay fixture drain: `tipple replay` and the replay test helper no longer wait for the event channel to close, which never happened because the loop registers subagent tools that hold a sender clone for as long as the agent lives; queued events are drained instead, so the replay CLI and its tests finish instead of hanging.
 - Pending approval order: the approval relay now bumps a new approval's `createdAt` past the latest pending one, so `list_pending()` keeps insertion order even when several approvals arrive inside the same millisecond (previously a flaky HashMap order); covered by `pending_approvals_keep_insertion_order_within_one_millisecond`.
 - Archive extraction limits: updater and marketplace `.tar.gz` extraction refuses archives whose inflated size passes 256 MiB instead of unpacking them without a cap; documented in docs/hardening.md.
+- tipple multi now drives a workspace manifest: the run targets every manifest repository (or the ones named by --repo <name>), checks out each repository branch (creating it from workspace.base when missing), and opens the pull request against workspace.base; a repository whose branch cannot be checked out is reported and skipped.
