@@ -5,6 +5,7 @@
 - Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
+- `tipple safeguard log --json` now emits no plain-text message when the audit log is empty, keeping stdout as JSON lines for scripts.
 - The dashboard header now reports the full count of in-window sessions instead of the capped number of session rows shown in the table.
 - `tipple config list` and `config list --json` now only redact string secrets: settings whose key merely contains `secret` keep their real values, so boolean flags such as `commit.allow_secrets` and lists such as `safeguard.egress.secret_patterns` print as `true`/`false` or a list instead of `<redacted>`.
 - `tipple http run --allow-private` now also permits redirects to local and private hosts; the opt-in reached the first URL but not the redirect policy, so a local saved request that bounced to another local path failed with a blocked-host error.
