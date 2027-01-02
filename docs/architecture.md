@@ -153,14 +153,28 @@ Tool results larger than the `[tools.tool_output]` budget are saved under the
 stored id, so the model can page the original back in through `tool_output`
 without the full text occupying context.
 
-Sessions live as JSONL files under the state directory. Each file starts with
-metadata (`id`, timestamps, cwd, model, parent id, optional title) followed by
-message, usage, custom, and compaction events. The store supports create,
-load/resume, delete, list summaries, child sessions for subagents, image
-reference persistence with bounded inline data, and title updates. A lossless
-compaction pass (`tipple sessions compact <id> --write`) rewrites a file to
-drop records superseded by the last compaction snapshot and keeps the reloaded
-state identical. File
+Sessions live as JSONL files under the state directory, one record per line.
+
+| Line | Contents |
+| --- | --- |
+| `meta` | header: `id`, `created_at`, `cwd`, `model`, optional `parent_id`, `title`, `origin_id`, `label`, and the schema `version` |
+| `message` | `ts` and one chat `message` |
+| `usage` | `ts`, provider `usage` totals, and optional `cost_usd` |
+| `custom` | `ts`, an event `name` (titles, tags, pins, folders, bookmarks, compaction snapshots), and its `data` |
+| `todos` / `agent_mode` | `ts` plus the todo list or agent mode |
+
+The `version` field records the file schema (current 2, `SESSION_SCHEMA_VERSION`);
+a header without the field reads as version 1 and is exposed as
+`SessionState.schema_version`. Opening an older file upgrades it in memory and
+rewrites its header atomically to the current version, and a file that cannot be
+rewritten still loads. A lossless compaction pass (`tipple sessions compact <id>
+--write`) rewrites a file to drop records superseded by the last compaction
+snapshot, replacing the superseded messages with that snapshot and keeping the
+last usage line, and the reloaded state matches before and after.
+
+The store supports create, load/resume, delete, list summaries, child sessions
+for subagents, image reference persistence with bounded inline data, and title
+updates. File
 checkpoints are stored per session under the checkpoints state directory and
 undo operations append a `checkpoint_revert` session event. Rewinding to an
 earlier turn truncates the transcript to that turn, reverts every checkpoint
