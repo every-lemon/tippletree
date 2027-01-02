@@ -10,7 +10,9 @@ use tokio::sync::OwnedSemaphorePermit;
 
 use crate::coordination::{shared_coordinator, ProviderCoordinator};
 use crate::provider::{normalize_error, ChatStream, Provider};
-use crate::types::{ChatRequest, ModelInfo, ProviderError, ProviderWaitNotice, StreamEvent};
+use crate::types::{
+    ChatRequest, ModelInfo, ProviderError, ProviderProbe, ProviderWaitNotice, StreamEvent,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryPolicy {
@@ -149,6 +151,34 @@ impl Provider for RetryingProvider {
 
     fn subscribe_waits(&self) -> Option<broadcast::Receiver<ProviderWaitNotice>> {
         Some(self.wait_tx.subscribe())
+    }
+
+    async fn probe(&self) -> Result<ProviderProbe, ProviderError> {
+        let max_attempts = self.policy.max_attempts.max(1);
+        let mut attempt = 1;
+        loop {
+            self.wait_for_cooldown().await;
+            let permit = self.acquire_permit().await;
+            match self.inner.probe().await {
+                Ok(probe) => return Ok(probe),
+                Err(error) => {
+                    drop(permit);
+                    let error = normalize_error(error);
+                    let rate_limited = error.is_rate_limit();
+                    if rate_limited {
+                        let delay = self.delay_ms(attempt, &error);
+                        self.coordinator.record_cooldown(delay);
+                    }
+                    if attempt >= max_attempts || !error.retryable() {
+                        return Err(error);
+                    }
+                    if !rate_limited {
+                        self.wait_before_retry(attempt, &error).await;
+                    }
+                    attempt += 1;
+                }
+            }
+        }
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {

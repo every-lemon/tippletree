@@ -7,8 +7,8 @@ use crate::sse::{SseEvent, SseParser};
 use tokio::sync::broadcast::Receiver;
 
 use crate::types::{
-    is_context_overflow_text, ChatRequest, ModelInfo, ProviderError, ProviderWaitNotice,
-    StreamEvent,
+    is_context_overflow_text, ChatRequest, ModelInfo, ProviderError, ProviderProbe, ProviderQuota,
+    ProviderWaitNotice, StreamEvent,
 };
 
 pub type ChatStream = Pin<Box<dyn Stream<Item = Result<StreamEvent, ProviderError>> + Send>>;
@@ -27,10 +27,40 @@ pub trait Provider: Send + Sync {
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError>;
 
+    async fn probe(&self) -> Result<ProviderProbe, ProviderError> {
+        Ok(ProviderProbe {
+            models: self.list_models().await?,
+            quota: None,
+        })
+    }
+
     async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError>;
 
     fn subscribe_waits(&self) -> Option<Receiver<ProviderWaitNotice>> {
         None
+    }
+}
+
+pub fn quota_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    prefix: &str,
+) -> Option<ProviderQuota> {
+    let read = |name: &str| {
+        headers
+            .get(format!("{prefix}{name}"))
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+    };
+    let quota = ProviderQuota {
+        requests_limit: read("limit-requests"),
+        requests_remaining: read("remaining-requests"),
+        tokens_limit: read("limit-tokens"),
+        tokens_remaining: read("remaining-tokens"),
+    };
+    if quota.is_empty() {
+        None
+    } else {
+        Some(quota)
     }
 }
 

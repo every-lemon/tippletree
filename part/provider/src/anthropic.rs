@@ -8,7 +8,8 @@ use crate::provider::{
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    ChatRequest, Content, ModelInfo, ProviderError, Role, StopReason, StreamEvent, TokenUsage,
+    ChatRequest, Content, ModelInfo, ProviderError, ProviderProbe, Role, StopReason, StreamEvent,
+    TokenUsage,
 };
 
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
@@ -489,6 +490,10 @@ impl Provider for AnthropicProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        self.probe().await.map(|probe| probe.models)
+    }
+
+    async fn probe(&self) -> Result<ProviderProbe, ProviderError> {
         let response = self
             .client
             .get(self.models_endpoint())
@@ -497,6 +502,7 @@ impl Provider for AnthropicProvider {
             .send()
             .await
             .map_err(|err| ProviderError::Network(err.to_string()))?;
+        let quota = crate::provider::quota_from_headers(response.headers(), "anthropic-ratelimit-");
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let retry_after = response
@@ -523,7 +529,7 @@ impl Provider for AnthropicProvider {
                 }
             }
         }
-        Ok(models)
+        Ok(ProviderProbe { models, quota })
     }
 
     async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {

@@ -10,7 +10,8 @@ use crate::provider::{
 };
 use crate::sse::SseEvent;
 use crate::types::{
-    ChatRequest, Content, ModelInfo, ProviderError, Role, StopReason, StreamEvent, TokenUsage,
+    ChatRequest, Content, ModelInfo, ProviderError, ProviderProbe, Role, StopReason, StreamEvent,
+    TokenUsage,
 };
 
 pub const OPENAI_API_VERSION: &str = "2024-06-01";
@@ -572,6 +573,10 @@ impl Provider for OpenAiProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        self.probe().await.map(|probe| probe.models)
+    }
+
+    async fn probe(&self) -> Result<ProviderProbe, ProviderError> {
         let endpoint = if self.name == "azure" {
             self.deployments_endpoint()
         } else {
@@ -582,6 +587,7 @@ impl Provider for OpenAiProvider {
             .send()
             .await
             .map_err(|err| ProviderError::Network(err.to_string()))?;
+        let quota = crate::provider::quota_from_headers(response.headers(), "x-ratelimit-");
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let retry_after = response
@@ -608,7 +614,7 @@ impl Provider for OpenAiProvider {
                 }
             }
         }
-        Ok(models)
+        Ok(ProviderProbe { models, quota })
     }
 
     async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
@@ -1129,5 +1135,62 @@ mod tests {
         );
         let tail = decoder.finish();
         assert!(matches!(tail.last(), Some(Ok(StreamEvent::Done { .. }))));
+    }
+
+    #[test]
+    fn probe_returns_models_and_rate_limit_quota() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut data = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let count = stream.read(&mut buf).unwrap();
+                if count == 0 {
+                    break;
+                }
+                data.extend_from_slice(&buf[..count]);
+                if data.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let body = r#"{"data":[{"id":"gpt-5"},{"id":"gpt-5-mini"}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nx-ratelimit-limit-requests: 500\r\nx-ratelimit-remaining-requests: 499\r\nx-ratelimit-limit-tokens: 30000\r\nx-ratelimit-remaining-tokens: 29950\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let provider = OpenAiProvider::new(
+                "openai",
+                Some("key".to_string()),
+                Some(format!("http://{addr}/v1")),
+            )
+            .unwrap();
+            let probe = tokio::time::timeout(Duration::from_secs(5), provider.probe())
+                .await
+                .unwrap()
+                .unwrap();
+            let ids: Vec<&str> = probe.models.iter().map(|m| m.id.as_str()).collect();
+            assert_eq!(ids, vec!["gpt-5", "gpt-5-mini"]);
+            let quota = probe.quota.expect("quota headers were parsed");
+            assert_eq!(quota.requests_limit, Some(500));
+            assert_eq!(quota.requests_remaining, Some(499));
+            assert_eq!(quota.tokens_limit, Some(30000));
+            assert_eq!(quota.tokens_remaining, Some(29950));
+            assert_eq!(quota.summary(), "requests 499/500, tokens 29950/30000");
+        });
+        server.join().unwrap();
     }
 }
