@@ -449,6 +449,34 @@ pub fn validate_config(
         }
     }
 
+    if config.routing.enabled {
+        let mut references: Vec<(String, String)> = Vec::new();
+        if let Some(tier) = config
+            .routing
+            .default_tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|tier| !tier.is_empty())
+        {
+            references.push(("routing.default_tier".to_string(), tier.to_string()));
+        }
+        for (role, tier) in &config.routing.role_tiers {
+            references.push((format!("routing.role_tiers.{role}"), tier.clone()));
+        }
+        for (tool, tier) in &config.routing.tool_tiers {
+            references.push((format!("routing.tool_tiers.{tool}"), tier.clone()));
+        }
+        for (key, tier) in references {
+            let name = tier.trim();
+            if name.is_empty() || !config.routing.tiers.contains_key(name) {
+                issues.push(ConfigIssue::error(
+                    key,
+                    format!("unknown routing tier `{tier}` (define it as [routing.tiers.{name}])"),
+                ));
+            }
+        }
+    }
+
     for (index, server) in config.lsp.servers.iter().enumerate() {
         let key = format!("lsp.servers[{index}]");
         if server.command.trim().is_empty() {
@@ -2048,6 +2076,52 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_routing_tier_references() {
+        let mut config = Config::default();
+        config
+            .routing
+            .tiers
+            .insert("fast".to_string(), Default::default());
+        config
+            .routing
+            .role_tiers
+            .insert("coder".to_string(), "fast".to_string());
+        config
+            .routing
+            .role_tiers
+            .insert("reviewer".to_string(), "missing".to_string());
+        config
+            .routing
+            .tool_tiers
+            .insert("shell".to_string(), "ghost".to_string());
+        config.routing.default_tier = Some("absent".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: routing.default_tier: unknown routing tier `absent`"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: routing.role_tiers.reviewer: unknown routing tier `missing`"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: routing.tool_tiers.shell: unknown routing tier `ghost`"),
+            "{joined}"
+        );
+        assert!(!joined.contains("routing.role_tiers.coder"), "{joined}");
+
+        let mut disabled = config.clone();
+        disabled.routing.enabled = false;
+        let issues = validate_config(&disabled, THEMES, known_providers(), &providers_ok);
+        assert!(!issues.iter().any(|issue| issue.key.starts_with("routing.")));
     }
 
     #[test]
