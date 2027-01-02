@@ -11,10 +11,10 @@ pub enum ReloadOutcome {
     Invalid(String),
 }
 
-type FileStamp = Option<(u64, Option<SystemTime>)>;
+type FileStamp = Option<(u64, u64, Option<SystemTime>)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Fingerprint(Vec<(PathBuf, u64, Option<SystemTime>)>);
+struct Fingerprint(Vec<(PathBuf, u64, u64, Option<SystemTime>)>);
 
 pub struct ConfigWatcher {
     paths: Paths,
@@ -126,8 +126,8 @@ impl ConfigWatcher {
             entries
                 .into_iter()
                 .map(|(path, stamp)| {
-                    let (len, modified) = stamp.unwrap_or((u64::MAX, None));
-                    (path, len, modified)
+                    let (len, hash, modified) = stamp.unwrap_or((u64::MAX, 0, None));
+                    (path, len, hash, modified)
                 })
                 .collect(),
         )
@@ -141,9 +141,14 @@ impl Default for ConfigWatcher {
 }
 
 fn file_stamp(path: &Path) -> FileStamp {
-    std::fs::metadata(path)
-        .ok()
-        .map(|meta| (meta.len(), meta.modified().ok()))
+    let meta = std::fs::metadata(path).ok()?;
+    let contents = std::fs::read(path).unwrap_or_default();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in contents {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    Some((meta.len(), hash, meta.modified().ok()))
 }
 
 #[cfg(test)]
@@ -271,6 +276,26 @@ mod tests {
             other => panic!("expected reload, got {other:?}"),
         }
         assert_eq!(watcher.poll(), ReloadOutcome::Unchanged);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn same_length_same_mtime_config_change_is_reloaded() {
+        let (root, paths) = temp_paths("same-stamp");
+        fs::write(&paths.config_file, "[general]\ntheme = \"forest\"\n").unwrap();
+        let cwd = root.join("work");
+        let mut watcher = ConfigWatcher::with_paths(paths.clone(), cwd.clone());
+        assert_eq!(watcher.poll(), ReloadOutcome::Unchanged);
+        let original_time = fs::metadata(&paths.config_file)
+            .unwrap()
+            .modified()
+            .unwrap();
+        fs::write(&paths.config_file, "[general]\ntheme = \"sunset\"\n").unwrap();
+        let _ = filetime_set(&paths.config_file, original_time);
+        match watcher.poll() {
+            ReloadOutcome::Reloaded(loaded) => assert_eq!(loaded.config.general.theme, "sunset"),
+            other => panic!("expected reload, got {other:?}"),
+        }
         let _ = fs::remove_dir_all(&root);
     }
 
