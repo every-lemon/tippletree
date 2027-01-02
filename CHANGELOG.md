@@ -4,6 +4,12 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Partial text from a provider stream that fails mid-way is no longer left on
+  screen next to the retried answer: the agent emits `StreamReset` before
+  retrying or falling back, the TUI clears the partial assistant text and
+  reasoning, the web UI clears the streaming bubble, the `tipple serve`
+  protocol adds a `message/reset` notification, and the replay transcript
+  drops the abandoned text.
 - `tipple dashboard serve` gained an editor action: `POST /api/actions/report`
   renders the dashboard HTML and writes it to `dashboard-report.html` in the
   workspace folder (or the served directory), answering the written path and

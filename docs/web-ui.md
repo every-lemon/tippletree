@@ -38,7 +38,9 @@ transport for editors and IDEs.
 
 - **Sessions** — list saved sessions, resume one, or start a new session.
 - **Transcript** — streams `message/delta`, `reasoning/delta`, tool rows,
-  usage updates, and turn completion/completion errors over SSE. Tool output
+  usage updates, and turn completion/completion errors over SSE. A
+  `message/reset` drops the partial text of an attempt that failed mid-stream
+  before the retry is streamed. Tool output
   is collapsible and rendered with `textContent`, never `innerHTML`.
 - **Composer** — Enter sends, Shift+Enter inserts a newline, and image
   attachments are sent as base64 data to the existing `session/prompt`
