@@ -60,10 +60,12 @@ fn format_list(recipes: &EnvRecipes) -> String {
             out.push_str(&format!(" - {}", recipe.description));
         }
         if let Some(first) = recipe.commands.first() {
-            out.push_str(&format!(": {}", first.replace('\n', " && ")));
-        }
-        if recipe.commands.len() > 1 {
-            out.push_str(&format!(" (+{} more)", recipe.commands.len() - 1));
+            let first_line = first.lines().next().unwrap_or("");
+            out.push_str(&format!(": {first_line}"));
+            let extra = (recipe.commands.len() - 1) + first.lines().count().saturating_sub(1);
+            if extra > 0 {
+                out.push_str(&format!(" (+{extra} more)"));
+            }
         }
         out.push('\n');
     }
@@ -156,6 +158,15 @@ mod tests {
         assert!(shown.starts_with("Test\n"));
         assert!(shown.contains("$ npm test"));
         assert!(shown.contains("$ npm run lint"));
+    }
+
+    #[test]
+    fn lists_multi_line_first_command_without_joining_operators() {
+        let recipes =
+            parse_env_recipes("## Dev\n```sh\ncargo run -p api &\npnpm --dir web dev\n```\n");
+        let list = format_list(&recipes);
+        assert!(list.contains(": cargo run -p api & (+1 more)"));
+        assert!(!list.contains("&&"));
     }
 
     #[test]

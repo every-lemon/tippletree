@@ -59,7 +59,7 @@ impl Logger {
             level,
             max_bytes,
             backups,
-            secrets: known_secrets(&Config::default()),
+            secrets: crash_secrets(&Config::default()),
         }
     }
 
@@ -193,6 +193,31 @@ fn push_secret(secrets: &mut Vec<String>, value: &str) {
     }
 }
 
+fn is_sensitive_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "AUTH",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
+}
+
+pub fn crash_secrets(config: &Config) -> Vec<String> {
+    let mut secrets = known_secrets(config);
+    for (name, value) in std::env::vars() {
+        if is_sensitive_env_name(&name) && value.trim().len() >= 8 {
+            push_secret(&mut secrets, &value);
+        }
+    }
+    secrets
+}
+
 pub fn scrub_secrets(text: &str, secrets: &[String]) -> String {
     let mut out = text.to_string();
     for secret in secrets {
@@ -277,7 +302,7 @@ pub fn init(level: LogLevel, path: PathBuf, config: &Config) -> Option<PathBuf> 
         level,
         max_bytes: DEFAULT_MAX_BYTES,
         backups: DEFAULT_BACKUPS,
-        secrets: known_secrets(config),
+        secrets: crash_secrets(config),
     };
     if let Ok(mut slot) = global_slot().lock() {
         *slot = Some(logger);
@@ -424,7 +449,7 @@ pub fn write_crash_report(
         report.push('\n');
     }
     let config = tipple_config::load().unwrap_or_default();
-    let secrets = known_secrets(&config);
+    let secrets = crash_secrets(&config);
     let workspace = std::env::current_dir().ok();
     let redacted = redact_crash_text(&report, workspace.as_deref(), &secrets);
     fs::write(&path, redacted).ok()?;
@@ -500,39 +525,50 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let state_dir = tipple_config::paths().state_dir;
-        let config = tipple_config::load().unwrap_or_default();
-        let log_path = resolve_log_file(&config, &state_dir);
-        let message = panic_message(info.payload());
-        let backtrace = std::backtrace::Backtrace::force_capture().to_string();
-        let location = info
-            .location()
-            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
-        if let Some(path) = write_crash_report(
-            &state_dir,
-            Some(log_path.as_path()),
-            &message,
-            location.as_deref(),
-            Some(backtrace.as_str()),
-        ) {
-            let secrets = known_secrets(&config);
-            let workspace = std::env::current_dir().ok();
-            let safe_message = redact_crash_text(&message, workspace.as_deref(), &secrets);
-            let safe_location = redact_crash_text(
-                location.as_deref().unwrap_or("unknown"),
-                workspace.as_deref(),
-                &secrets,
-            );
-            let thread = std::thread::current();
-            let name = thread.name().unwrap_or("unnamed").to_string();
-            eprintln!(
-                "tipple: panic in thread '{name}' at {safe_location}: {safe_message}\ntipple: crash report written to {}",
-                path.display()
-            );
-            return;
+        let reported =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| report_panic(info)))
+                .unwrap_or(false);
+        if !reported {
+            previous(info);
         }
-        previous(info);
     }));
+}
+
+fn report_panic(info: &std::panic::PanicHookInfo<'_>) -> bool {
+    let state_dir = tipple_config::paths().state_dir;
+    let config = tipple_config::load().unwrap_or_default();
+    let log_path = resolve_log_file(&config, &state_dir);
+    let message = panic_message(info.payload());
+    let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+    let location = info
+        .location()
+        .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
+    let Some(path) = write_crash_report(
+        &state_dir,
+        Some(log_path.as_path()),
+        &message,
+        location.as_deref(),
+        Some(backtrace.as_str()),
+    ) else {
+        return false;
+    };
+    let secrets = crash_secrets(&config);
+    let workspace = std::env::current_dir().ok();
+    let safe_message = redact_crash_text(&message, workspace.as_deref(), &secrets);
+    let safe_location = redact_crash_text(
+        location.as_deref().unwrap_or("unknown"),
+        workspace.as_deref(),
+        &secrets,
+    );
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("unnamed").to_string();
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(
+        stderr,
+        "tipple: panic in thread '{name}' at {safe_location}: {safe_message}\ntipple: crash report written to {}",
+        path.display()
+    );
+    true
 }
 
 #[cfg(test)]
@@ -661,6 +697,44 @@ mod tests {
         assert!(report.contains("tipple_cli::run"));
         assert_eq!(last_crash_file(&dir), Some(report_path));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_scrubber_redacts_sensitive_env_values() {
+        std::env::set_var("TIPPLE_TEST_LOG_SECRET_KEY", "log-secret-value-123");
+        let dir = temp_dir("env-secret");
+        let path = dir.join("logs").join("tippletree.log");
+        let logger = Logger::new(path.clone(), LogLevel::Info, DEFAULT_MAX_BYTES, 3);
+        logger.log(
+            LogLevel::Info,
+            "cli",
+            "provider call failed with log-secret-value-123 in the body",
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("log-secret-value-123"), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
+        std::env::remove_var("TIPPLE_TEST_LOG_SECRET_KEY");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crash_secrets_include_sensitive_env_values() {
+        std::env::set_var("TIPPLE_TEST_CRASH_SECRET_TOKEN", "tok-super-secret-value");
+        std::env::set_var("TIPPLE_TEST_BENIGN_NOTE", "not-a-secret-value");
+        let secrets = crash_secrets(&Config::default());
+        assert!(secrets
+            .iter()
+            .any(|value| value == "tok-super-secret-value"));
+        assert!(!secrets.iter().any(|value| value == "not-a-secret-value"));
+        let cleaned = redact_crash_text(
+            "request failed with tok-super-secret-value in the body",
+            None,
+            &secrets,
+        );
+        assert!(!cleaned.contains("tok-super-secret-value"));
+        assert!(cleaned.contains("[REDACTED]"));
+        std::env::remove_var("TIPPLE_TEST_CRASH_SECRET_TOKEN");
+        std::env::remove_var("TIPPLE_TEST_BENIGN_NOTE");
     }
 
     #[test]

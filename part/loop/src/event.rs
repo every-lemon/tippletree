@@ -22,6 +22,7 @@ pub enum AgentEvent {
     ReasoningDelta {
         text: String,
     },
+    StreamReset,
     ToolStart {
         id: String,
         name: String,

@@ -8,9 +8,9 @@ Every release publishes one archive per target:
 | Linux x86_64 | `tipple-linux-x86_64.tar.gz` | `tipple` |
 | Linux aarch64 | `tipple-linux-aarch64.tar.gz` | `tipple` |
 | Linux x86_64, musl libc (Alpine, static) | `tipple-linux-x86_64-musl.tar.gz` | `tipple` |
-| macOS Apple silicon | `tipple-macos-aarch64.tar.gz` | `tipple` |
-| macOS Intel | `tipple-macos-x86_64.tar.gz` | `tipple` |
+| macOS Intel and Apple silicon | `tipple-macos-universal.tar.gz` | `tipple` |
 | Windows x86_64 | `tipple-windows-x86_64.zip` | `tipple.exe` |
+| Windows aarch64 | `tipple-windows-aarch64.zip` | `tipple.exe` |
 
 Each archive has a `.sha256` file beside it, and the release also carries a
 combined `SHA256SUMS`.
@@ -32,8 +32,8 @@ curl -fsSL https://raw.githubusercontent.com/every-lemon/tippletree/main/scripts
 ```
 
 The script picks the archive for the machine it runs on from `uname`
-(Linux or macOS, x86_64 or aarch64), checks it against the published SHA256
-file, installs `tipple` into `~/.local/bin`, and links `tt` beside it. On a
+(Linux x86_64/aarch64, or `tipple-macos-universal.tar.gz` on macOS, which runs
+on both Intel and Apple silicon), checks it against the published SHA256 file, installs `tipple` into `~/.local/bin`, and links `tt` beside it. On a
 musl libc Linux system (`ldd --version` reports musl, as on Alpine) it picks
 `tipple-linux-x86_64-musl.tar.gz`, which is a static binary with no libc
 dependency.
@@ -90,6 +90,23 @@ its completion directory. The script needs `curl`, `tar`, `mktemp`,
    `tipple man --dir ~/.local/share/man/man1` regenerates the same pages from
    the installed binary.
 
+## Packages
+
+Each release also carries native packages for the two common Windows and Linux
+install paths, all built from the same release binaries:
+
+| Package | Platform | Install |
+| --- | --- | --- |
+| `tipple_<version>_amd64.deb`, `tipple_<version>_arm64.deb` | Debian, Ubuntu | `sudo apt install ./tipple_<version>_amd64.deb` |
+| `tipple-<version>.x86_64.rpm`, `tipple-<version>.aarch64.rpm` | Fedora, RHEL, openSUSE | `sudo dnf install ./tipple-<version>.x86_64.rpm` |
+| `tipple-windows-x86_64-setup.exe` | Windows x86_64 | run it, or `tipple-windows-x86_64-setup.exe /VERYSILENT` |
+
+The Linux packages install `/usr/bin/tipple`, the `tt` symlink, the man pages
+in `/usr/share/man/man1`, and shell completions into the system completion
+directories. The Windows installer puts `tipple.exe` under
+`%LOCALAPPDATA%\Programs\TippleTree`, adds that folder to the user `Path`,
+and registers an uninstaller.
+
 ## Windows
 
 Download `tipple-windows-x86_64.zip` and its `.sha256` file from the GitHub
@@ -102,7 +119,8 @@ Expand-Archive tipple-windows-x86_64.zip -DestinationPath "$env:USERPROFILE\.loc
 ```
 
 The release workflow builds six archives on tag pushes (`v*`): Linux x86_64,
-x86_64 static-musl and aarch64, macOS aarch64 and x86_64, and Windows x86_64.
+x86_64 static-musl and aarch64, one universal macOS build, and Windows x86_64
+and aarch64, plus the .deb, .rpm, and Windows installer packages above.
 Every job extracts its own archive and runs `tipple --version` before
 uploading it, so a build that cannot start fails the release.
 

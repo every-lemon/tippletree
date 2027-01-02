@@ -1,0 +1,21 @@
+# Multi-repository workspace manifest.
+# Copy to .tippletree/repos.toml in the directory that holds the workspace.
+# `tipple multi --list` prints every resolved entry, and
+# `tipple multi "<prompt>"` runs the prompt in each repository.
+# Paths are resolved relative to the directory that holds .tippletree/.
+
+[workspace]
+name = "acme"
+base = "main"
+branch = "feature/retry-flag"
+
+[[repo]]
+name = "api"
+path = "../api"
+role = "service"
+
+[[repo]]
+name = "web"
+path = "../web"
+branch = "feature/web-retry"
+role = "frontend"

@@ -16,6 +16,11 @@ returns a response summary with secrets removed.
 | `form` | Form-encoded body fields |
 | `body` | Raw text body |
 
+Header names must be HTTP token characters and header values may only carry
+printable ASCII, spaces, and tabs; a name with spaces or a value with a newline
+or other control character is rejected before the request is sent, naming the
+header, instead of failing later inside the HTTP client.
+
 Send at most one of `json`, `form`, and `body`; two of them is an argument
 error. The single field that is set is sent as given.
 
@@ -134,7 +139,9 @@ a request that sets `authorization` in `headers` and also `auth` sends one
 Secrets never reach the transcript, tool output, or logs:
 
 - every resolved secret value is replaced with `***` in the response headers,
-  the response body, and the final URL;
+  the response body, and the final URL, along with the value of every sensitive
+  request header (`Authorization`, `Cookie`, `Proxy-Authorization`,
+  `X-API-Key`, `API-Key`) the request sent;
 - `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`,
   and `API-Key` response headers are always replaced with `***` and listed in
   `redacted_headers`;
@@ -150,4 +157,7 @@ Text output shows the status line, the final URL, the response headers, and the
 body (JSON bodies are pretty-printed). `format: "json"` returns the same data as
 `status`, `url`, `headers`, `body`, `truncated`, and `redacted_headers`.
 A non-2xx response is returned as normal output with its status so the agent can
-read and branch on it.
+read and branch on it. A body that is not valid UTF-8 (an image or archive, for
+example) is summarised as `[binary body: N bytes; not valid UTF-8]` instead of
+being decoded into replacement characters; a UTF-8 body cut mid-character by
+`max_body_bytes` keeps the valid prefix.

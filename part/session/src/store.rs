@@ -254,6 +254,17 @@ pub struct SessionState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionOutcome {
+    pub id: String,
+    pub messages: usize,
+    pub lines_before: usize,
+    pub lines_after: usize,
+    pub bytes_before: usize,
+    pub bytes_after: usize,
+    pub written: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTurn {
     pub index: usize,
     pub ts: u64,
@@ -581,6 +592,36 @@ impl SessionStore {
 
     pub fn resume(&self, id: &str) -> Result<SessionState, SessionError> {
         self.load(id)
+    }
+
+    pub fn compact(&self, id: &str, write: bool) -> Result<CompactionOutcome, SessionError> {
+        validate_id(id)?;
+        let path = self.session_path(id);
+        let contents =
+            fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let state = parse_state(id, &contents)?;
+        let compacted = compact_contents(&contents)?;
+        let mut before = state.clone();
+        let mut after = parse_state(id, &compacted)?;
+        before.schema_version = 0;
+        after.schema_version = 0;
+        if before != after {
+            return Err(SessionError::Parse(format!(
+                "compacting session {id} would change its contents"
+            )));
+        }
+        if write {
+            replace_contents(&path, &compacted)?;
+        }
+        Ok(CompactionOutcome {
+            id: id.to_string(),
+            messages: state.messages.len(),
+            lines_before: contents.lines().count(),
+            lines_after: compacted.lines().count(),
+            bytes_before: contents.len(),
+            bytes_after: compacted.len(),
+            written: write,
+        })
     }
 
     pub fn open(&self, id: &str) -> Result<Session, SessionError> {
@@ -1135,6 +1176,74 @@ fn migrate_contents(contents: &str) -> String {
     }
     let _ = migrated_header;
     out
+}
+
+fn compact_contents(contents: &str) -> Result<String, SessionError> {
+    let migrated = migrate_contents(contents);
+    let lines: Vec<&str> = migrated.lines().collect();
+    let mut last_compaction: Option<usize> = None;
+    let mut last_usage: Option<usize> = None;
+    for (index, line) in lines.iter().enumerate() {
+        match serde_json::from_str::<RawLine>(line) {
+            Ok(RawLine::Custom { name, data, .. }) if name == "compaction" => {
+                if data
+                    .get("messages")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<Vec<Message>>(value).ok())
+                    .is_some()
+                {
+                    last_compaction = Some(index);
+                }
+            }
+            Ok(RawLine::Usage { .. }) => last_usage = Some(index),
+            _ => {}
+        }
+    }
+    let mut out = String::with_capacity(migrated.len());
+    for (index, line) in lines.iter().enumerate() {
+        let parsed = serde_json::from_str::<RawLine>(line);
+        match parsed {
+            Ok(RawLine::Message { .. }) => {
+                if last_compaction.map(|at| index < at).unwrap_or(false) {
+                    continue;
+                }
+                out.push_str(line);
+                out.push('\n');
+            }
+            Ok(RawLine::Custom { ts, name, data }) if name == "compaction" => {
+                if last_compaction != Some(index) {
+                    continue;
+                }
+                let Some(snapshot) = data
+                    .get("messages")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<Vec<Message>>(value).ok())
+                else {
+                    continue;
+                };
+                for message in snapshot {
+                    let entry = RawLine::Message { ts, message };
+                    let line = serde_json::to_string(&entry)
+                        .map_err(|err| SessionError::Parse(err.to_string()))?;
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+            Ok(RawLine::Usage { .. }) => {
+                if last_usage != Some(index) {
+                    continue;
+                }
+                out.push_str(line);
+                out.push('\n');
+            }
+            Ok(_) => {
+                out.push_str(line);
+                out.push('\n');
+            }
+            Err(_) => continue,
+        }
+    }
+    Ok(out)
 }
 
 fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
@@ -2821,5 +2930,90 @@ mod fork_tests {
         let state = state.unwrap();
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.model, "old-model");
+    }
+
+    #[test]
+    fn compact_keeps_the_state_and_drops_superseded_records() {
+        let dir = TestDir::new("compact");
+        let store = SessionStore::new(&dir.path);
+        let id = "4d5fe2412e6c47738";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let m1 = Message::user("first prompt");
+        let m2 = Message::user("compacted summary");
+        let m3 = Message::assistant("after compaction");
+        let mut usage_one = TokenUsage::default();
+        usage_one.input_tokens = 10;
+        let mut usage_two = TokenUsage::default();
+        usage_two.input_tokens = 20;
+        let lines = vec![
+            RawLine::Meta {
+                id: id.to_string(),
+                created_at: 1000,
+                cwd: "/workspace/old".to_string(),
+                model: "mock-model".to_string(),
+                parent_id: None,
+                title: None,
+                origin_id: None,
+                label: None,
+                version: Some(SESSION_SCHEMA_VERSION),
+            },
+            RawLine::Message {
+                ts: 1100,
+                message: m1,
+            },
+            RawLine::Message {
+                ts: 1200,
+                message: m2.clone(),
+            },
+            RawLine::Custom {
+                ts: 1300,
+                name: "compaction".to_string(),
+                data: serde_json::json!({"saved_tokens": 10, "messages": [m2.clone()]}),
+            },
+            RawLine::Message {
+                ts: 1400,
+                message: m3,
+            },
+            RawLine::Usage {
+                ts: 1500,
+                usage: usage_one,
+                cost_usd: Some(0.1),
+            },
+            RawLine::Usage {
+                ts: 1600,
+                usage: usage_two,
+                cost_usd: Some(0.2),
+            },
+            RawLine::Custom {
+                ts: 1700,
+                name: "title".to_string(),
+                data: serde_json::json!({"title": "kept"}),
+            },
+        ];
+        let contents: String = lines
+            .iter()
+            .map(|line| serde_json::to_string(line).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::write(&path, &contents).unwrap();
+        let before = store.load(id).unwrap();
+        let outcome = store.compact(id, true).unwrap();
+        assert!(outcome.written);
+        assert!(outcome.lines_after < outcome.lines_before);
+        let after = store.load(id).unwrap();
+        assert_eq!(before.messages, after.messages);
+        assert_eq!(before.usage, after.usage);
+        assert_eq!(before.cost_usd, after.cost_usd);
+        assert_eq!(after.title.as_deref(), Some("kept"));
+        assert_eq!(after.messages.len(), 2);
+        let rewritten = fs::read_to_string(&path).unwrap();
+        assert!(!rewritten.contains("first prompt"));
+        assert!(!rewritten.contains("saved_tokens"));
+        assert_eq!(rewritten.matches("\"type\":\"usage\"").count(), 1);
+        let again = store.compact(id, false).unwrap();
+        assert_eq!(again.lines_before, again.lines_after);
+        assert!(!again.written);
     }
 }

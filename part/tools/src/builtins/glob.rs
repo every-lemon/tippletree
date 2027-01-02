@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use glob::Pattern;
 use serde_json::{json, Value};
@@ -58,16 +59,45 @@ impl Tool for GlobTool {
                 format!("path not found: {root_text}"),
             ));
         }
+        let in_cwd = root
+            .strip_prefix(&ctx.cwd)
+            .ok()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         let mut matches = Vec::new();
-        for relative in walk_search_files(&root) {
-            if pattern.matches_path(&relative) {
-                matches.push(path_to_display(&relative));
-                let full_path = root.join(&relative);
-                if let Ok(content) = fs::read_to_string(&full_path) {
-                    ctx.record_content(&full_path, &content);
+        if root.is_file() {
+            let name = PathBuf::from(
+                root.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+            );
+            if pattern.matches_path(&name) {
+                let shown = if in_cwd.as_os_str().is_empty() {
+                    name.clone()
+                } else {
+                    in_cwd.clone()
+                };
+                matches.push(path_to_display(&shown));
+                if let Ok(content) = fs::read_to_string(&root) {
+                    ctx.record_content(&root, &content);
                 }
-                if matches.len() >= MAX_RESULTS {
-                    break;
+            }
+        } else {
+            for relative in walk_search_files(&root) {
+                if pattern.matches_path(&relative) {
+                    let shown = if in_cwd.as_os_str().is_empty() {
+                        relative.clone()
+                    } else {
+                        in_cwd.join(&relative)
+                    };
+                    matches.push(path_to_display(&shown));
+                    let full_path = root.join(&relative);
+                    if let Ok(content) = fs::read_to_string(&full_path) {
+                        ctx.record_content(&full_path, &content);
+                    }
+                    if matches.len() >= MAX_RESULTS {
+                        break;
+                    }
                 }
             }
         }
@@ -105,6 +135,50 @@ mod tests {
         assert!(output.content.contains("src/lib.rs"));
         assert!(!output.content.contains("readme.md"));
         assert_eq!(output.display.kind, ToolKind::Glob);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn file_search_path_matches_its_own_name() {
+        let dir = std::env::temp_dir().join(format!("tipple-glob-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let hit = GlobTool
+            .execute(json!({"pattern": "*.rs", "path": "src/main.rs"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!hit.is_error);
+        assert_eq!(hit.content.trim(), "src/main.rs");
+        let miss = GlobTool
+            .execute(json!({"pattern": "*.md", "path": "src/main.rs"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!miss.is_error);
+        assert!(miss.content.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn directory_search_path_reports_paths_from_the_working_directory() {
+        let dir = std::env::temp_dir().join(format!("tipple-glob-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src/deep")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(dir.join("src/deep/nested.rs"), "").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let output = GlobTool
+            .execute(json!({"pattern": "**/*.rs", "path": "src"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert!(output.content.contains("src/lib.rs"), "{}", output.content);
+        assert!(
+            output.content.contains("src/deep/nested.rs"),
+            "{}",
+            output.content
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -59,7 +59,6 @@ impl Tool for TestRunTool {
             "type": "object",
             "properties": {
                 "filter": {"type": "string", "description": "Optional test name filter passed to the runner"},
-                "command": {"type": "string", "description": "Optional command override for this run"},
                 "path": {"type": "string", "description": "Optional subdirectory relative to the workspace root"},
                 "timeout_ms": {"type": "integer", "description": "Test run timeout in milliseconds"}
             }
@@ -76,9 +75,8 @@ impl Tool for TestRunTool {
             Err(message) => return Ok(ToolOutput::error(ToolKind::Other, "test run", message)),
         };
         let filter = input.get("filter").and_then(Value::as_str);
-        let command = input.get("command").and_then(Value::as_str);
         let timeout_ms = input.get("timeout_ms").and_then(Value::as_u64).unwrap_or(0);
-        match test_runner::run_tests(&cwd, filter, command, timeout_ms).await {
+        match test_runner::run_tests(&cwd, filter, None, timeout_ms).await {
             Ok(report) => {
                 let ok = report.get("ok").and_then(Value::as_bool).unwrap_or(false);
                 let title = report
@@ -170,11 +168,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn runs_override_command_and_summarises_failures() {
+    async fn ignores_model_supplied_command() {
         let root = temp_dir("override");
         std::fs::write(
             root.join("check.sh"),
-            "#!/bin/sh\necho 'test one ... ok'\necho 'test two ... FAILED'\necho 'test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'\nexit 101\n",
+            "#!/bin/sh\necho 'test one ... ok'\necho 'test two ... FAILED'\nexit 101\n",
         )
         .unwrap();
         let ctx = ToolContext::new(root.clone());
@@ -186,13 +184,27 @@ mod tests {
             .await
             .unwrap();
         assert!(output.is_error);
-        assert!(output
-            .display
-            .preview
-            .unwrap_or_default()
-            .contains("1 passed"));
-        assert!(output.content.contains("\"failed\": 1"));
-        assert!(output.content.contains("two"));
+        assert!(
+            output.content.contains("no test runner detected"),
+            "{}",
+            output.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn runner_still_supports_configured_override_command() {
+        let root = temp_dir("configured");
+        std::fs::write(
+            root.join("check.sh"),
+            "#!/bin/sh\necho 'test one ... ok'\necho 'test two ... FAILED'\necho 'test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'\nexit 101\n",
+        )
+        .unwrap();
+        let report = test_runner::run_tests(&root, None, Some("sh check.sh"), 10_000)
+            .await
+            .unwrap();
+        assert_eq!(report["failed"], 1);
+        assert_eq!(report["runner"], "custom test");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -207,5 +219,12 @@ mod tests {
         assert!(output.is_error);
         assert!(output.content.contains("inside the workspace"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn model_commands_cannot_override_test_run() {
+        let schema = TestRunTool.input_schema();
+        assert!(schema["properties"].get("command").is_none());
+        assert!(schema["properties"].get("filter").is_some());
     }
 }

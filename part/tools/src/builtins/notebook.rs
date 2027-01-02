@@ -615,8 +615,11 @@ impl Tool for NotebookTool {
                 if write_back {
                     let rendered = serde_json::to_string_pretty(&notebook)
                         .map_err(|err| ToolError::Io(err.to_string()))?;
-                    std::fs::write(&full_path, format!("{rendered}\n"))
-                        .map_err(|err| ToolError::Io(err.to_string()))?;
+                    tipple_sandbox::write_file_no_follow(
+                        &full_path,
+                        format!("{rendered}\n").as_bytes(),
+                    )
+                    .map_err(|err| ToolError::Io(err.to_string()))?;
                     content.push_str(&format!(
                         "\nwrote {} executed cell(s) back to notebook\n",
                         runs.len()

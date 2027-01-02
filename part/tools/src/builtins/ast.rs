@@ -170,10 +170,12 @@ impl Tool for AstEditTool {
                 let from = input
                     .get("from")
                     .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
                     .ok_or_else(|| ToolError::InvalidArgs("from is required".to_string()))?;
                 let to = input
                     .get("to")
                     .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
                     .ok_or_else(|| ToolError::InvalidArgs("to is required".to_string()))?;
                 let path = match input.get("path").and_then(Value::as_str) {
                     Some(path) => Some(resolve_path(ctx, path)?),

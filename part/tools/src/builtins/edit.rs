@@ -95,7 +95,8 @@ impl Tool for EditTool {
         } else {
             original.replacen(old_string, new_string, 1)
         };
-        fs::write(&full_path, &updated).map_err(|err| ToolError::Io(err.to_string()))?;
+        tipple_sandbox::write_file_no_follow(&full_path, updated.as_bytes())
+            .map_err(|err| ToolError::Io(err.to_string()))?;
         ctx.record_content(&full_path, &updated);
         let diff = line_diff(&original, &updated);
         let display = ToolDisplay::new(ToolKind::Edit, path_to_display(&full_path))

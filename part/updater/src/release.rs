@@ -78,6 +78,9 @@ fn os_matches(name: &str, os: &str) -> bool {
 }
 
 fn arch_matches(name: &str, arch: &str) -> bool {
+    if name.contains("universal") {
+        return true;
+    }
     match arch {
         "x86_64" => name.contains("x86_64") || name.contains("amd64") || name.contains("-x64"),
         "aarch64" => name.contains("aarch64") || name.contains("arm64"),
@@ -295,7 +298,53 @@ pub trait ReleaseClient {
     async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError>;
 }
 
+fn redirect_allowed(url: &reqwest::Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(ip) => {
+                !(ip.is_loopback()
+                    || ip.is_private()
+                    || ip.is_link_local()
+                    || ip.is_unspecified()
+                    || ip.is_multicast()
+                    || ip.is_broadcast())
+            }
+            std::net::IpAddr::V6(ip) => {
+                !(ip.is_loopback()
+                    || ip.is_unspecified()
+                    || ip.is_multicast()
+                    || (ip.segments()[0] & 0xfe00) == 0xfc00
+                    || (ip.segments()[0] & 0xffc0) == 0xfe80)
+            }
+        };
+    }
+    true
+}
+
 const MAX_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
+fn describe_request_error(err: &reqwest::Error) -> String {
+    let mut message = err.to_string();
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !message.contains(&text) {
+            message.push_str(&format!(": {text}"));
+        }
+        source = cause.source();
+    }
+    message
+}
+
 const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
 
 pub struct GitHubClient {
@@ -316,6 +365,16 @@ impl GitHubClient {
             .filter(|value| !value.trim().is_empty());
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let url = attempt.url().clone();
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("too many redirects".to_string());
+                }
+                if !redirect_allowed(&url) {
+                    return attempt.error(format!("refusing redirect to {url}"));
+                }
+                attempt.follow()
+            }))
             .build()
             .unwrap_or_default();
         Self { client, token }
@@ -405,7 +464,7 @@ impl ReleaseClient for GitHubClient {
             .header("Accept", "application/octet-stream")
             .send()
             .await
-            .map_err(|err| UpdateError::Network(err.to_string()))?;
+            .map_err(|err| UpdateError::Network(describe_request_error(&err)))?;
         let status = response.status();
         if status == reqwest::StatusCode::NOT_FOUND {
             return Err(UpdateError::MissingAsset(format!(
@@ -541,6 +600,32 @@ mod tests {
         assert_eq!(binary.name, "tipple-linux-x86_64.tar.gz");
         let checksum = select_checksum_asset(&release.assets).unwrap();
         assert_eq!(checksum.name, "tipple-linux-x86_64.tar.gz.sha256");
+    }
+
+    #[test]
+    fn universal_archive_covers_every_architecture() {
+        let assets = vec![
+            asset("tipple-macos-universal.tar.gz"),
+            asset("tipple-macos-universal.tar.gz.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for(&assets, "macos", "aarch64")
+                .unwrap()
+                .name,
+            "tipple-macos-universal.tar.gz"
+        );
+        assert_eq!(
+            select_binary_asset_for(&assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-macos-universal.tar.gz"
+        );
+        assert_eq!(
+            select_checksum_asset_for(&assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-macos-universal.tar.gz.sha256"
+        );
     }
 
     #[test]
@@ -702,6 +787,33 @@ mod tests {
         let err = client.download(&url).await.unwrap_err();
         match err {
             UpdateError::MissingAsset(message) => assert!(message.contains(&url), "{message}"),
+            other => panic!("unexpected error: {other}"),
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn download_refuses_redirects_to_private_or_plain_http_hosts() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket
+                .write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/asset\r\nContent-Length: 0\r\n\r\n",
+                )
+                .await;
+        });
+        let url = format!("http://{addr}/asset");
+        let client = GitHubClient::new();
+        let err = client.download(&url).await.unwrap_err();
+        match err {
+            UpdateError::Network(message) => {
+                assert!(message.contains("refusing redirect"), "{message}")
+            }
             other => panic!("unexpected error: {other}"),
         }
         server.abort();

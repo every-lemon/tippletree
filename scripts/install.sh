@@ -16,6 +16,10 @@ detect_archive() {
       exit 1
       ;;
   esac
+  if [ "$platform" = "macos" ]; then
+    printf 'tipple-macos-universal.tar.gz'
+    return
+  fi
   case "$arch" in
     x86_64|amd64) arch="x86_64" ;;
     aarch64|arm64) arch="aarch64" ;;
@@ -55,9 +59,9 @@ Options:
   -h, --help       Show this help
 
 The archive is picked from uname: tipple-linux-x86_64, tipple-linux-aarch64,
-tipple-linux-x86_64-musl (on a musl libc system such as Alpine),
-tipple-macos-x86_64, or tipple-macos-aarch64. Set TIPPLETREE_ARCHIVE to
-override.
+tipple-linux-x86_64-musl (on a musl libc system such as Alpine), or
+tipple-macos-universal (one binary for Intel and Apple silicon). Set
+TIPPLETREE_ARCHIVE to override.
 EOF
 }
 

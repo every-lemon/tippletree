@@ -74,9 +74,11 @@ config_version = 1
 `tipple config validate` checks that the file parses and that values are
 usable: provider names are known, budgets are positive finite amounts, key
 chords parse and do not conflict, permission globs are valid, the theme
-exists, and the configured editor program is on `PATH`. Problems are printed
-with their config key path (`error: general.theme: ...`), warnings do not fail
-the command, and any error makes it exit non-zero.
+exists, and the configured editor program is on `PATH`. Unknown top-level keys
+in `config.toml` are reported as warnings, so a typo such as `[tool]` instead
+of `[tools]` does not pass silently. Problems are printed with their config key
+path (`error: general.theme: ...`), warnings do not fail the command, and any
+error makes it exit non-zero.
 
 `tipple config show` prints the effective configuration as TOML with secrets
 replaced by `<redacted>`: provider API keys, the web search API key, MCP
@@ -183,7 +185,7 @@ See [secrets.md](secrets.md) for the lookup order and CLI setup.
 Profiles are named config overlays stored as `profiles/<name>.toml` under the
 config directory. Each file uses the same schema as `config.toml` and is
 deep-merged onto the base config, so a profile only needs the keys it
-overrides:
+overrides. Tables merge key by key, while arrays are replaced as a whole:
 
 ```toml
 # ~/.config/tippletree/profiles/work.toml
@@ -209,8 +211,9 @@ clears the project selection (`--global` clears the default).
 `tipple config profile create <name>` snapshots the current effective config
 into a new profile, `list`/`show`/`delete` manage profiles, and
 `tipple config profile set <name> <key> <value>` validates and sets a scalar
-key inside a profile. A missing, invalid, or misnamed profile fails with the
-profile path and the list of available profiles.
+key inside a profile. Deleting a profile also clears project and global
+selections that still reference it. A missing, invalid, or misnamed profile
+fails with the profile path and the list of available profiles.
 
 ### Hot reload
 
@@ -441,7 +444,8 @@ File logging is off unless `--log-level <error|warn|info|debug>` is passed or
 `[general] log_level` is set. Lines are appended to
 `<state dir>/logs/tippletree.log` (or `[general] log_file`) as
 `timestamp LEVEL target: message` records. The log rotates at 5 MB, keeping
-three backups (`tippletree.log.1` … `.3`). Known provider API keys and
+three backups (`tippletree.log.1` … `.3`). Known provider API keys, values
+of environment variables with a KEY/TOKEN/SECRET/PASSWORD/AUTH-style name, and
 `Bearer` tokens are scrubbed from log text before writing, and headers are
 never logged.
 

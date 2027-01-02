@@ -2902,7 +2902,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         ));
     let selected = state.session_picker_index();
     let mut lines: Vec<Line> = Vec::new();
-    let new_selected = selected == 0;
+    let new_selected = selected == 0 && state.session_search.is_empty();
     lines.push(Line::from(Span::styled(
         format!("{}n  new session", if new_selected { "▸ " } else { "  " }),
         if new_selected {
@@ -6256,6 +6256,41 @@ mod tests {
         state.session_import = Some("/tmp/dump.json".to_string());
         let importing = render(&mut state, 120, 34);
         assert!(importing.contains("Import path: /tmp/dump.json"));
+    }
+
+    #[test]
+    fn session_picker_search_does_not_highlight_new_session_row() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![
+            crate::state::SessionEntry {
+                id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                model: "m".to_string(),
+                messages: 2,
+                updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
+            },
+        ])));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        state.session_search = "cache".to_string();
+        state.apply(Event::App(crate::state::AppEvent::SessionSearchResults(
+            vec![crate::state::SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "the render cache is warm".to_string(),
+                last_used: 1_700_000_000_000,
+                message_index: 2,
+            }],
+        )));
+        let text = render(&mut state, 120, 34);
+        assert!(text.contains("  n  new session"), "{text}");
+        assert!(!text.contains("▸ n  new session"), "{text}");
     }
 
     #[test]
