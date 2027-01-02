@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+`tipple policy explain "<command>"` shows which policy rule or shell allowlist
+entry matches a shell command line, or that it would ask; `--json` emits the
+same report as JSON.
+
 The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
 `documented_allowlist_guarantees_hold` test pins every documented guarantee.

@@ -1814,6 +1814,20 @@ pub enum PolicyCheckAction {
         #[arg(long, help = "Emit JSON instead of text")]
         json: bool,
     },
+    #[command(
+        about = "Explain which policy rule or allowlist entry matches a shell command, or that it would ask"
+    )]
+    Explain {
+        #[arg(help = "Shell command line to explain")]
+        command: String,
+        #[arg(
+            long,
+            help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
     #[command(about = "Show the org, project, and user policy layers and the merged rule set")]
     Layers {
         #[arg(
@@ -7523,6 +7537,65 @@ fn undo_command(args: UndoArgs) -> Output {
 fn policy_command(args: PolicyCheckArgs) -> Output {
     let config = load_config().unwrap_or_default();
     match args.action {
+        PolicyCheckAction::Explain { command, cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            let effective = match policy_effective(&config, &workspace) {
+                Ok(effective) => effective,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let rules = match tipple_sandbox::PolicyRuleSet::from_config(&effective.policy.rules) {
+                Ok(rules) => rules,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation = rules.evaluate_with_home(
+                tipple_sandbox::PolicyAction::Exec,
+                &command,
+                &workspace,
+                home.as_deref(),
+            );
+            if evaluation.decision.is_none() && effective.policy.shell_allowlist_mode {
+                let allowlist =
+                    tipple_sandbox::ShellAllowlist::new(true, &effective.policy.shell_allowlist);
+                evaluation = allowlist.evaluate(&command);
+            }
+            let decision = evaluation
+                .decision
+                .map(|decision| decision.label())
+                .unwrap_or("ask");
+            if json {
+                let body = serde_json::json!({
+                    "action": evaluation.action.label(),
+                    "target": evaluation.target,
+                    "decision": decision,
+                    "rule": evaluation.rule.as_ref().map(|rule| rule.label()),
+                    "pattern": evaluation.rule.as_ref().map(|rule| rule.pattern.clone()),
+                    "reason": evaluation.rule.as_ref().and_then(|rule| rule.reason.clone()),
+                    "matching": evaluation.matching,
+                    "allowlist_mode": effective.policy.shell_allowlist_mode,
+                    "explanation": evaluation.explanation,
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            let mut out = format!("decision: {decision}\n");
+            match &evaluation.rule {
+                Some(rule) => {
+                    out.push_str(&format!(
+                        "rule: {} ({} {})\n",
+                        rule.label(),
+                        rule.action.label(),
+                        rule.pattern
+                    ));
+                    if let Some(reason) = &rule.reason {
+                        out.push_str(&format!("reason: {reason}\n"));
+                    }
+                }
+                None => out.push_str("rule: no rule or allowlist entry matched\n"),
+            }
+            out.push_str(&format!("target: {}\n", evaluation.target));
+            out.push_str(&format!("{}\n", evaluation.explanation));
+            Output::ok(out)
+        }
         PolicyCheckAction::Layers { cwd, json } => {
             let workspace = policy_workspace(cwd);
             policy_layers_report(&config, &workspace, json)
