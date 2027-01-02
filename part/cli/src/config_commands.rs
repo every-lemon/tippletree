@@ -766,6 +766,20 @@ pub fn validate_config(
             "container working directory must not be empty",
         ));
     }
+    if config.remote.ssh.port == Some(0) {
+        issues.push(ConfigIssue::error(
+            "remote.ssh.port",
+            "ssh port must be between 1 and 65535, got 0",
+        ));
+    }
+    for (name, profile) in &config.remote.ssh_profiles {
+        if profile.port == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("remote.ssh_profiles.{name}.port"),
+                "ssh port must be between 1 and 65535, got 0",
+            ));
+        }
+    }
 
     let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
     if !matches!(backend.as_str(), "auto" | "fallback" | "ollama" | "openai") {
@@ -2301,6 +2315,49 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_ssh_ports() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key.contains(".port") && issue.key.contains("ssh"))
+        );
+
+        config.remote.ssh.port = Some(0);
+        config.remote.ssh_profiles.insert(
+            "prod".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(0),
+                ..Default::default()
+            },
+        );
+        config.remote.ssh_profiles.insert(
+            "good".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(2222),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: remote.ssh.port: ssh port must be between 1 and 65535, got 0"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: remote.ssh_profiles.prod.port: ssh port must be between 1 and 65535, got 0"
+            ),
+            "{joined}"
+        );
+        assert!(!joined.contains("remote.ssh_profiles.good"), "{joined}");
     }
 
     #[test]
