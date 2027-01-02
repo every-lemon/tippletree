@@ -209,8 +209,9 @@ clears the project selection (`--global` clears the default).
 `tipple config profile create <name>` snapshots the current effective config
 into a new profile, `list`/`show`/`delete` manage profiles, and
 `tipple config profile set <name> <key> <value>` validates and sets a scalar
-key inside a profile. A missing, invalid, or misnamed profile fails with the
-profile path and the list of available profiles.
+key inside a profile. Deleting a profile also clears project and global
+selections that still reference it. A missing, invalid, or misnamed profile
+fails with the profile path and the list of available profiles.
 
 ### Hot reload
 

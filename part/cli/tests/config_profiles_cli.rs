@@ -368,6 +368,34 @@ fn profile_flag_overrides_selection_and_reports_errors() {
 }
 
 #[test]
+fn deleting_active_profile_clears_project_and_global_selections() {
+    let root = temp_root("delete-clears-selection");
+    for name in ["work", "studio"] {
+        let created = run_tipple(&root, &["config", "profile", "create", name]);
+        assert!(created.status.success(), "{}", stderr(&created));
+    }
+    let use_work = run_tipple(&root, &["config", "profile", "use", "work"]);
+    assert!(use_work.status.success(), "{}", stderr(&use_work));
+    let project_profile = root.join("work").join(".tippletree").join("profile");
+    assert!(project_profile.is_file());
+
+    let deleted = run_tipple(&root, &["config", "profile", "delete", "work"]);
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    assert!(!project_profile.exists());
+    assert!(stdout(&deleted).contains("cleared project selection"));
+
+    let use_global = run_tipple(&root, &["config", "profile", "use", "studio", "--global"]);
+    assert!(use_global.status.success(), "{}", stderr(&use_global));
+    let deleted = run_tipple(&root, &["config", "profile", "delete", "studio"]);
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    assert!(stdout(&deleted).contains("cleared global default"));
+    let config = fs::read_to_string(config_dir(&root).join("config.toml")).unwrap();
+    assert!(!config.contains("profile = \"studio\""), "{config}");
+    let show = run_tipple(&root, &["config", "show"]);
+    assert!(show.status.success(), "{}", stderr(&show));
+}
+
+#[test]
 fn serve_reloads_config_changes_and_reports_invalid_edits() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
