@@ -1008,3 +1008,4 @@ legacy records.
 - `apply_patch` now validates a deletion section's hunks against the file before removing it, so a patch whose removed lines do not match the file reports `hunk context not found` and leaves the file untouched, matching `PatchTool`.
 - tipple multi --list now reports the current branch of a repository checked out as a git worktree: the branch reader follows the .git pointer file to its worktree HEAD instead of only reading a .git directory.
 - ast_edit rename rejects replacements that are not identifiers (for example a name with a space or a leading digit) instead of writing broken source, and both from and to must be identifier-shaped.
+- tipple multi opens its pull request on a new branch when a repository has no manifest branch: the PR step now allows creating the branch instead of refusing with "refusing to commit or push on default branch".
