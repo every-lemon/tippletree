@@ -1778,6 +1778,104 @@ pub fn update_user_config(
     update_sparse_config(path, key, value, themes, providers, false, "config")
 }
 
+pub fn unset_config_key(path: &Path, key: &str, json: bool) -> Output {
+    let key = key.trim();
+    let segments: Vec<String> = key
+        .split('.')
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_string)
+        .collect();
+    if segments.is_empty() {
+        return unset_output(json, key, false, Some("config key is empty"), path);
+    }
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return unset_output(
+                json,
+                key,
+                false,
+                Some(&format!("{} does not exist", path.display())),
+                path,
+            );
+        }
+        Err(err) => {
+            return unset_output(
+                json,
+                key,
+                false,
+                Some(&format!("{}: {err}", path.display())),
+                path,
+            );
+        }
+    };
+    let mut root: toml::Value = match toml::from_str(&contents) {
+        Ok(value) => value,
+        Err(err) => {
+            return unset_output(
+                json,
+                key,
+                false,
+                Some(&format!("{}: {err}", path.display())),
+                path,
+            );
+        }
+    };
+    if !remove_toml_path(&mut root, &segments) {
+        return unset_output(
+            json,
+            key,
+            false,
+            Some(&format!("`{key}` is not set in {}", path.display())),
+            path,
+        );
+    }
+    let rendered = match toml::to_string_pretty(&root) {
+        Ok(rendered) => rendered,
+        Err(err) => return unset_output(json, key, false, Some(&err.to_string()), path),
+    };
+    if let Err(err) = std::fs::write(path, rendered) {
+        return unset_output(
+            json,
+            key,
+            false,
+            Some(&format!("{}: {err}", path.display())),
+            path,
+        );
+    }
+    unset_output(json, key, true, None, path)
+}
+
+fn unset_output(json: bool, key: &str, removed: bool, error: Option<&str>, path: &Path) -> Output {
+    if json {
+        let mut payload = serde_json::json!({
+            "key": key,
+            "removed": removed,
+            "path": path.display().to_string(),
+        });
+        if let Some(error) = error {
+            payload["error"] = serde_json::Value::String(error.to_string());
+        }
+        return Output {
+            stdout: format!(
+                "{}\n",
+                serde_json::to_string_pretty(&payload).unwrap_or_default()
+            ),
+            stderr: String::new(),
+            code: if removed { 0 } else { 1 },
+        };
+    }
+    match error {
+        Some(error) => Output {
+            stdout: String::new(),
+            stderr: format!("tipple config unset: {error}\n"),
+            code: 1,
+        },
+        None => Output::ok(format!("{key} = (unset)\n")),
+    }
+}
+
 fn update_sparse_config(
     path: &Path,
     key: &str,
@@ -1886,19 +1984,20 @@ fn set_toml_path(root: &mut toml::Value, path: &[String], value: toml::Value) {
     }
 }
 
-fn remove_toml_path(root: &mut toml::Value, path: &[String]) {
+fn remove_toml_path(root: &mut toml::Value, path: &[String]) -> bool {
     let Some((last, parents)) = path.split_last() else {
-        return;
+        return false;
     };
     let mut current = root;
     for key in parents {
         let Some(next) = current.as_table_mut().and_then(|table| table.get_mut(key)) else {
-            return;
+            return false;
         };
         current = next;
     }
-    if let Some(table) = current.as_table_mut() {
-        table.remove(last);
+    match current.as_table_mut() {
+        Some(table) => table.remove(last).is_some(),
+        None => false,
     }
 }
 
@@ -3128,5 +3227,59 @@ mod tests {
             apply_config_set(&mut config, "nope.nope", "1", THEMES, known_providers()).unwrap_err();
         assert!(err.contains("unknown config key"));
         assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn unset_removes_one_leaf_and_leaves_the_rest_alone() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-config-unset-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "config_version = 1\n\n[general]\ntheme = \"dark\"\ndefault_model = \"gpt-5\"\n\n[budget]\nsession_usd = 2.0\n",
+        )
+        .unwrap();
+
+        let output = unset_config_key(&path, "general.default_model", false);
+        assert_eq!(output.code, 0);
+        assert!(output.stderr.is_empty());
+        assert_eq!(output.stdout.trim(), "general.default_model = (unset)");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("default_model"));
+        let parsed: Config = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.general.theme, "dark");
+        assert_eq!(parsed.budget.session_usd, Some(2.0));
+        assert_eq!(parsed.config_version, 1);
+
+        let before = std::fs::read_to_string(&path).unwrap();
+        let missing = unset_config_key(&path, "general.default_model", false);
+        assert_eq!(missing.code, 1);
+        assert!(missing.stderr.contains("general.default_model"));
+        assert!(missing.stderr.contains("is not set"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        let json_removed = unset_config_key(&path, "general.theme", true);
+        assert_eq!(json_removed.code, 0);
+        let payload: serde_json::Value = serde_json::from_str(&json_removed.stdout).unwrap();
+        assert_eq!(payload["key"], "general.theme");
+        assert_eq!(payload["removed"], true);
+        assert!(payload.get("error").is_none());
+
+        let json_missing = unset_config_key(&path, "general.theme", true);
+        assert_eq!(json_missing.code, 1);
+        let payload: serde_json::Value = serde_json::from_str(&json_missing.stdout).unwrap();
+        assert_eq!(payload["removed"], false);
+        assert!(payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("`general.theme` is not set"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

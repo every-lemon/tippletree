@@ -839,7 +839,7 @@ Check for and apply updates
 
 ## `tipple config`
 
-Show, validate, migrate, or set configuration
+Show, validate, migrate, set, or unset configuration
 
 ### `tipple config show`
 
@@ -861,6 +861,15 @@ Set a scalar config key with validation
 | --- | --- | --- |
 | `<KEY>` | Config key, e.g. general.model or budget.daily_usd |  |
 | `<VALUE>` | New value |  |
+
+### `tipple config unset`
+
+Remove one config key from config.toml
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<KEY>` | Config key to remove, e.g. general.model |  |
+| `--json` | Print the result as JSON |  |
 
 ### `tipple config profile`
 

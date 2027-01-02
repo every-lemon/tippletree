@@ -2414,6 +2414,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config validate` | validate values and print issues with key paths; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
 | `tipple config set <key> <value>` | validate and set a common scalar key (e.g. `general.model`, `general.theme`, `general.default_provider`, `budget.daily_usd`, `tui.theme`, `keys.quit`) |
+| `tipple config unset <key> [--json]` | remove one dotted key from `config.toml`, leaving the rest of the file as it was; exits 1 when the key is not set |
 | `tipple config profile list\|show <name>` | list saved profiles (marking the active one) or print a profile overlay |
 | `tipple config profile create <name> [--force]` | snapshot the current effective config into a new profile |
 | `tipple config profile use <name> [--global]` | select a profile for this project (`.tippletree/profile`) or as the global default |
@@ -2427,6 +2428,7 @@ tipple config show
 tipple config set safe_mode.enabled true
 tipple config set general.theme forest
 tipple config set budget.daily_usd 10
+tipple config unset general.default_model
 tipple config migrate
 tipple config profile create work
 tipple config profile set work general.theme dark
