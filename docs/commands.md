@@ -1967,17 +1967,24 @@ transcripts.
 | `tipple sync` | pull, then push (a no-op when nothing changed) |
 | `tipple sync pull` | fetch the repository and apply remote changes locally |
 | `tipple sync push` | commit local changes and push them to the repository |
-| `tipple sync status` | show the remote, branch, clone path, and pending pull or push files |
+| `tipple sync status` | show the remote, branch, clone path, pending pull or push files, and each file's state and last sync time |
 
 | Flag | Meaning |
 | --- | --- |
-| `--json` | emit the summary as JSON (`remote`, `branch`, `pulled`, `pushed`, `unchanged`, `conflicts`) |
+| `--json` | emit the summary as JSON (`remote`, `branch`, `pulled`, `pushed`, `unchanged`, `conflicts`, and for `status` a `files` array of `path`, `state`, `last_synced_ms`) |
 
 ```sh
 tipple sync remote git@github.com:me/tippletree-sync.git
 tipple sync
 tipple sync status
 ```
+
+`tipple sync status --json` reports every file the sync knows about, with
+`path`, `state`, and `last_synced_ms`. The state is `synced` when the two
+copies match, `pending_pull` when the remote copy is ahead, `pending_push`
+when the local copy is ahead, and `conflict` when both sides changed since the
+last sync. `last_synced_ms` is the epoch-millisecond time the file last
+settled on both sides, or `null` for a file that has never been synced.
 
 Files are compared by content against the last synced hash recorded in
 `sync-state.json`: a file only one side has is transferred, and a file one

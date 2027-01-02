@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tipple_config::Paths;
@@ -31,6 +32,15 @@ const SECRET_PATHS: [&str; 1] = ["sync_server.token"];
 pub struct SyncState {
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    #[serde(default)]
+    pub synced_at_ms: BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileStatus {
+    pub path: String,
+    pub state: String,
+    pub last_synced_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +53,7 @@ pub struct StatusReport {
     pub pending_pull: Vec<String>,
     pub pending_push: Vec<String>,
     pub last_synced: usize,
+    pub files: Vec<FileStatus>,
 }
 
 impl StatusReport {
@@ -557,14 +568,14 @@ fn hub_upload(paths: &Paths, config: &tipple_config::Config) -> Output {
                 .map(|record| record.content == content)
                 .unwrap_or(false)
             {
-                state.files.insert(rel.clone(), hash_bytes(bytes));
+                mark_synced(&mut state, rel, hash_bytes(bytes));
                 unchanged += 1;
                 continue;
             }
             let base = existing.map(|record| record.version);
             match client.put(rel, &content, base).await {
                 Ok(PutOutcome::Stored(_)) => {
-                    state.files.insert(rel.clone(), hash_bytes(bytes));
+                    mark_synced(&mut state, rel, hash_bytes(bytes));
                     uploaded.push(rel.clone());
                 }
                 Ok(PutOutcome::Conflict(record)) => {
@@ -581,13 +592,13 @@ fn hub_upload(paths: &Paths, config: &tipple_config::Config) -> Output {
                 .map(|record| record.content == content)
                 .unwrap_or(false)
             {
-                state.files.insert(project_rel.clone(), hash_text(&content));
+                mark_synced(&mut state, &project_rel, hash_text(&content));
                 unchanged += 1;
             } else {
                 let base = existing.map(|record| record.version);
                 match client.put(&project_rel, &content, base).await {
                     Ok(PutOutcome::Stored(_)) => {
-                        state.files.insert(project_rel.clone(), hash_text(&content));
+                        mark_synced(&mut state, &project_rel, hash_text(&content));
                         uploaded.push(project_rel.clone());
                     }
                     Ok(PutOutcome::Conflict(record)) => {
@@ -769,6 +780,18 @@ fn state_path(paths: &Paths) -> PathBuf {
     paths.state_dir.join(STATE_FILE)
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn mark_synced(state: &mut SyncState, rel: &str, hash: String) {
+    state.files.insert(rel.to_string(), hash);
+    state.synced_at_ms.insert(rel.to_string(), now_ms());
+}
+
 fn load_state(path: &Path) -> SyncState {
     fs::read_to_string(path)
         .ok()
@@ -844,20 +867,33 @@ fn status_report(ctx: &SyncContext) -> Result<StatusReport, String> {
     let state = load_state(&state_path(&ctx.paths));
     let mut pending_pull = Vec::new();
     let mut pending_push = Vec::new();
+    let mut files = Vec::new();
     for rel in local.keys().chain(repo.keys()).collect::<BTreeSet<_>>() {
         let local_hash = local.get(rel).map(|bytes| hash_bytes(bytes));
         let repo_hash = repo.get(rel).map(|bytes| hash_bytes(bytes));
-        if local_hash == repo_hash {
-            continue;
-        }
         let last = state.files.get(rel);
-        match (&local_hash, &repo_hash) {
-            (Some(_), None) => pending_push.push(rel.clone()),
-            (None, Some(_)) => pending_pull.push(rel.clone()),
-            (Some(hash), Some(_)) if last == Some(hash) => pending_pull.push(rel.clone()),
-            (Some(_), Some(_)) => pending_push.push(rel.clone()),
-            (None, None) => {}
+        let kind = if local_hash == repo_hash {
+            "synced"
+        } else {
+            match (&local_hash, &repo_hash) {
+                (Some(_), None) => "pending_push",
+                (None, Some(_)) => "pending_pull",
+                (Some(hash), Some(_)) if last == Some(hash) => "pending_pull",
+                (Some(_), Some(remote_hash)) if last == Some(remote_hash) => "pending_push",
+                (Some(_), Some(_)) => "conflict",
+                (None, None) => continue,
+            }
+        };
+        match kind {
+            "pending_pull" => pending_pull.push(rel.clone()),
+            "pending_push" => pending_push.push(rel.clone()),
+            _ => {}
         }
+        files.push(FileStatus {
+            path: rel.clone(),
+            state: kind.to_string(),
+            last_synced_ms: state.synced_at_ms.get(rel).copied(),
+        });
     }
     Ok(StatusReport {
         remote: ctx.remote.clone(),
@@ -868,6 +904,7 @@ fn status_report(ctx: &SyncContext) -> Result<StatusReport, String> {
         pending_pull,
         pending_push,
         last_synced: state.files.len(),
+        files,
     })
 }
 
@@ -887,7 +924,7 @@ fn reconcile(ctx: &SyncContext, dir: &Path, direction: Direction) -> Result<Sync
         let repo_hash = repo_bytes.map(|bytes| hash_bytes(bytes));
         if local_hash == repo_hash {
             if let Some(hash) = local_hash {
-                state.files.insert(rel, hash);
+                mark_synced(&mut state, &rel, hash);
                 report.unchanged += 1;
             }
             continue;
@@ -918,7 +955,7 @@ fn reconcile(ctx: &SyncContext, dir: &Path, direction: Direction) -> Result<Sync
                         .ok_or_else(|| format!("missing local file {rel}"))?;
                     write_repo_file(dir, &rel, bytes)?;
                     if let Some(hash) = local_hash {
-                        state.files.insert(rel.clone(), hash);
+                        mark_synced(&mut state, &rel, hash);
                     }
                     report.pushed.push(rel);
                 }
@@ -930,7 +967,7 @@ fn reconcile(ctx: &SyncContext, dir: &Path, direction: Direction) -> Result<Sync
                         .ok_or_else(|| format!("missing remote file {rel}"))?;
                     write_local_file(ctx, &rel, bytes)?;
                     if let Some(hash) = repo_hash {
-                        state.files.insert(rel.clone(), hash);
+                        mark_synced(&mut state, &rel, hash);
                     }
                     report.pulled.push(rel);
                 }
@@ -951,7 +988,7 @@ fn reconcile(ctx: &SyncContext, dir: &Path, direction: Direction) -> Result<Sync
                         .ok_or_else(|| format!("missing local file {rel}"))?;
                     write_repo_file(dir, &rel, bytes)?;
                     if let Some(hash) = local_hash {
-                        state.files.insert(rel.clone(), hash);
+                        mark_synced(&mut state, &rel, hash);
                     }
                     report.pushed.push(rel.clone());
                 }
@@ -1343,6 +1380,89 @@ mod tests {
         let report = reconcile(&ctx, &dir, Direction::Both).unwrap();
         assert!(report.pushed.is_empty());
         assert_eq!(report.unchanged, 1);
+    }
+
+    #[test]
+    fn status_report_lists_each_file_with_state_and_last_sync_time() {
+        let root = temp_root("status-files");
+        let ctx = test_context(&root, "unused");
+        let dir = sync_repo_dir(&ctx.paths);
+        fs::create_dir_all(dir.join("settings")).unwrap();
+        fs::write(dir.join("settings").join("memory.md"), "from the hub\n").unwrap();
+        fs::write(ctx.paths.config_dir.join("tui.toml"), "theme = \"dark\"\n").unwrap();
+
+        let report = status_report(&ctx).unwrap();
+        let pulled = report
+            .files
+            .iter()
+            .find(|file| file.path == "settings/memory.md")
+            .expect("remote-only file is listed");
+        assert_eq!(pulled.state, "pending_pull");
+        assert_eq!(pulled.last_synced_ms, None);
+        let pushed = report
+            .files
+            .iter()
+            .find(|file| file.path == "settings/tui.toml")
+            .expect("local-only file is listed");
+        assert_eq!(pushed.state, "pending_push");
+        assert_eq!(pushed.last_synced_ms, None);
+        assert!(report
+            .pending_pull
+            .contains(&"settings/memory.md".to_string()));
+        assert!(report
+            .pending_push
+            .contains(&"settings/tui.toml".to_string()));
+
+        reconcile(&ctx, &dir, Direction::Both).unwrap();
+        let report = status_report(&ctx).unwrap();
+        for path in ["settings/memory.md", "settings/tui.toml"] {
+            let file = report
+                .files
+                .iter()
+                .find(|file| file.path == path)
+                .unwrap_or_else(|| panic!("{path} is listed"));
+            assert_eq!(file.state, "synced");
+            assert!(
+                file.last_synced_ms.unwrap_or(0) > 0,
+                "{path} should carry a sync timestamp"
+            );
+        }
+        assert!(report.pending_pull.is_empty());
+        assert!(report.pending_push.is_empty());
+
+        let payload = serde_json::to_value(&report).unwrap();
+        let files = payload["files"].as_array().expect("files is an array");
+        assert!(files.iter().any(|file| file["state"] == "synced"));
+        assert!(files[0]["path"].is_string());
+    }
+
+    #[test]
+    fn status_report_marks_a_remote_side_edit_as_pending_pull() {
+        let root = temp_root("status-conflict");
+        let ctx = test_context(&root, "unused");
+        let dir = sync_repo_dir(&ctx.paths);
+        fs::create_dir_all(dir.join("settings")).unwrap();
+        fs::write(dir.join("settings").join("memory.md"), "one\n").unwrap();
+        reconcile(&ctx, &dir, Direction::Both).unwrap();
+
+        fs::write(dir.join("settings").join("memory.md"), "two\n").unwrap();
+        let report = status_report(&ctx).unwrap();
+        let file = report
+            .files
+            .iter()
+            .find(|file| file.path == "settings/memory.md")
+            .unwrap();
+        assert_eq!(file.state, "pending_pull");
+        assert!(file.last_synced_ms.is_some());
+
+        fs::write(ctx.paths.config_dir.join("memory.md"), "local edit\n").unwrap();
+        let report = status_report(&ctx).unwrap();
+        let file = report
+            .files
+            .iter()
+            .find(|file| file.path == "settings/memory.md")
+            .unwrap();
+        assert_eq!(file.state, "conflict");
     }
 
     #[test]
