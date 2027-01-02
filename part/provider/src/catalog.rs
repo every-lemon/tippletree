@@ -28,7 +28,8 @@ pub fn curated_models() -> Vec<ModelInfo> {
 }
 
 pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
-    match provider {
+    let provider = provider.trim().to_ascii_lowercase();
+    match provider.as_str() {
         "anthropic" => vec![
             model("anthropic", "claude-opus-4-1", 200_000, 32_000, 15.0, 75.0),
             model("anthropic", "claude-sonnet-4-5", 200_000, 64_000, 3.0, 15.0),
@@ -182,7 +183,8 @@ pub fn enrich_model(provider: &str, id: &str) -> Option<ModelInfo> {
 }
 
 pub fn model_with_fallback(provider: &str, id: &str) -> ModelInfo {
-    enrich_model(provider, id).unwrap_or_else(|| ModelInfo::new(id, provider, 0))
+    enrich_model(provider, id)
+        .unwrap_or_else(|| ModelInfo::new(id, provider.trim().to_ascii_lowercase(), 0))
 }
 
 pub fn static_catalog() -> Vec<ProviderCatalog> {
@@ -231,6 +233,17 @@ mod tests {
         assert_eq!(info.provider, "ollama");
         assert_eq!(info.context_window, 0);
         assert_eq!(info.input_cost_per_million, None);
+    }
+
+    #[test]
+    fn catalog_lookups_ignore_provider_case() {
+        assert!(curated_models_for("Anthropic")
+            .iter()
+            .any(|model| model.id == "claude-sonnet-4-5"));
+        let info = enrich_model("OpenAI", "GPT-4.1").unwrap();
+        assert_eq!(info.input_cost_per_million, Some(2.0));
+        assert_eq!(info.context_window, 1_047_576);
+        assert_eq!(model_with_fallback("Ollama", "llama3.2").provider, "ollama");
     }
 
     #[test]
