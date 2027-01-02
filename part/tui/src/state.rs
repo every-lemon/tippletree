@@ -3001,6 +3001,10 @@ impl TuiState {
     pub fn set_models(&mut self, models: Vec<ModelOption>) {
         if !models.is_empty() {
             self.models = models;
+            let max = self.filtered_models().len().saturating_sub(1);
+            if let Some(picker) = self.model_picker.as_mut() {
+                picker.selected = picker.selected.min(max);
+            }
         }
     }
 
@@ -9581,6 +9585,30 @@ mod tests {
             .unwrap()
             .text()
             .contains("reviewer, deploy"));
+    }
+
+    #[test]
+    fn reloading_models_clamps_the_model_picker_selection() {
+        let model = |id: &str| ModelOption {
+            provider: "anthropic".to_string(),
+            id: id.to_string(),
+        };
+        let mut state = TuiState::new();
+        state.set_models(vec![model("one"), model("two"), model("three")]);
+        state.model_picker = Some(ModelPicker {
+            filter: String::new(),
+            selected: 2,
+        });
+        state.set_models(vec![model("one")]);
+        assert_eq!(state.model_picker.as_ref().unwrap().selected, 0);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SwitchModel {
+                provider: "anthropic".to_string(),
+                model: "one".to_string(),
+            }]
+        );
     }
 
     #[test]
