@@ -339,7 +339,9 @@ and absolute paths outside the workspace are replaced with `[REDACTED]` or
 `[path]`.
 
 Only the newest 20 crash reports are kept; older files are removed when a new
-report is written. `tipple crash-report` prints the last report, `--path` prints only its path,
+report is written. If the report cannot be written (for example a read-only
+state directory) the hook falls back to the standard panic message, and a
+closed stderr never turns the panic into an abort. `tipple crash-report` prints the last report, `--path` prints only its path,
 `--list` lists recent reports newest first (`--limit N`, default 5), and
 `--json` emits the report with its path and size. `tipple doctor` shows the
 log directory and the last crash file if present.
