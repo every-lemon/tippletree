@@ -818,7 +818,9 @@ mod tests {
             frame.extend_from_slice(&0u32.to_be_bytes());
             frame.extend_from_slice(&0u32.to_be_bytes());
             frame.extend_from_slice(payload.as_bytes());
-            frame.extend_from_slice(&0u32.to_be_bytes());
+            let mut hasher = crc32fast::Hasher::new();
+            hasher.update(&frame);
+            frame.extend_from_slice(&hasher.finalize().to_be_bytes());
             frame
         };
         let source =
