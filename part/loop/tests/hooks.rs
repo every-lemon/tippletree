@@ -502,6 +502,43 @@ async fn hook_payload_and_environment_shape() {
 }
 
 #[tokio::test]
+async fn permission_decision_hook_can_allow_ask_tool() {
+    let dir = temp_workspace("permission-allow");
+    let command = write_script(
+        &dir,
+        "permission.sh",
+        "cat >/dev/null\necho '{\"decision\":\"allow\",\"context\":\"hook approved\"}'\n",
+    );
+    let hooks = HooksConfig {
+        entries: vec![hook(HookEvent::PermissionDecision, "write", command, 2_000)],
+    };
+    let mut config = Config::default();
+    config.tools.default = Permission::Ask;
+    let registry = Arc::new(ToolRegistry::from_config_in(&config, &dir));
+    let provider = Arc::new(MockProvider::new(vec![
+        tool_events(
+            "call_1",
+            "write",
+            json!({"path": "allowed.txt", "content": "yes"}),
+        ),
+        text_events("done"),
+    ]));
+    let agent = AgentLoop::new(
+        provider,
+        registry,
+        LoopConfig::new("model").with_hooks(&hooks),
+        dir.clone(),
+    );
+    let cancel = Cancellation::new();
+    let (mut rx, handle) = agent.run_in_background(vec![Message::user("write")], cancel);
+    let outcome = handle.await.unwrap();
+    let _ = drain(&mut rx);
+    assert!(dir.join("allowed.txt").exists());
+    assert!(!tool_result_text(&outcome.messages).contains("permission denied"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn permission_decision_hook_blocks_tool() {
     let dir = temp_workspace("permission");
     let command = write_script(

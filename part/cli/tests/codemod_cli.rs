@@ -302,3 +302,32 @@ fn codemod_renames_typescript_properties_and_shorthand() {
         "class C {\n    new_api() {}\n}\nconst obj = { new_api: 1 };\nconst bare = obj.new_api;\nconst shorthand = { new_api };\nconst { new_api } = obj;\ninterface Shape {\n    new_api: string;\n}\n"
     );
 }
+
+#[test]
+fn codemod_renames_go_type_names() {
+    let root = temp_root("go-types");
+    let project = root.join("project");
+    fs::write(
+        project.join("user.go"),
+        "package main\n\ntype old_user struct{}\n\nfunc makeUser() old_user {\n\treturn old_user{}\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_user",
+            "--arg",
+            "to=new_user",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("user.go")).unwrap(),
+        "package main\n\ntype new_user struct{}\n\nfunc makeUser() new_user {\n\treturn new_user{}\n}\n"
+    );
+}

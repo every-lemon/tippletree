@@ -89,7 +89,7 @@ impl DiffRenderer {
             None => true,
         };
         if full_redraw {
-            output.push_str("\x1b[2J\x1b[H");
+            output.push_str("\x1b[2J\x1b[H\x1b[0m");
             self.style = Style::default();
             for y in 0..next.height() {
                 for x in 0..next.width() {
@@ -188,5 +188,18 @@ mod tests {
         let resized = Buffer::new(3, 1);
         let output = renderer.render(&resized);
         assert!(output.starts_with("\x1b[2J\x1b[H"));
+    }
+
+    #[test]
+    fn full_redraw_resets_terminal_style_after_a_styled_frame() {
+        let mut renderer = DiffRenderer::new();
+        let mut buffer = Buffer::new(2, 1);
+        buffer.set(0, 0, Cell::new('x').with_fg(Color::Indexed(2)));
+        let first = renderer.render(&buffer);
+        assert!(first.contains("38;5;2"));
+        let resized = Buffer::new(3, 1);
+        let output = renderer.render(&resized);
+        assert!(output.starts_with("\x1b[2J\x1b[H\x1b[0m"));
+        assert!(!output.contains("38;5;2"));
     }
 }

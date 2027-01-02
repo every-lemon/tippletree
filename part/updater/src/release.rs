@@ -78,6 +78,9 @@ fn os_matches(name: &str, os: &str) -> bool {
 }
 
 fn arch_matches(name: &str, arch: &str) -> bool {
+    if name.contains("universal") {
+        return true;
+    }
     match arch {
         "x86_64" => name.contains("x86_64") || name.contains("amd64") || name.contains("-x64"),
         "aarch64" => name.contains("aarch64") || name.contains("arm64"),
@@ -541,6 +544,32 @@ mod tests {
         assert_eq!(binary.name, "tipple-linux-x86_64.tar.gz");
         let checksum = select_checksum_asset(&release.assets).unwrap();
         assert_eq!(checksum.name, "tipple-linux-x86_64.tar.gz.sha256");
+    }
+
+    #[test]
+    fn universal_archive_covers_every_architecture() {
+        let assets = vec![
+            asset("tipple-macos-universal.tar.gz"),
+            asset("tipple-macos-universal.tar.gz.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for(&assets, "macos", "aarch64")
+                .unwrap()
+                .name,
+            "tipple-macos-universal.tar.gz"
+        );
+        assert_eq!(
+            select_binary_asset_for(&assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-macos-universal.tar.gz"
+        );
+        assert_eq!(
+            select_checksum_asset_for(&assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-macos-universal.tar.gz.sha256"
+        );
     }
 
     #[test]
