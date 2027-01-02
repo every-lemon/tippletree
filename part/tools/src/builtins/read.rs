@@ -9,6 +9,17 @@ use tipple_config::Permission;
 use tipple_sandbox::PathMode;
 
 const MAX_CONTENT_CHARS: usize = 100_000;
+const MAX_LINE_CHARS: usize = 2000;
+
+fn clip_line(line: &str) -> String {
+    let total = line.chars().count();
+    if total <= MAX_LINE_CHARS {
+        return line.to_string();
+    }
+    let mut clipped: String = line.chars().take(MAX_LINE_CHARS).collect();
+    clipped.push_str(&format!(" … [line truncated: {total} chars]"));
+    clipped
+}
 
 pub struct ReadTool;
 
@@ -91,7 +102,11 @@ impl Tool for ReadTool {
         let end_index = end.min(total);
         let mut numbered = String::new();
         for (offset, line) in lines[start_index..end_index].iter().enumerate() {
-            numbered.push_str(&format!("{:>5}\t{line}\n", start_index + offset + 1));
+            numbered.push_str(&format!(
+                "{:>5}\t{}\n",
+                start_index + offset + 1,
+                clip_line(line)
+            ));
         }
         let numbered = truncate_output(&numbered, MAX_CONTENT_CHARS);
         ctx.record_content(&full_path, &content);
@@ -147,6 +162,27 @@ mod tests {
             .await
             .unwrap();
         assert!(invalid.is_error);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clips_a_very_long_line() {
+        let dir = std::env::temp_dir().join(format!("tipple-read-long-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let long = "é".repeat(5000);
+        fs::write(dir.join("min.js"), format!("{long}\nshort line\n")).unwrap();
+        let ctx = ToolContext::new(&dir);
+        let output = ReadTool
+            .execute(json!({"path": "min.js"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert!(output.content.contains("[line truncated: 5000 chars]"));
+        assert!(output.content.contains("    2\tshort line"));
+        let first = output.content.lines().next().unwrap();
+        assert!(first.chars().count() < 2100);
+        assert!(output.display.preview.chars().count() <= 201);
         let _ = fs::remove_dir_all(&dir);
     }
 
