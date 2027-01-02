@@ -1452,6 +1452,13 @@ previous one, a `session/writer` note is appended to the transcript. `/detach`
 session to be live over `tipple serve --web`; remote SSH attach is not
 supported yet and reports a clear error.
 
+### Unreadable session files
+
+`tipple sessions list` still lists every healthy session, and each
+`<id>.jsonl` it cannot read or parse is reported on stderr as
+`warning: skipped unreadable session <id>: <reason>` so a half-written session
+does not vanish silently.
+
 ### `tipple sessions search <query>...`
 
 Ranked full-text search over past sessions. Terms are AND-ed, quoted words

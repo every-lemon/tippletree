@@ -660,12 +660,23 @@ impl SessionStore {
     }
 
     pub fn list(&self) -> Result<Vec<SessionSummary>, SessionError> {
+        let (summaries, warnings) = self.list_with_warnings()?;
+        for warning in &warnings {
+            eprintln!("warning: {warning}");
+        }
+        Ok(summaries)
+    }
+
+    pub fn list_with_warnings(&self) -> Result<(Vec<SessionSummary>, Vec<String>), SessionError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Vec::new(), Vec::new()))
+            }
             Err(err) => return Err(SessionError::Io(err.to_string())),
         };
         let mut summaries = Vec::new();
+        let mut warnings = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
             let is_jsonl = path.extension().and_then(|ext| ext.to_str()) == Some("jsonl");
@@ -679,10 +690,16 @@ impl SessionStore {
             if validate_id(&id).is_err() {
                 continue;
             }
-            if let Ok(contents) = fs::read_to_string(self.session_path(&id)) {
-                if let Ok(summary) = parse_summary(&id, &contents) {
-                    summaries.push(summary);
+            let contents = match fs::read_to_string(self.session_path(&id)) {
+                Ok(contents) => contents,
+                Err(err) => {
+                    warnings.push(format!("skipped unreadable session {id}: {err}"));
+                    continue;
                 }
+            };
+            match parse_summary(&id, &contents) {
+                Ok(summary) => summaries.push(summary),
+                Err(err) => warnings.push(format!("skipped unreadable session {id}: {err}")),
             }
         }
         summaries.sort_by(|left, right| {
@@ -692,7 +709,7 @@ impl SessionStore {
                 .then_with(|| right.updated_at.cmp(&left.updated_at))
                 .then_with(|| left.id.cmp(&right.id))
         });
-        Ok(summaries)
+        Ok((summaries, warnings))
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<SessionSearchResult>, SessionError> {
@@ -2021,6 +2038,27 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.text() == "second"));
+    }
+
+    #[test]
+    fn list_reports_unreadable_session_files() {
+        let dir = TestDir::new("unreadable");
+        let store = SessionStore::new(&dir.path);
+        let healthy = store.create("proj", "model").unwrap();
+        fs::write(store.session_path("corrupt"), "{not json").unwrap();
+        fs::write(store.session_path("truncated"), "").unwrap();
+
+        let (summaries, warnings) = store.list_with_warnings().unwrap();
+        let ids: Vec<String> = summaries.into_iter().map(|summary| summary.id).collect();
+        assert_eq!(ids, vec![healthy.id().to_string()]);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.starts_with("skipped unreadable session corrupt:")));
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.starts_with("skipped unreadable session truncated:")));
+        assert_eq!(store.list().unwrap().len(), 1);
     }
 
     #[test]
