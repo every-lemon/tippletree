@@ -2333,6 +2333,17 @@ List or apply a keybinding preset (vim, emacs, chrome, default)
 | --- | --- | --- |
 | `<NAME>` | Preset name, or `list` (default) |  |
 
+## `tipple logs`
+
+Tail the session log with a level filter and optional --follow
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `-n, --lines <LINES>` | How many matching lines to print from the end of the log | `200` |
+| `--level <LEVEL>` | Minimum level to print: error, warn, info, or debug |  |
+| `--file <PATH>` | Log file to read instead of the configured one |  |
+| `-f, --follow` | Keep printing new lines as they are written |  |
+
 ## `tipple artifacts`
 
 Write brand-styled diagram, report, changelog, and PDF artifacts

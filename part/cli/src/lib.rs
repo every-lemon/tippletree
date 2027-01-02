@@ -3407,6 +3407,7 @@ pub struct LogsArgs {
     pub follow: bool,
 }
 
+#[derive(Args, Debug)]
 pub struct CrashReportArgs {
     #[arg(
         long,
