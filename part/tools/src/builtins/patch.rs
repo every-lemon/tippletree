@@ -323,7 +323,10 @@ fn apply_all(changes: &[FileChange], ctx: &ToolContext) -> Result<usize, String>
             StepOp::Write(content) => {
                 if let Some(parent) = step.path.parent() {
                     if let Err(err) = fs::create_dir_all(parent) {
-                        Err(err.to_string())
+                        Err(format!(
+                            "cannot create directory {}: {err}",
+                            parent.display()
+                        ))
                     } else {
                         tipple_sandbox::write_file_no_follow(&step.path, content.as_bytes())
                             .map_err(|err| err.to_string())
@@ -642,6 +645,29 @@ mod tests {
         assert!(!forced.is_error);
         assert_eq!(
             fs::read_to_string(dir.join("two.txt")).unwrap(),
+            "new file\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn creates_missing_parent_directories_when_applying_a_new_file() {
+        let dir = temp_dir("nested-parent");
+        let patch = "--- /dev/null\n+++ b/missing/dir/file.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let ctx = ToolContext::new(&dir);
+        let preview = PatchTool
+            .execute(json!({"patch": patch}), &ctx)
+            .await
+            .unwrap();
+        assert!(!preview.is_error, "{}", preview.content);
+        assert!(!dir.join("missing").exists());
+        let applied = PatchTool
+            .execute(json!({"patch": patch, "apply": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!applied.is_error, "{}", applied.content);
+        assert_eq!(
+            fs::read_to_string(dir.join("missing/dir/file.txt")).unwrap(),
             "new file\n"
         );
         let _ = fs::remove_dir_all(&dir);

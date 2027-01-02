@@ -981,6 +981,16 @@ pub enum SessionsAction {
     },
     #[command(about = "Rebuild the session search index")]
     Reindex,
+    #[command(
+        name = "rm",
+        alias = "delete",
+        alias = "remove",
+        about = "Delete a saved session along with its index entry"
+    )]
+    Rm {
+        #[arg(help = "Session id")]
+        id: String,
+    },
     #[command(about = "Delete sessions older than a number of days")]
     Prune {
         #[arg(long, help = "Remove sessions not updated in this many days")]
@@ -1542,6 +1552,11 @@ pub enum HttpAction {
             help = "Override a saved request parameter"
         )]
         params: Vec<String>,
+        #[arg(
+            long,
+            help = "Allow loopback, private, and link-local targets such as a local mock server"
+        )]
+        allow_private: bool,
     },
     #[command(about = "Serve canned responses from a route table for offline runs")]
     Mock {
@@ -1651,6 +1666,13 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
+    #[command(about = "List effective config keys with secret values masked")]
+    List,
+    #[command(about = "Print one effective config value")]
+    Get {
+        #[arg(help = "Config key, e.g. providers.openai.api_key")]
+        key: String,
+    },
     #[command(about = "Print the effective config as redacted TOML")]
     Show,
     #[command(about = "Validate config values and print issues with key paths")]
@@ -3347,7 +3369,10 @@ pub struct JobsArgs {
 #[derive(Subcommand, Debug)]
 pub enum JobsAction {
     #[command(about = "List background jobs")]
-    List,
+    List {
+        #[arg(long, help = "Emit the jobs as JSON")]
+        json: bool,
+    },
     #[command(about = "Show one job's details and output tail")]
     Show {
         #[arg(help = "Job id")]
@@ -4162,9 +4187,17 @@ fn jobs_wait(registry: &tipple_jobs::JobRegistry, id: &str, timeout: u64, json: 
 
 fn jobs_command(args: JobsArgs) -> Output {
     let registry = tipple_jobs::JobRegistry::from_env();
-    match args.action.unwrap_or(JobsAction::List) {
-        JobsAction::List => match registry.list() {
-            Ok(records) => Output::ok(format_jobs_list(&records)),
+    match args.action.unwrap_or(JobsAction::List { json: false }) {
+        JobsAction::List { json } => match registry.list() {
+            Ok(records) => {
+                if json {
+                    let payload: Vec<serde_json::Value> =
+                        records.iter().map(job_record_json).collect();
+                    Output::ok(format!("{}\n", serde_json::Value::Array(payload)))
+                } else {
+                    Output::ok(format_jobs_list(&records))
+                }
+            }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
         JobsAction::Show { id, tail } => match registry.get(&id) {
@@ -6809,6 +6842,10 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 )),
                 Err(err) => sessions_error(err),
             },
+            SessionsAction::Rm { id } => match store.delete(&id) {
+                Ok(()) => Output::ok(format!("removed session {id}\n")),
+                Err(err) => sessions_error(err),
+            },
             SessionsAction::Prune { older_than } => match store.prune_days(older_than) {
                 Ok(removed) if removed.is_empty() => Output::ok("no sessions pruned\n".to_string()),
                 Ok(removed) => Output::ok(format!(
@@ -9290,6 +9327,13 @@ fn config_command(args: ConfigArgs) -> Output {
             Output::ok(report)
         }
         Some(ConfigAction::Profile(args)) => config_commands::profile_command(args.action),
+        Some(ConfigAction::List) => Output::ok(config_commands::format_config_list(&config)),
+        Some(ConfigAction::Get { key }) => {
+            match config_commands::config_value_for_key(&config, &key) {
+                Ok(value) => Output::ok(format!("{key} = {value}\n")),
+                Err(err) => Output::error(format!("tipple config: {err}")),
+            }
+        }
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
         Some(ConfigAction::Validate) => {
             let themes = tipple_tui::theme::theme_names();
@@ -10760,6 +10804,30 @@ mod tests {
         assert!(verbose
             .stderr
             .contains("detail: provider authentication error"));
+    }
+
+    #[test]
+    fn sessions_rm_parses_and_reports_unknown_ids() {
+        match Cli::try_parse_from(["tipple", "sessions", "rm", "abc123"])
+            .unwrap()
+            .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Rm { id }) => assert_eq!(id, "abc123"),
+                _ => panic!("expected rm"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        let missing = run(["tipple", "sessions", "rm", "missing-session-id"]);
+        assert_eq!(missing.code, 1);
+        assert!(missing.stdout.is_empty());
+        assert!(
+            missing
+                .stderr
+                .contains("session not found: missing-session-id"),
+            "{}",
+            missing.stderr
+        );
     }
 
     #[test]

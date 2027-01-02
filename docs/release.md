@@ -16,7 +16,10 @@ is the `0.0.1-beta.N` series described under [Beta cuts](#beta-cuts).
   released.
 - `CHANGELOG.md` has a curated section for that version and covers every
   user-visible change since the previous tag.
-- `docs/install.md` still describes the archive layout the workflow packs.
+- `docs/install.md` and `README.md` still name every asset the workflow
+  packs; `scripts/test-install-docs.py` fails the required CI job when an
+  asset is missing from either page or a page names an archive the workflow
+  no longer builds.
 - `scripts/install.sh` and `.github/workflows/release.yml` agree: the script's
   `detect_archive` names must match the workflow's `archive` matrix entries
   (`tipple-<platform>-<arch>.tar.gz`, plus `tipple-windows-x86_64.zip`).

@@ -90,12 +90,13 @@ The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what com
 `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
-`/help`, `/quit`), `@` file mentions (including image attachments such as
+`/status`, `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
 `/explain [text]`, or `e` in visual mode) sends the selected transcript blocks,
 the composer draft, or the last tool command to the agent as an "Explain this"
-prompt. Image chips show filename,
+prompt. `/status` prints a compact summary of the current session id, model,
+token totals, cwd, and queued approval count. Image chips show filename,
 dimensions, and size; `Alt+Backspace` removes the last chip before sending, and
 text-only models warn and drop attachments cleanly. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -532,6 +533,8 @@ tipple http run get_user --param id=42
 tipple http mock routes.toml --port 8080
 ```
 
+`tipple http run` refuses loopback, private, and link-local targets unless
+`--allow-private` is passed, which a run against the local mock server needs.
 `tipple http mock <routes.toml>` serves canned responses from `[[route]]`
 entries (`method`, `path`, `status`, `headers`, `body`) on `127.0.0.1` for
 offline runs.
@@ -1781,7 +1784,7 @@ branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository
 whose branch cannot be checked out is reported and skipped.
 
-After the run tipple multi prints one combined report table: repository,
+The command exits non-zero when any repository run or pull request failed, while still printing and writing the full report. After the run tipple multi prints one combined report table: repository,
 manifest branch, base branch, the short commit each repository ended on,
 the run state, the pull request URL, and any error. The same table is written
 to the state dir at multi/multi-report.md (usually
@@ -2410,6 +2413,8 @@ defaults (theme, default provider/model, tool permissions, providers).
 | Subcommand | What it does |
 | --- | --- |
 | `tipple config` | print config path, existence, and effective defaults |
+| `tipple config list` | list effective config keys with token/secret values masked |
+| `tipple config get <key>` | print one effective config value, including secrets |
 | `tipple config show` | print effective config as TOML with secrets redacted |
 | `tipple config validate` | validate values and print issues with key paths; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
@@ -2607,7 +2612,7 @@ Job records and output logs live under `<state dir>/jobs/`; see
 `background_jobs` tool.
 
 ```sh
-tipple jobs list
+tipple jobs list [--json]
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
@@ -2615,7 +2620,9 @@ tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
-`show` prints the job metadata and the last `--tail` lines of output
+`list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
+`status`, `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`, `logPath`,
+`running`), or `[]` when there are no jobs. `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
 `wait` blocks until the job ends or `--timeout` seconds pass (default 60),

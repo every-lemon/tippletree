@@ -778,6 +778,20 @@ pub fn validate_config(
             }
         }
     }
+    if config.remote.ssh.port == Some(0) {
+        issues.push(ConfigIssue::error(
+            "remote.ssh.port",
+            "ssh port must be between 1 and 65535",
+        ));
+    }
+    for (name, profile) in &config.remote.ssh_profiles {
+        if profile.port == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("remote.ssh_profiles.{name}.port"),
+                "ssh port must be between 1 and 65535",
+            ));
+        }
+    }
     if config.remote.docker.workdir.trim().is_empty() {
         issues.push(ConfigIssue::error(
             "remote.docker.workdir",
@@ -933,6 +947,90 @@ pub fn redacted_config(config: &Config) -> Config {
         }
     }
     redacted
+}
+
+pub fn format_config_list(config: &Config) -> String {
+    let value = match toml::Value::try_from(config) {
+        Ok(value) => value,
+        Err(err) => return format!("tipple config: {err}\n"),
+    };
+    let mut entries = Vec::new();
+    flatten_config_value(&value, &mut Vec::new(), &mut entries);
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = String::new();
+    for (key, value) in entries {
+        if key_is_secret(&key) && !value.is_empty() {
+            out.push_str(&format!("{key} = <redacted>\n"));
+        } else {
+            out.push_str(&format!("{key} = {value}\n"));
+        }
+    }
+    out
+}
+
+pub fn config_value_for_key(config: &Config, key: &str) -> Result<String, String> {
+    let value = toml::Value::try_from(config).map_err(|err| err.to_string())?;
+    let mut current = &value;
+    for segment in key.trim().trim_matches('.').split('.') {
+        if segment.is_empty() {
+            continue;
+        }
+        let Some(table) = current.as_table() else {
+            return Err(format!("unknown config key `{key}`"));
+        };
+        let Some(next) = table.get(segment) else {
+            return Err(format!("unknown config key `{key}`"));
+        };
+        current = next;
+    }
+    if current.is_table() {
+        return Err(format!("`{key}` is a table, not a scalar config key"));
+    }
+    Ok(render_config_value(current))
+}
+
+fn flatten_config_value(
+    value: &toml::Value,
+    path: &mut Vec<String>,
+    entries: &mut Vec<(String, String)>,
+) {
+    if let Some(table) = value.as_table() {
+        for (key, child) in table {
+            path.push(key.clone());
+            flatten_config_value(child, path, entries);
+            path.pop();
+        }
+        return;
+    }
+    if !path.is_empty() {
+        entries.push((path.join("."), render_config_value(value)));
+    }
+}
+
+fn render_config_value(value: &toml::Value) -> String {
+    match value {
+        toml::Value::String(text) => text.clone(),
+        toml::Value::Integer(number) => number.to_string(),
+        toml::Value::Float(number) => number.to_string(),
+        toml::Value::Boolean(value) => value.to_string(),
+        toml::Value::Datetime(value) => value.to_string(),
+        toml::Value::Array(items) => {
+            let rendered: Vec<String> = items.iter().map(render_config_value).collect();
+            format!("[{}]", rendered.join(", "))
+        }
+        toml::Value::Table(_) => String::new(),
+    }
+}
+
+fn key_is_secret(path: &str) -> bool {
+    let key = path.rsplit('.').next().unwrap_or(path).to_ascii_lowercase();
+    key.contains("api_key")
+        || key.contains("apikey")
+        || key.contains("api-key")
+        || key.contains("token")
+        || key.contains("password")
+        || key.contains("secret")
+        || key.contains("credential")
 }
 
 pub fn format_config_show(config: &Config) -> String {
@@ -2749,6 +2847,46 @@ mod tests {
     }
 
     #[test]
+    fn validation_rejects_zero_ssh_ports() {
+        let mut config = Config::default();
+        config.remote.ssh.port = Some(0);
+        config.remote.ssh_profiles.insert(
+            "prod".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(0),
+                ..Default::default()
+            },
+        );
+        config.remote.ssh_profiles.insert(
+            "staging".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(2222),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: remote.ssh.port: ssh port must be between 1 and 65535"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: remote.ssh_profiles.prod.port: ssh port must be between 1 and 65535"
+            ),
+            "{joined}"
+        );
+        assert!(
+            !joined.contains("remote.ssh_profiles.staging.port"),
+            "{joined}"
+        );
+    }
+
+    #[test]
     fn validation_report_formats_and_failure_exit_state() {
         let mut config = Config::default();
         config.general.theme = "missing".to_string();
@@ -2767,6 +2905,50 @@ mod tests {
         );
         assert!(clean.contains("config is valid"));
         assert!(!has_errors(&[]));
+    }
+
+    #[test]
+    fn list_masks_secret_named_keys_and_get_reveals_them() {
+        let mut config = Config::default();
+        config
+            .providers
+            .entry("openai".to_string())
+            .or_default()
+            .api_key = Some("sk-live-secret".to_string());
+        config.issues.github_token = Some("ghp_secret".to_string());
+        config
+            .mcp
+            .servers
+            .entry("demo".to_string())
+            .or_default()
+            .bearer_token = Some("mcp-secret".to_string());
+        config.general.theme = "forest".to_string();
+
+        let listed = format_config_list(&config);
+        assert!(
+            listed.contains("providers.openai.api_key = <redacted>"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("issues.github_token = <redacted>"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("mcp.demo.bearer_token = <redacted>"),
+            "{listed}"
+        );
+        assert!(listed.contains("general.theme = forest"), "{listed}");
+        assert!(!listed.contains("sk-live-secret"), "{listed}");
+        assert!(!listed.contains("ghp_secret"), "{listed}");
+        assert!(!listed.contains("mcp-secret"), "{listed}");
+        assert_eq!(
+            config_value_for_key(&config, "providers.openai.api_key").unwrap(),
+            "sk-live-secret"
+        );
+        assert_eq!(
+            config_value_for_key(&config, "issues.github_token").unwrap(),
+            "ghp_secret"
+        );
     }
 
     #[test]
