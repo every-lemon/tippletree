@@ -122,6 +122,42 @@ fn config_set_preserves_sparse_user_config() {
 }
 
 #[test]
+fn config_list_and_validate_support_json() {
+    let root = temp_root("config-json");
+    write_config(
+        &root,
+        "[providers.openai]\napi_key = \"sk-json-secret\"\n\n[general]\ntheme = \"forest\"\n",
+    );
+    let list = run_tipple(&root, &["config", "list", "--json"]);
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let listed = String::from_utf8_lossy(&list.stdout);
+    assert!(!listed.contains("sk-json-secret"), "{listed}");
+    let parsed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(parsed["providers.openai.api_key"], "<redacted>");
+    assert_eq!(parsed["general.theme"], "forest");
+
+    let validate = run_tipple(&root, &["config", "validate", "--json"]);
+    assert!(validate.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&validate.stdout).expect("validate json parses");
+    assert_eq!(parsed["valid"], true);
+    assert_eq!(parsed["errors"], 0);
+
+    write_config(&root, "[general]\ntheme = \"missing-theme\"\n");
+    let invalid = run_tipple(&root, &["config", "validate", "--json"]);
+    assert!(!invalid.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&invalid.stdout).expect("invalid validate json parses");
+    assert_eq!(parsed["valid"], false);
+    assert!(parsed["errors"].as_u64().unwrap_or(0) >= 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn config_set_policy_preset_updates_project_policy_layer() {
     let root = temp_root("policy-project");
     let policy_dir = root.join("work").join(".tippletree");

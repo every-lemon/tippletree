@@ -1667,7 +1667,10 @@ pub struct ConfigArgs {
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
     #[command(about = "List effective config keys with secret values masked")]
-    List,
+    List {
+        #[arg(long, help = "Emit machine-readable JSON")]
+        json: bool,
+    },
     #[command(about = "Print one effective config value")]
     Get {
         #[arg(help = "Config key, e.g. providers.openai.api_key")]
@@ -1676,7 +1679,10 @@ pub enum ConfigAction {
     #[command(about = "Print the effective config as redacted TOML")]
     Show,
     #[command(about = "Validate config values and print issues with key paths")]
-    Validate,
+    Validate {
+        #[arg(long, help = "Emit machine-readable JSON")]
+        json: bool,
+    },
     #[command(about = "Upgrade config to the current schema version")]
     Migrate,
     #[command(about = "Set a scalar config key with validation")]
@@ -9446,7 +9452,14 @@ fn config_command(args: ConfigArgs) -> Output {
             Output::ok(report)
         }
         Some(ConfigAction::Profile(args)) => config_commands::profile_command(args.action),
-        Some(ConfigAction::List) => Output::ok(config_commands::format_config_list(&config)),
+        Some(ConfigAction::List { json }) => {
+            let report = if json {
+                config_commands::format_config_list_json(&config)
+            } else {
+                config_commands::format_config_list(&config)
+            };
+            Output::ok(report)
+        }
         Some(ConfigAction::Get { key }) => {
             match config_commands::config_value_for_key(&config, &key) {
                 Ok(value) => Output::ok(format!("{key} = {value}\n")),
@@ -9454,7 +9467,7 @@ fn config_command(args: ConfigArgs) -> Output {
             }
         }
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
-        Some(ConfigAction::Validate) => {
+        Some(ConfigAction::Validate { json }) => {
             let themes = tipple_tui::theme::theme_names();
             let mut issues = config_commands::validate_config(
                 &config,
@@ -9465,12 +9478,21 @@ fn config_command(args: ConfigArgs) -> Output {
             if let Ok(contents) = std::fs::read_to_string(&paths.config_file) {
                 issues.extend(config_commands::unknown_key_issues(&contents));
             }
-            let report = config_commands::format_validation_report(
-                &paths.config_file,
-                exists,
-                &config,
-                &issues,
-            );
+            let report = if json {
+                config_commands::format_validation_json(
+                    &paths.config_file,
+                    exists,
+                    &config,
+                    &issues,
+                )
+            } else {
+                config_commands::format_validation_report(
+                    &paths.config_file,
+                    exists,
+                    &config,
+                    &issues,
+                )
+            };
             Output {
                 stdout: report,
                 stderr: String::new(),

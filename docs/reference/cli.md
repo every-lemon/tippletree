@@ -853,6 +853,10 @@ Show, validate, migrate, set, or unset configuration
 
 List effective config keys with secret values masked
 
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit machine-readable JSON |  |
+
 ### `tipple config get`
 
 Print one effective config value
@@ -868,6 +872,10 @@ Print the effective config as redacted TOML
 ### `tipple config validate`
 
 Validate config values and print issues with key paths
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit machine-readable JSON |  |
 
 ### `tipple config migrate`
 
