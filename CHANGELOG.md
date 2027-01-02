@@ -660,6 +660,7 @@ legacy records.
 
 ### Documentation, release, and CI
 
+- Walking composer history back down to the draft now cancels edit-and-resend mode, so the next prompt does not unexpectedly rewind the conversation.
 - Every guide under `docs/` linked from the README index, with `tipple docs check` keeping commands, reference docs, and links in sync.
 - `docs/whats-new.md` summarizes the first beta release for release notes.
 - Release workflow builds Linux (x86_64/aarch64), macOS (aarch64/x86_64), and Windows x86_64 archives with checksums and `SHA256SUMS`; `install.sh` verifies and installs them.

@@ -7255,6 +7255,7 @@ impl TuiState {
         let Some(pos) = self.history_pos else {
             return;
         };
+        self.edit_rewind = None;
         if pos + 1 >= self.history.len() {
             self.history_pos = None;
             let draft = self.history_draft.take().unwrap_or_default();
@@ -7531,6 +7532,35 @@ mod tests {
         state.cursor = 5;
         state.apply(key(KeyCode::Up));
         assert_eq!(state.cursor, 1);
+    }
+
+    #[test]
+    fn history_down_clears_edit_rewind_and_stops_at_ends() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "second");
+        assert!(state.edit_rewind.is_some());
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "first");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "first");
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.input, "second");
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.input, "");
+        assert!(state.edit_rewind.is_none());
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.input, "");
+        typed(&mut state, "fresh");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Submit(text) if text == "fresh")));
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Rewind { .. })));
     }
 
     #[test]
