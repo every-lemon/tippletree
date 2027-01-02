@@ -615,13 +615,16 @@ mod tests {
         let tool = ApplyPatchTool;
         let ctx = ToolContext::new(&dir);
         let patch = "--- a/link.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-keep\n";
-        let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
-        assert!(output.is_error);
-        assert!(
-            output.content.contains("refusing to delete symlink"),
-            "{}",
-            output.content
-        );
+        let err = tool
+            .execute(json!({"patch": patch}), &ctx)
+            .await
+            .unwrap_err();
+        match err {
+            ToolError::InvalidArgs(message) => {
+                assert!(message.contains("refusing to delete symlink"), "{message}")
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
         assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
         assert!(dir.join("link.txt").exists());
         let _ = fs::remove_dir_all(&dir);
