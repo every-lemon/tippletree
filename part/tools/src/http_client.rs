@@ -943,17 +943,14 @@ mod tests {
             ..Default::default()
         };
         let response = send(&spec, &Config::default()).await.unwrap();
+        let body = response.body.to_ascii_lowercase();
+        assert!(!body.contains("header-api-key-value"), "{}", response.body);
+        assert!(body.contains("x-api-key: ***"), "{}", response.body);
         assert!(
-            !response.body.contains("header-api-key-value"),
+            body.contains("accept: application/json"),
             "{}",
             response.body
         );
-        assert!(
-            response.body.contains("X-API-Key: ***"),
-            "{}",
-            response.body
-        );
-        assert!(response.body.contains("Accept: application/json"));
         assert!(!format_response(&response).contains("header-api-key-value"));
     }
 
