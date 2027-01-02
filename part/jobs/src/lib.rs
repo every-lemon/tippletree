@@ -718,14 +718,11 @@ mod tests {
         let (text, rotated) = follower.poll(4096).unwrap();
         assert_eq!(text, "rot\n");
         assert!(rotated);
-        #[cfg(unix)]
-        {
-            let _ = fs::remove_file(&path);
-            fs::write(&path, "fresh\n").unwrap();
-            let (text, rotated) = follower.poll(4096).unwrap();
-            assert_eq!(text, "fresh\n");
-            assert!(rotated);
-        }
+        let _ = fs::remove_file(&path);
+        fs::write(&path, "go").unwrap();
+        let (text, rotated) = follower.poll(4096).unwrap();
+        assert_eq!(text, "go");
+        assert!(rotated);
         let mut at_end = LogFollower::open(&path);
         at_end.start_at_end();
         assert_eq!(at_end.offset(), fs::metadata(&path).unwrap().len());
