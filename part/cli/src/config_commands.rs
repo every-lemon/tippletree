@@ -811,6 +811,12 @@ pub fn validate_config(
             "release version file must not be empty",
         ));
     }
+    if config.release.changelog_file.trim().is_empty() {
+        issues.push(ConfigIssue::error(
+            "release.changelog_file",
+            "release changelog file must not be empty",
+        ));
+    }
 
     let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
     if !matches!(backend.as_str(), "auto" | "fallback" | "ollama" | "openai") {
@@ -2500,6 +2506,20 @@ mod tests {
             issues
                 .iter()
                 .any(|issue| issue.key == "release.version_file"
+                    && issue.message.contains("must not be empty")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_empty_release_changelog_file() {
+        let mut config = Config::default();
+        config.release.changelog_file = "  ".to_string();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.key == "release.changelog_file"
                     && issue.message.contains("must not be empty")),
             "{issues:?}"
         );

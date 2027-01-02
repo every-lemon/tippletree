@@ -430,6 +430,11 @@ impl MergeQueue {
         if branch.is_empty() {
             return Err(SwarmError::Invalid("branch must not be empty".to_string()));
         }
+        if branch.starts_with('-') {
+            return Err(SwarmError::Invalid(
+                "branch must not start with '-'".to_string(),
+            ));
+        }
         let _lock = acquire_lock(&self.root)?;
         let mut file = self.load()?;
         if let Some(existing) = file
@@ -880,6 +885,20 @@ mod tests {
         let next = queue.next().unwrap().unwrap();
         assert_eq!(next.id, "Q-9");
         assert_eq!(next.branch, "agent/nine");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn queue_rejects_branch_names_that_look_like_options() {
+        let root = temp_root("dash-branch");
+        let queue = MergeQueue::new(&root);
+        for branch in ["-s", "--no-ff", "-"] {
+            let err = queue.enqueue(branch, None, None).unwrap_err();
+            assert!(matches!(err, SwarmError::Invalid(_)), "{branch}: {err}");
+        }
+        assert!(queue.list().unwrap().is_empty());
+        let item = queue.enqueue("agent/alice", None, None).unwrap();
+        assert_eq!(item.branch, "agent/alice");
         let _ = fs::remove_dir_all(&root);
     }
 
