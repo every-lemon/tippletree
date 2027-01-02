@@ -1237,6 +1237,17 @@ List session turns or rewind the workspace and conversation to an earlier turn
 | `--turn <TURN>` | Turn to rewind to: keeps this turn and drops later ones (0 drops every turn) |  |
 | `--no-files` | Leave workspace files untouched and only rewind the conversation |  |
 
+## `tipple revert`
+
+List session messages or revert the conversation and workspace files to an earlier message
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--session <SESSION>` | Session id (defaults to the most recent session) |  |
+| `--list` | List messages without reverting anything |  |
+| `--message <MESSAGE>` | Message to revert to: keeps this message and drops later ones (0 drops every message) |  |
+| `--no-files` | Leave workspace files untouched and only revert the conversation |  |
+
 ## `tipple snapshot`
 
 Create, list, restore, or delete workspace snapshots

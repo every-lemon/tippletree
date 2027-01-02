@@ -20,10 +20,10 @@ pub use recovery::{
     detect_interrupted, repair_interrupted, InterruptedTurn, INTERRUPTED_TOOL_MESSAGE,
 };
 pub use store::{
-    changed_files, last_assistant_text, CompactionOutcome, RewindOutcome, Session, SessionBookmark,
-    SessionEvent, SessionExport, SessionFork, SessionInspection, SessionMeta, SessionSearchFilter,
-    SessionSearchResult, SessionState, SessionStore, SessionSummary, SessionTodo, SessionTurn,
-    SkippedSession, SESSION_SCHEMA_VERSION,
+    changed_files, last_assistant_text, CompactionOutcome, RevertOutcome, RewindOutcome, Session,
+    SessionBookmark, SessionEvent, SessionExport, SessionFork, SessionInspection, SessionMessage,
+    SessionMeta, SessionSearchFilter, SessionSearchResult, SessionState, SessionStore,
+    SessionSummary, SessionTodo, SessionTurn, SkippedSession, SESSION_SCHEMA_VERSION,
 };
 pub use worklog::{
     format_duration, format_entries, format_entry_line, format_summary, format_timestamp,

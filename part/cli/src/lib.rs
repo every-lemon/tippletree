@@ -1930,6 +1930,24 @@ pub struct RewindArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct RevertArgs {
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+    #[arg(long, help = "List messages without reverting anything")]
+    pub list: bool,
+    #[arg(
+        long,
+        help = "Message to revert to: keeps this message and drops later ones (0 drops every message)"
+    )]
+    pub message: Option<usize>,
+    #[arg(
+        long,
+        help = "Leave workspace files untouched and only revert the conversation"
+    )]
+    pub no_files: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SnapshotArgs {
     #[command(subcommand)]
     pub action: Option<SnapshotAction>,
@@ -2452,6 +2470,11 @@ pub enum Command {
         about = "List session turns or rewind the workspace and conversation to an earlier turn"
     )]
     Rewind(RewindArgs),
+    #[command(
+        name = "revert",
+        about = "List session messages or revert the conversation and workspace files to an earlier message"
+    )]
+    Revert(RevertArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
     #[command(about = "Start and manage live preview dev servers")]
@@ -8288,6 +8311,95 @@ fn rewind_command(args: RewindArgs) -> Output {
     Output::ok(out)
 }
 
+fn format_messages(messages: &[tipple_session::SessionMessage]) -> String {
+    if messages.is_empty() {
+        return "no messages in this session\n".to_string();
+    }
+    let mut out = String::new();
+    for message in messages {
+        out.push_str(&format!(
+            "{:>3}  {}  {:<9}  {}\n",
+            message.index,
+            format_timestamp(message.ts),
+            role_label(message.role),
+            message.preview
+        ));
+    }
+    out
+}
+
+fn role_label(role: tipple_provider::Role) -> &'static str {
+    match role {
+        tipple_provider::Role::System => "system",
+        tipple_provider::Role::User => "user",
+        tipple_provider::Role::Assistant => "assistant",
+        tipple_provider::Role::Tool => "tool",
+    }
+}
+
+fn revert_command(args: RevertArgs) -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match store.list() {
+            Ok(summaries) => match summaries.first() {
+                Some(summary) => summary.id.clone(),
+                None => return Output::ok("no sessions found\n".to_string()),
+            },
+            Err(err) => return Output::error(format!("tipple revert: {err}")),
+        },
+    };
+    let session = match store.open(&session_id) {
+        Ok(session) => session,
+        Err(err) => return Output::error(format!("tipple revert: {err}")),
+    };
+    let messages = match session.messages() {
+        Ok(messages) => messages,
+        Err(err) => return Output::error(format!("tipple revert: {err}")),
+    };
+    let Some(target) = args.message else {
+        return Output::ok(format_messages(&messages));
+    };
+    if args.list {
+        return Output::ok(format_messages(&messages));
+    }
+    let outcome = match session.revert_to_message(target) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple revert: {err}")),
+    };
+    if outcome.removed_messages == 0 {
+        return Output::ok(format!(
+            "session {session_id} has nothing after message {target}: {} message(s) kept\n",
+            outcome.kept_messages
+        ));
+    }
+    let mut reverted = Vec::new();
+    if !args.no_files {
+        if let Some(cutoff) = outcome.cutoff_ts {
+            let checkpoints = tipple_tools::CheckpointStore::default_state();
+            match checkpoints.revert_after(&session_id, cutoff) {
+                Ok(records) => reverted = records,
+                Err(err) => return Output::error(format!("tipple revert: {err}")),
+            }
+        }
+    }
+    let mut out = format!(
+        "reverted session {session_id} to message {}: kept {} message(s), removed {} message(s), reverted {} file checkpoint(s)\n",
+        target,
+        outcome.kept_messages,
+        outcome.removed_messages,
+        reverted.len()
+    );
+    for record in &reverted {
+        if record.existed {
+            out.push_str(&format!("  restored {} (#{})\n", record.path, record.id));
+        } else {
+            out.push_str(&format!("  removed {} (#{})\n", record.path, record.id));
+        }
+    }
+    Output::ok(out)
+}
+
 pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Path) -> String {
     if skills.is_empty() {
         return "no skills loaded\n".to_string();
@@ -10047,6 +10159,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Undo(_)) => "undo",
         Some(Command::Policy(_)) => "policy",
         Some(Command::UndoTree(_)) => "undo-tree",
+        Some(Command::Revert(_)) => "revert",
         Some(Command::Snapshot(_)) => "snapshot",
         Some(Command::Bisect(_)) => "bisect",
         Some(Command::Skills(_)) => "skills",
@@ -10155,6 +10268,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Policy(args)) => policy_command(args),
         Some(Command::UndoTree(args)) => undo_tree_command(args),
         Some(Command::Rewind(args)) => rewind_command(args),
+        Some(Command::Revert(args)) => revert_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Preview(args)) => with_runtime(preview_command(args)),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
@@ -11367,6 +11481,52 @@ mod tests {
         assert!(formatted.contains("3 msgs"));
         assert!(formatted.contains("fix parser"));
         assert!(format_turns(&[]).contains("no turns"));
+    }
+
+    #[test]
+    fn revert_args_parse_and_message_rows_format() {
+        let cli = Cli::try_parse_from(["tipple", "revert", "--message", "2", "--session", "abc"])
+            .expect("parse revert");
+        match cli.command {
+            Some(Command::Revert(args)) => {
+                assert_eq!(args.message, Some(2));
+                assert_eq!(args.session.as_deref(), Some("abc"));
+                assert!(!args.list);
+                assert!(!args.no_files);
+            }
+            _ => panic!("expected revert"),
+        }
+        let list = Cli::try_parse_from(["tipple", "revert", "--list", "--no-files"])
+            .expect("parse revert list");
+        match list.command {
+            Some(Command::Revert(args)) => {
+                assert!(args.list);
+                assert!(args.no_files);
+                assert_eq!(args.message, None);
+            }
+            _ => panic!("expected revert list"),
+        }
+        let messages = vec![
+            tipple_session::SessionMessage {
+                index: 1,
+                ts: 1_700_000_000_000,
+                role: tipple_provider::Role::User,
+                preview: "fix parser".to_string(),
+            },
+            tipple_session::SessionMessage {
+                index: 2,
+                ts: 1_700_000_001_000,
+                role: tipple_provider::Role::Assistant,
+                preview: "patched it".to_string(),
+            },
+        ];
+        let formatted = format_messages(&messages);
+        assert!(formatted.contains("1  "));
+        assert!(formatted.contains("user"));
+        assert!(formatted.contains("fix parser"));
+        assert!(formatted.contains("assistant"));
+        assert!(formatted.contains("patched it"));
+        assert!(format_messages(&[]).contains("no messages"));
     }
 
     #[test]
