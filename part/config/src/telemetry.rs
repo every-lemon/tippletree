@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const TELEMETRY_DIR: &str = "telemetry";
 pub const TELEMETRY_FILE: &str = "events.jsonl";
 pub const MAX_TELEMETRY_EVENTS: usize = 10_000;
+const MIN_TELEMETRY_LINE_BYTES: u64 = 40;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TelemetryEvent {
@@ -105,12 +106,15 @@ impl Telemetry {
             }
         }
         let existing = fs::metadata(&self.path).map(|meta| meta.len()).unwrap_or(0);
-        if existing > 0 && existing >= (MAX_TELEMETRY_EVENTS as u64 * 200) {
+        if existing >= MAX_TELEMETRY_EVENTS as u64 * MIN_TELEMETRY_LINE_BYTES {
             if let Ok(content) = fs::read_to_string(&self.path) {
                 let lines: Vec<&str> = content.lines().collect();
-                let keep = lines.len().saturating_sub(MAX_TELEMETRY_EVENTS / 2);
-                let trimmed = lines[keep..].join("\n");
-                let _ = fs::write(&self.path, format!("{trimmed}\n"));
+                let oversized = existing >= MAX_TELEMETRY_EVENTS as u64 * 200;
+                if oversized || lines.len() > MAX_TELEMETRY_EVENTS {
+                    let keep = lines.len().saturating_sub(MAX_TELEMETRY_EVENTS / 2);
+                    let trimmed = lines[keep..].join("\n");
+                    let _ = fs::write(&self.path, format!("{trimmed}\n"));
+                }
             }
         }
         if let Ok(mut file) = OpenOptions::new()
@@ -236,6 +240,31 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].kind, "tool");
         assert_eq!(events[1].name, "read");
+    }
+
+    #[test]
+    fn trims_the_file_once_it_passes_the_documented_event_count() {
+        let path = temp_path("count-trim");
+        let _ = fs::remove_file(&path);
+        let telemetry = Telemetry::with_path(&path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut content = String::new();
+        for index in 0..MAX_TELEMETRY_EVENTS + 1 {
+            content.push_str(&format!(
+                "{{\"ts\":{index},\"kind\":\"tool\",\"name\":\"n{index}\"}}\n"
+            ));
+        }
+        fs::write(&path, content).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() < MAX_TELEMETRY_EVENTS as u64 * 200);
+        telemetry.record("tool", "after", None);
+        let events = telemetry.events();
+        assert!(
+            events.len() <= MAX_TELEMETRY_EVENTS / 2 + 1,
+            "expected a trimmed file, got {} events",
+            events.len()
+        );
+        assert_eq!(events.last().unwrap().name, "after");
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
