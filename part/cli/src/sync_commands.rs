@@ -1093,11 +1093,11 @@ fn collect_dir(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
 fn collect_repo(dir: &Path, ctx: &SyncContext) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
     if dir.is_dir() {
-        for prefix in [SETTINGS_PREFIX, SESSIONS_PREFIX] {
-            if prefix == SETTINGS_PREFIX && !ctx.include_settings {
+        for prefix in [SETTINGS_PREFIX, SESSIONS_PREFIX, POLICY_PREFIX] {
+            if prefix == SESSIONS_PREFIX && !ctx.include_sessions {
                 continue;
             }
-            if prefix == SESSIONS_PREFIX && !ctx.include_sessions {
+            if prefix != SESSIONS_PREFIX && !ctx.include_settings {
                 continue;
             }
             let root = dir.join(prefix.trim_end_matches('/'));
@@ -1312,6 +1312,25 @@ mod tests {
         assert_eq!(fs::read_to_string(&written).unwrap(), text);
         assert!(local_target(&other_ctx.paths, "policy/../escape.toml").is_none());
         assert!(local_target(&other_ctx.paths, "policy/nested/org.toml").is_none());
+    }
+
+    #[test]
+    fn org_policy_records_pull_from_and_settle_in_the_repo() {
+        let root = temp_root("policy-repo");
+        let ctx = test_context(&root, "unused");
+        let dir = root.join("repo");
+        fs::create_dir_all(dir.join("policy")).unwrap();
+        let text = "[policy]\npreset = \"strict\"\n";
+        fs::write(dir.join("policy").join("org.toml"), text).unwrap();
+        let report = reconcile(&ctx, &dir, Direction::Pull).unwrap();
+        assert_eq!(report.pulled, vec!["policy/org.toml".to_string()]);
+        assert_eq!(
+            fs::read_to_string(ctx.paths.config_dir.join("policy").join("org.toml")).unwrap(),
+            text
+        );
+        let report = reconcile(&ctx, &dir, Direction::Both).unwrap();
+        assert!(report.pushed.is_empty());
+        assert_eq!(report.unchanged, 1);
     }
 
     #[test]
