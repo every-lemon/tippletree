@@ -6036,12 +6036,33 @@ async fn update_command(args: UpdateArgs) -> Output {
                     stderr: String::new(),
                     code: 0,
                 },
-                Ok(status) => Output {
-                    stdout: String::new(),
-                    stderr: format!("tipple update: updater exited with {:?}\n", status.code()),
-                    code: 1,
-                },
-                Err(err) => Output::error(format!("tipple update: {err}")),
+                Ok(status) => {
+                    let restored =
+                        tipple_updater::restore_installed_backup(&tipple_updater::RealFs, &request);
+                    Output {
+                        stdout: String::new(),
+                        stderr: format!(
+                            "tipple update: updater exited with {:?}{}\n",
+                            status.code(),
+                            if restored {
+                                " (previous binary restored)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        code: 1,
+                    }
+                }
+                Err(err) => {
+                    let restored =
+                        tipple_updater::restore_installed_backup(&tipple_updater::RealFs, &request);
+                    let mut output = Output::error(format!("tipple update: {err}"));
+                    if restored {
+                        output.stderr =
+                            format!("{}tipple update: previous binary restored\n", output.stderr);
+                    }
+                    output
+                }
             }
         }
     }
