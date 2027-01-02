@@ -1338,7 +1338,7 @@ mod tests {
     #[test]
     fn network_rules_can_ask_for_unknown_hosts() {
         let rules = PolicyRuleSet::from_config(&[config("net", "*", "ask")]).unwrap();
-        let evaluation = rules.evaluate("net", "example.org", &root());
+        let evaluation = rules.evaluate(PolicyAction::Net, "example.org", &root());
         assert_eq!(evaluation.decision, Some(PolicyDecision::Ask));
         assert_eq!(
             host_from_url("https://user:pass@Example.org:8443/path").as_deref(),
