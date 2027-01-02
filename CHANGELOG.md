@@ -35,6 +35,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - `tipple replay <fixture>` and `tipple notify` for offline fixture replay and terminal notifications.
 - `tipple remote run|sync|copy --json` failures emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON shape.
 - Changelog sections group entries by area with a first-release summary in [docs/whats-new.md](docs/whats-new.md).
+- Project home moved to `https://github.com/TippleTree/tippletree`: install URLs, updater release endpoints, package metadata, release/PR links, and docs examples point at the new organization.
 - Partial text from a provider stream that fails mid-way is no longer left on
   screen next to the retried answer: the agent emits `StreamReset` carrying
   the text already committed by earlier auto-continued requests of the same

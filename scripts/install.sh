@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="every-lemon/tippletree"
+REPO="TippleTree/tippletree"
 PREFIX="${HOME}/.local/bin"
 VERSION=""
 
