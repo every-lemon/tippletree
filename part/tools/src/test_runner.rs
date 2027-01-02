@@ -527,6 +527,9 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
 }
 
 pub fn parse_pytest(output: &str) -> ParsedTests {
+    if let Some(parsed) = parse_unittest(output) {
+        return parsed;
+    }
     let (Some(failure_re), Some(count_re)) = (pytest_failure_regex(), pytest_count_regex()) else {
         return ParsedTests::default();
     };
@@ -586,9 +589,6 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
         }
     }
     if passed.is_none() && failures.is_empty() && failed == 0 {
-        if let Some(parsed) = parse_unittest(output) {
-            return parsed;
-        }
         return match pytest_collection_failure(output) {
             Some(failure) => ParsedTests {
                 passed: Some(0),
@@ -694,7 +694,7 @@ fn parse_unittest(output: &str) -> Option<ParsedTests> {
             }
         }
     }
-    if !saw_result {
+    if !saw_result || ran.is_none() {
         return None;
     }
     let failed = failures + errors;
