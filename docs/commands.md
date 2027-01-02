@@ -2427,7 +2427,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | Subcommand | What it does |
 | --- | --- |
 | `tipple config` | print config path, existence, and effective defaults |
-| `tipple config list [--json]` | list effective config keys with token/secret values masked, optionally as JSON |
+| `tipple config list [--json]` | list effective config keys with secrets masked the same way `config show` does (provider keys, tokens, MCP `env`/`headers` values, database passwords), optionally as JSON |
 | `tipple config get <key>` | print one effective config value, including secrets |
 | `tipple config show` | print effective config as TOML with secrets redacted |
 | `tipple config validate [--json]` | validate values and print issues with key paths, optionally as JSON; exits non-zero on errors |
