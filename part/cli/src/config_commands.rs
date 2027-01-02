@@ -449,6 +449,26 @@ pub fn validate_config(
         }
     }
 
+    for (index, server) in config.lsp.servers.iter().enumerate() {
+        let key = format!("lsp.servers[{index}]");
+        if server.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "LSP server needs a command",
+            ));
+        }
+        if !server
+            .extensions
+            .iter()
+            .any(|extension| !extension.trim().trim_start_matches('.').is_empty())
+        {
+            issues.push(ConfigIssue::error(
+                format!("{key}.extensions"),
+                "LSP server needs at least one file extension",
+            ));
+        }
+    }
+
     if !config.compaction.threshold.is_finite()
         || config.compaction.threshold <= 0.0
         || config.compaction.threshold > 1.0
@@ -1875,6 +1895,46 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_lsp_servers() {
+        let mut config = Config::default();
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "  ".to_string(),
+            args: Vec::new(),
+            extensions: vec!["rs".to_string()],
+            env: Default::default(),
+        });
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "rust-analyzer".to_string(),
+            args: Vec::new(),
+            extensions: vec![" . ".to_string()],
+            env: Default::default(),
+        });
+        config.lsp.servers.push(tipple_config::LspServerConfig {
+            command: "rust-analyzer".to_string(),
+            args: Vec::new(),
+            extensions: vec!["rs".to_string()],
+            env: Default::default(),
+        });
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: lsp.servers[0].command: LSP server needs a command"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: lsp.servers[1].extensions: LSP server needs at least one file extension"
+            ),
+            "{joined}"
+        );
+        assert!(!joined.contains("lsp.servers[2]"), "{joined}");
     }
 
     #[test]
