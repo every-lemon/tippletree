@@ -251,6 +251,13 @@ fn fade_color(target: Color, progress: f32) -> Color {
     Color::Rgb(r as u8, g as u8, b as u8)
 }
 
+fn caret_label(label: &str) -> String {
+    label
+        .strip_prefix("Ctrl+")
+        .map(|rest| format!("^{rest}"))
+        .unwrap_or_else(|| label.to_string())
+}
+
 fn key_label(raw: &str) -> String {
     raw.split('+')
         .map(|part| match part.to_ascii_lowercase().as_str() {
@@ -283,18 +290,30 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             .add_modifier(Modifier::BOLD),
     );
     let separator = Span::styled("│ ", Style::default().fg(theme.muted));
+    let new_tab = key_label(&state.keymap.display_for(Action::NewTab));
+    let close_tab = key_label(&state.keymap.display_for(Action::CloseTab));
+    let sidebar = key_label(&state.keymap.display_for(Action::ToggleSidebar));
+    let new_tab_short = caret_label(&new_tab);
+    let close_tab_short = caret_label(&close_tab);
+    let sidebar_short = caret_label(&sidebar);
     let hint_candidates = [
-        (100u16, " [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar "),
-        (60, " ^T tab ^W close ^B side "),
-        (38, " ^T tab ^W close "),
-        (30, " ^T ^W "),
+        (
+            100u16,
+            format!(" [{new_tab}] tab [{close_tab}] close [{sidebar}] sidebar "),
+        ),
+        (
+            60,
+            format!(" {new_tab_short} tab {close_tab_short} close {sidebar_short} side "),
+        ),
+        (38, format!(" {new_tab_short} tab {close_tab_short} close ")),
+        (30, format!(" {new_tab_short} {close_tab_short} ")),
     ];
     let hint_text = hint_candidates
         .iter()
         .find(|(min_width, candidate)| {
             area.width >= *min_width && area.width >= 18 + candidate.chars().count() as u16 + 4
         })
-        .map(|(_, candidate)| *candidate)
+        .map(|(_, candidate)| candidate.as_str())
         .unwrap_or("");
     let hint_width = hint_text.chars().count() as u16;
     let tab_space = area.width.saturating_sub(18 + hint_width);
@@ -5211,6 +5230,19 @@ mod tests {
             code,
             crossterm::event::KeyModifiers::NONE,
         ))
+    }
+
+    #[test]
+    fn tab_bar_hint_uses_remapped_keys() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.keymap = crate::keymap::Keymap::from_config(&std::collections::BTreeMap::from([(
+            "preset".to_string(),
+            "emacs".to_string(),
+        )]));
+        let wide = render(&mut state, 120, 30);
+        assert!(wide.contains("[Alt+B] sidebar"), "wide tab bar: {wide}");
+        assert!(!wide.contains("[Ctrl+B] sidebar"), "wide tab bar: {wide}");
     }
 
     #[test]
