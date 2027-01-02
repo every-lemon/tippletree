@@ -412,7 +412,7 @@ mod tests {
         assert_eq!(plain, "{\"command\":\"cargo test --workspace\"}");
 
         let quoted = summarize_args(&serde_json::json!({
-            "command": "PASSWORD='correct horse battery staple' OPENAI_API_KEY=\"sk-proj-abc123\""
+            "command": "PASSWORD='correct horse battery staple'\nOPENAI_API_KEY=\"sk-proj-abc123\""
         }));
         assert!(!quoted.contains("correct horse battery staple"), "{quoted}");
         assert!(!quoted.contains("sk-proj-abc123"), "{quoted}");
