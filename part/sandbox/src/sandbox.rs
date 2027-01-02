@@ -954,7 +954,7 @@ fn install_denial(tokens: &[String]) -> Option<String> {
                 matches!(next, Some("pull" | "run" | "build" | "login" | "push"))
             }
             "make" => matches!(next, Some("install")),
-            "python" | "python3" => {
+            program if program.starts_with("python") => {
                 (next == Some("-m") && third == Some("pip")) || next == Some("-mpip")
             }
             _ => false,
@@ -1409,6 +1409,8 @@ mod tests {
             "python3 -m pip install requests",
             "python3 -mpip install requests",
             "python -mpip install requests",
+            "python3.12 -m pip install requests",
+            "python3.11 -mpip install requests",
             "uv pip install ruff",
             "cargo install ripgrep",
             "cargo add serde",
