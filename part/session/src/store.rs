@@ -2572,7 +2572,7 @@ mod fork_tests {
             "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/old\",\"model\":\"old-model\"}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n",
             serde_json::to_string(&Message::user("old prompt")).unwrap()
         );
-        fs::write(&path, fixture).unwrap();
+        fs::write(&path, &fixture).unwrap();
         let detected = parse_state(id, &fixture).unwrap();
         assert_eq!(detected.schema_version, 1);
         let state = store.load(id).unwrap();
