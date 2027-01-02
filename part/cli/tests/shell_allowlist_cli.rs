@@ -152,3 +152,40 @@ fn shell_allowlist_policy_check_allows_listed_and_asks_for_unlisted_commands() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn policy_simulate_reports_decision_and_source() {
+    let root = temp_root();
+    write_config(&root);
+
+    let allowed = run_tipple(
+        &root,
+        &["policy", "simulate", "cargo test --workspace", "--json"],
+    );
+    assert!(allowed.status.success(), "{}", stderr(&allowed));
+    let allowed_body: serde_json::Value =
+        serde_json::from_str(&stdout(&allowed)).expect("simulate JSON");
+    assert_eq!(allowed_body["decision"], "allow");
+    assert_eq!(allowed_body["source"], "allowlist");
+    assert_eq!(allowed_body["rule"], "shell allowlist `cargo test`");
+
+    let denied = run_tipple(
+        &root,
+        &["policy", "simulate", "git push origin main", "--json"],
+    );
+    assert!(denied.status.success(), "{}", stderr(&denied));
+    let denied_body: serde_json::Value =
+        serde_json::from_str(&stdout(&denied)).expect("simulate deny JSON");
+    assert_eq!(denied_body["decision"], "deny");
+    assert_eq!(denied_body["source"], "rule");
+    assert_eq!(denied_body["rule"], "no-force-push");
+
+    let text = run_tipple(&root, &["policy", "simulate", "git push origin main"]);
+    assert!(text.status.success(), "{}", stderr(&text));
+    let text_out = stdout(&text);
+    assert!(text_out.contains("decision: deny"), "{text_out}");
+    assert!(text_out.contains("source: rule"), "{text_out}");
+    assert!(text_out.contains("no-force-push"), "{text_out}");
+
+    let _ = fs::remove_dir_all(&root);
+}

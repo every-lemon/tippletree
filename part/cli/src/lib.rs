@@ -1866,6 +1866,20 @@ pub enum PolicyCheckAction {
         #[arg(long, help = "Emit JSON instead of text")]
         json: bool,
     },
+    #[command(
+        about = "Simulate a shell command and show whether it is allowed and by which rule or allowlist entry"
+    )]
+    Simulate {
+        #[arg(help = "Shell command line to simulate")]
+        command: String,
+        #[arg(
+            long,
+            help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
     #[command(about = "Show the org, project, and user policy layers and the merged rule set")]
     Layers {
         #[arg(
@@ -7737,6 +7751,98 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
             }
             out.push_str(&format!("target: {}\n", evaluation.target));
             out.push_str(&format!("{}\n", evaluation.explanation));
+            Output::ok(out)
+        }
+        PolicyCheckAction::Simulate { command, cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            let effective = match policy_effective(&config, &workspace) {
+                Ok(effective) => effective,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let rules = match tipple_sandbox::PolicyRuleSet::from_config(&effective.policy.rules) {
+                Ok(rules) => rules,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation = rules.evaluate_with_home(
+                tipple_sandbox::PolicyAction::Exec,
+                &command,
+                &workspace,
+                home.as_deref(),
+            );
+            let mut source = "rule";
+            if evaluation.decision.is_none() && effective.policy.shell_allowlist_mode {
+                let allowlist =
+                    tipple_sandbox::ShellAllowlist::new(true, &effective.policy.shell_allowlist);
+                let allowlist_evaluation = allowlist.evaluate(&command);
+                if allowlist_evaluation.decision.is_some() {
+                    evaluation = allowlist_evaluation;
+                    source = "allowlist";
+                }
+            }
+            let (decision, fallback) = match evaluation.decision {
+                Some(decision) => (decision.label().to_string(), None),
+                None => {
+                    let permission = config
+                        .tools
+                        .permissions
+                        .get("shell")
+                        .copied()
+                        .unwrap_or(config.tools.default);
+                    source = "default";
+                    (
+                        match permission {
+                            tipple_config::Permission::Allow => "allow",
+                            tipple_config::Permission::Ask => "ask",
+                            tipple_config::Permission::Deny => "deny",
+                        }
+                        .to_string(),
+                        Some(permission),
+                    )
+                }
+            };
+            if json {
+                let body = serde_json::json!({
+                    "action": evaluation.action.label(),
+                    "target": evaluation.target,
+                    "decision": decision,
+                    "source": source,
+                    "rule": evaluation.rule.as_ref().map(|rule| rule.label()),
+                    "pattern": evaluation.rule.as_ref().map(|rule| rule.pattern.clone()),
+                    "reason": evaluation.rule.as_ref().and_then(|rule| rule.reason.clone()),
+                    "matching": evaluation.matching,
+                    "allowlist_mode": effective.policy.shell_allowlist_mode,
+                    "explanation": evaluation.explanation,
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            let mut out = format!("decision: {decision}\nsource: {source}\n");
+            match &evaluation.rule {
+                Some(rule) => {
+                    out.push_str(&format!(
+                        "rule: {} ({} {})\n",
+                        rule.label(),
+                        rule.action.label(),
+                        rule.pattern
+                    ));
+                    if let Some(reason) = &rule.reason {
+                        out.push_str(&format!("reason: {reason}\n"));
+                    }
+                }
+                None if fallback.is_some() => {
+                    out.push_str("rule: no rule or allowlist entry matched\n")
+                }
+                None => {}
+            }
+            out.push_str(&format!("target: {}\n", evaluation.target));
+            if fallback.is_none() {
+                out.push_str(&format!("{}\n", evaluation.explanation));
+            } else {
+                out.push_str(&format!(
+                    "shell falls back to the configured default permission ({})\n",
+                    evaluation.explanation
+                ));
+            }
             Output::ok(out)
         }
         PolicyCheckAction::Layers { cwd, json } => {
