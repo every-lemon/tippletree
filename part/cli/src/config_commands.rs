@@ -1670,15 +1670,47 @@ fn update_profile_scalar(
     themes: &[&str],
     providers: &[&str],
 ) -> Result<String, String> {
+    update_sparse_config(path, key, value, themes, providers, true, "profile")
+}
+
+pub fn update_user_config(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+) -> Result<String, String> {
+    update_sparse_config(path, key, value, themes, providers, false, "config")
+}
+
+fn update_sparse_config(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+    clear_profile: bool,
+    label: &str,
+) -> Result<String, String> {
     let before = tipple_config::load_from(path).map_err(|err| err.to_string())?;
-    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-    let mut overlay: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err.to_string()),
+    };
+    let mut overlay: toml::Value = if contents.trim().is_empty() {
+        toml::Value::Table(toml::Table::new())
+    } else {
+        toml::from_str(&contents).map_err(|err| err.to_string())?
+    };
     if !overlay.is_table() {
-        return Err("profile must be a TOML table of config overrides".to_string());
+        return Err(format!("{label} must be a TOML table"));
     }
     let mut after = before.clone();
     let changed = apply_config_set(&mut after, key, value, themes, providers)?;
-    after.general.profile = None;
+    if clear_profile {
+        after.general.profile = None;
+    }
     let before_value = toml::Value::try_from(&before).map_err(|err| err.to_string())?;
     let after_value = toml::Value::try_from(&after).map_err(|err| err.to_string())?;
     let mut changes = Vec::new();

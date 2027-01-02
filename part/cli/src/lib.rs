@@ -9282,8 +9282,14 @@ fn config_command(args: ConfigArgs) -> Output {
                     Err(err) => Output::error(format!("tipple config: {err}")),
                 };
             }
-            match tipple_config::save_to(&updated, &paths.config_file) {
-                Ok(()) => Output::ok(format!("{changed}\n")),
+            match config_commands::update_user_config(
+                &paths.config_file,
+                &key,
+                &value,
+                &themes,
+                known_providers(),
+            ) {
+                Ok(changed) => Output::ok(format!("{changed}\n")),
                 Err(err) => Output::error(format!("tipple config: {err}")),
             }
         }
