@@ -7,6 +7,7 @@ Every release publishes one archive per target:
 | --- | --- | --- |
 | Linux x86_64 | `tipple-linux-x86_64.tar.gz` | `tipple` |
 | Linux aarch64 | `tipple-linux-aarch64.tar.gz` | `tipple` |
+| Linux x86_64, musl libc (Alpine, static) | `tipple-linux-x86_64-musl.tar.gz` | `tipple` |
 | macOS Apple silicon | `tipple-macos-aarch64.tar.gz` | `tipple` |
 | macOS Intel | `tipple-macos-x86_64.tar.gz` | `tipple` |
 | Windows x86_64 | `tipple-windows-x86_64.zip` | `tipple.exe` |
@@ -32,7 +33,10 @@ curl -fsSL https://raw.githubusercontent.com/every-lemon/tippletree/main/scripts
 
 The script picks the archive for the machine it runs on from `uname`
 (Linux or macOS, x86_64 or aarch64), checks it against the published SHA256
-file, installs `tipple` into `~/.local/bin`, and links `tt` beside it.
+file, installs `tipple` into `~/.local/bin`, and links `tt` beside it. On a
+musl libc Linux system (`ldd --version` reports musl, as on Alpine) it picks
+`tipple-linux-x86_64-musl.tar.gz`, which is a static binary with no libc
+dependency.
 
 Options:
 
@@ -97,8 +101,10 @@ Get-FileHash tipple-windows-x86_64.zip -Algorithm SHA256
 Expand-Archive tipple-windows-x86_64.zip -DestinationPath "$env:USERPROFILE\.local\bin"
 ```
 
-The release workflow builds all five archives on tag pushes (`v*`): Linux
-x86_64 and aarch64, macOS aarch64 and x86_64, and Windows x86_64.
+The release workflow builds six archives on tag pushes (`v*`): Linux x86_64,
+x86_64 static-musl and aarch64, macOS aarch64 and x86_64, and Windows x86_64.
+Every job extracts its own archive and runs `tipple --version` before
+uploading it, so a build that cannot start fails the release.
 
 ## Updating
 

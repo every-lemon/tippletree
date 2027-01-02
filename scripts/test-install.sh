@@ -25,6 +25,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 name="${url##*/}"
+if [ "$name" = "latest" ]; then
+  echo '{"tag_name":"v0.0.1"}'
+  exit 0
+fi
 cp "${FIXTURE_DIR}/${name}" "${out}"
 SHIM
 chmod +x "$shim/curl"
@@ -35,12 +39,13 @@ fail() {
 }
 
 write_checksum() {
+  name="${1:-$archive_name}"
   (
     cd "$fixtures"
     if command -v sha256sum >/dev/null 2>&1; then
-      sha256sum "$archive_name" > "$archive_name.sha256"
+      sha256sum "$name" > "$name.sha256"
     else
-      shasum -a 256 "$archive_name" > "$archive_name.sha256"
+      shasum -a 256 "$name" > "$name.sha256"
     fi
   )
 }
@@ -82,6 +87,31 @@ fi
 [ "$(readlink "$prefix/tt")" = "tipple" ] || fail "tt symlink target wrong"
 [ -f "$tmp/man/tipple.1" ] || fail "man page not installed"
 case "$out" in *"Installed tipple and tt"*) ;; *) fail "missing install message: $out" ;; esac
+
+musl_shim="$tmp/musl-shim"
+mkdir -p "$musl_shim"
+cat > "$musl_shim/ldd" <<'SHIM'
+#!/bin/sh
+echo "musl libc (x86_64)"
+SHIM
+cat > "$musl_shim/uname" <<'SHIM'
+#!/bin/sh
+case "$1" in
+  -s) echo Linux ;;
+  -m) echo x86_64 ;;
+  *) /usr/bin/uname "$@" ;;
+esac
+SHIM
+chmod +x "$musl_shim/ldd" "$musl_shim/uname"
+musl_archive="tipple-linux-x86_64-musl.tar.gz"
+cp "$fixtures/$archive_name" "$fixtures/$musl_archive"
+write_checksum "$musl_archive"
+musl_prefix="$tmp/musl-prefix"
+if ! out="$(PATH="$musl_shim:$shim:$PATH" FIXTURE_DIR="$fixtures" MANDIR="$tmp/musl-man" sh "$installer" --prefix "$musl_prefix" 2>&1)"; then
+  fail "musl install failed: $out"
+fi
+case "$out" in *"Downloading ${musl_archive}"*) ;; *) fail "musl archive not selected: $out" ;; esac
+[ -x "$musl_prefix/tipple" ] || fail "musl tipple binary not installed"
 
 link_stage="$tmp/link-stage"
 mkdir -p "$link_stage/man"
