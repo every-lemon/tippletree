@@ -1613,7 +1613,11 @@ List built-in and custom themes
 
 ### `tipple themes list`
 
-List built-in and custom themes
+List built-in and custom themes and mark the active one
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print themes as JSON |  |
 
 ## `tipple git`
 

@@ -1732,8 +1732,11 @@ pub struct ThemesArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ThemesAction {
-    #[command(about = "List built-in and custom themes")]
-    List,
+    #[command(about = "List built-in and custom themes and mark the active one")]
+    List {
+        #[arg(long, help = "Print themes as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -8085,7 +8088,7 @@ pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Pa
     out
 }
 
-pub fn format_themes(catalog: &tipple_tui::theme::ThemeCatalog) -> String {
+pub fn format_themes(catalog: &tipple_tui::theme::ThemeCatalog, active: &str) -> String {
     let width = catalog
         .themes()
         .iter()
@@ -8094,7 +8097,12 @@ pub fn format_themes(catalog: &tipple_tui::theme::ThemeCatalog) -> String {
         .unwrap_or(4);
     let mut out = String::new();
     for (theme, source, path) in catalog.entries() {
-        let name = format!("{:width$}", theme.name);
+        let marker = if theme.name.eq_ignore_ascii_case(active) {
+            "*"
+        } else {
+            " "
+        };
+        let name = format!("{marker} {:width$}", theme.name);
         match path {
             Some(path) => out.push_str(&format!(
                 "{name}  {:<8}  {}\n",
@@ -8343,16 +8351,47 @@ fn keys_command(args: KeysArgs) -> Output {
 }
 
 fn themes_command(args: ThemesArgs) -> Output {
-    match args.action {
-        None | Some(ThemesAction::List) => {
-            let catalog = tipple_tui::theme::default_catalog();
-            let mut output = Output::ok(format_themes(&catalog));
-            if !catalog.warnings().is_empty() {
-                output.stderr = format!("{}\n", catalog.warnings().join("\n"));
-            }
-            output
-        }
+    let json = matches!(args.action, Some(ThemesAction::List { json: true }));
+    let catalog = tipple_tui::theme::default_catalog();
+    let active = active_theme_name();
+    let text = if json {
+        format_themes_json(&catalog, &active)
+    } else {
+        format_themes(&catalog, &active)
+    };
+    let mut output = Output::ok(text);
+    if !catalog.warnings().is_empty() {
+        output.stderr = format!("{}\n", catalog.warnings().join("\n"));
     }
+    output
+}
+
+fn active_theme_name() -> String {
+    let configured = load_config()
+        .map(|config| config.general.theme)
+        .unwrap_or_default();
+    let trimmed = configured.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "default" {
+        tipple_tui::theme::DEFAULT_THEME.to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn format_themes_json(catalog: &tipple_tui::theme::ThemeCatalog, active: &str) -> String {
+    let themes: Vec<_> = catalog
+        .entries()
+        .map(|(theme, source, path)| {
+            serde_json::json!({
+                "name": theme.name,
+                "source": source.label(),
+                "path": path.map(|path| path.display().to_string()),
+                "active": theme.name.eq_ignore_ascii_case(active),
+            })
+        })
+        .collect();
+    let payload = serde_json::json!({ "active": active, "themes": themes });
+    serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
 }
 
 fn skills_command(args: SkillsArgs) -> Output {
@@ -12131,7 +12170,7 @@ mod tests {
         std::fs::write(project.join("aurora.toml"), "accent = \"#222222\"\n").unwrap();
         std::fs::write(user.join("broken.toml"), "accent = \"oops\"\n").unwrap();
         let catalog = tipple_tui::theme::ThemeCatalog::load_with_dirs(&user, &project);
-        let text = format_themes(&catalog);
+        let text = format_themes(&catalog, "tippletree");
         assert!(text.contains("dark"));
         assert!(text.contains("built-in"));
         assert!(text.contains("aurora"));
@@ -12147,6 +12186,48 @@ mod tests {
         assert_eq!(output.code, 0);
         assert!(output.stdout.contains("dark"));
         assert!(output.stdout.contains("high-contrast"));
+        assert_eq!(
+            output
+                .stdout
+                .lines()
+                .filter(|line| line.starts_with("* "))
+                .count(),
+            1
+        );
+        let json = run(["tipple", "themes", "list", "--json"]);
+        assert_eq!(json.code, 0);
+        let parsed: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+        let themes = parsed["themes"].as_array().unwrap();
+        assert_eq!(themes.len(), 6);
+        let active: Vec<_> = themes
+            .iter()
+            .filter(|theme| theme["active"] == true)
+            .map(|theme| theme["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(active.len(), 1);
+        assert_eq!(parsed["active"], active[0]);
+    }
+
+    #[test]
+    fn theme_listing_marks_the_active_theme_and_reports_json() {
+        let catalog = tipple_tui::theme::ThemeCatalog::builtin();
+        let text = format_themes(&catalog, "light");
+        let active_lines: Vec<_> = text.lines().filter(|line| line.starts_with("* ")).collect();
+        assert_eq!(active_lines.len(), 1);
+        assert!(active_lines[0].starts_with("* light"));
+        assert!(text.contains("  dark"));
+        let raw = format_themes_json(&catalog, "light");
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["active"], "light");
+        let light = parsed["themes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|theme| theme["name"] == "light")
+            .unwrap();
+        assert_eq!(light["active"], true);
+        assert_eq!(light["source"], "built-in");
+        assert!(light["path"].is_null());
     }
 
     #[test]
