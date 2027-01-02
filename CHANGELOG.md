@@ -44,6 +44,7 @@ First release of TippleTree, a terminal coding agent.
 - Safe mode (`--safe`, `TIPPLE_SAFE_MODE=1`, `[safe_mode]`, or `.tippletree/safe-mode`) denies network commands and package installs and confines writes to the workspace; subagents inherit it.
 - Policy layers merge org, project, and user policy with precedence, rule action mapping for git tools, symlink resolution, `tipple policy layers|diff|check`, and policy presets (`strict`, `balanced`, `yolo`).
 - Shell allowlist mode with wrapper-program inspection, redirection rejection, env-assignment handling, and dry-run explanations.
+- Shell allowlist mode asks for commands that use variable expansion (`$NAME`, `${NAME}`) outside single quotes and looks through `busybox` applet prefixes.
 - Secret manager lookups (1Password `op://` and Bitwarden `bw:`), OS keychain support for API keys, `tipple auth set|status|remove|migrate`, and secret scanning in commits and `secret_scan`.
 - Secret health: log scrubbing, crash-report redaction, hash-chained tool-call audit log with redaction, and redacted `tipple bug bundle` output.
 - Approval forwarding to a phone (`/approve` links, ntfy/webhook `[approval_push]`), batched and queued approvals, and `tipple approvals` telemetry for repeated allow/deny decisions.
