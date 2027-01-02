@@ -30,6 +30,19 @@ fn notify_reports_a_failing_notify_command() {
 }
 
 #[test]
+fn notify_sends_with_an_empty_title_and_body() {
+    let output = run_notify(&["--no-bell", "--title", ""], None);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("TippleTree: TippleTree"), "{stdout}");
+
+    let blank = run_notify(&["--no-bell", "   "], None);
+    assert!(blank.status.success());
+    let stdout = String::from_utf8_lossy(&blank.stdout);
+    assert!(stdout.contains("TippleTree: TippleTree"), "{stdout}");
+}
+
+#[test]
 fn notify_passes_the_body_through_the_environment() {
     let dir = std::env::temp_dir().join(format!(
         "tipple-notify-cli-{}-{}",
@@ -46,7 +59,10 @@ fn notify_passes_the_body_through_the_environment() {
         log.display()
     );
     let body = "done; $(touch pwned) `id`";
-    let output = run_notify(&["--no-bell", body], Some(&notify));
+    let output = run_notify(
+        &["--no-bell", "--title", "$(touch pwned-title); rm -rf", body],
+        Some(&notify),
+    );
     assert!(
         output.status.success(),
         "{}",
@@ -54,5 +70,6 @@ fn notify_passes_the_body_through_the_environment() {
     );
     assert_eq!(std::fs::read_to_string(&log).unwrap(), body);
     assert!(!dir.join("pwned").exists());
+    assert!(!dir.join("pwned-title").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

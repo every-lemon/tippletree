@@ -39,8 +39,9 @@ transport for editors and IDEs.
 - **Sessions** — list saved sessions, resume one, or start a new session.
 - **Transcript** — streams `message/delta`, `reasoning/delta`, tool rows,
   usage updates, and turn completion/completion errors over SSE. A
-  `message/reset` drops the partial text of an attempt that failed mid-stream
-  before the retry is streamed. Tool output
+  `message/reset` replaces the streaming bubble with the text the turn had
+  already committed, dropping the partial text of an attempt that failed
+  mid-stream before the retry is streamed. Tool output
   is collapsible and rendered with `textContent`, never `innerHTML`.
 - **Composer** — Enter sends, Shift+Enter inserts a newline, and image
   attachments are sent as base64 data to the existing `session/prompt`
@@ -127,7 +128,10 @@ task immediately (the worker skips it), or interrupts a running task by sending
 `session/cancel` to its session and marking it `canceled` once the turn stops;
 finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
 `GET /tasks/<id>/events`, which filters the shared event stream to the task's
-session and replays missed events from `Last-Event-ID`. `GET /api/status`
+session and replays missed events. Without `Last-Event-ID` the task stream
+replays its full history from the start, so connecting after completion still
+returns every event; the stream closes once the task reaches `completed`,
+`failed`, or `canceled`. `GET /api/status`
 reports `tasks` counts by state. The server binds to `127.0.0.1` by default and
 every `/tasks` route requires a bearer token, so exposing it beyond localhost
 follows the same rules as the UI.

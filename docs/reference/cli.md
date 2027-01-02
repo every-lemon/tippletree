@@ -1629,7 +1629,7 @@ Run git commands in the workspace
 
 ## `tipple jobs`
 
-List, show, attach to, or kill background jobs
+List, show, attach to, wait for, or kill background jobs
 
 ### `tipple jobs list`
 
@@ -1660,6 +1660,16 @@ Stop a running background job
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<ID>` | Job id |  |
+
+### `tipple jobs wait`
+
+Wait for a background job to finish
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Job id |  |
+| `--timeout <TIMEOUT>` | Seconds to wait before giving up | `60` |
+| `--json` | Emit the job as JSON |  |
 
 ### `tipple jobs watch`
 
