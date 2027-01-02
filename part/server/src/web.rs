@@ -209,6 +209,23 @@ struct TaskRecord {
     result: Option<Value>,
     error: Option<String>,
     created_at: u64,
+    #[serde(default)]
+    started_at: Option<u64>,
+    #[serde(default)]
+    finished_at: Option<u64>,
+    #[serde(skip)]
+    metrics_recorded: bool,
+}
+
+#[derive(Debug, Default)]
+struct TaskMetrics {
+    completed_total: u64,
+    failed_total: u64,
+    canceled_total: u64,
+    latency_ms_total: u64,
+    latency_count: u64,
+    input_tokens_total: u64,
+    output_tokens_total: u64,
 }
 
 enum CancelOutcome {
@@ -222,6 +239,7 @@ struct TaskStore {
     next_id: u64,
     tasks: BTreeMap<String, TaskRecord>,
     pending_path: Option<std::path::PathBuf>,
+    metrics: TaskMetrics,
 }
 
 impl TaskStore {
@@ -320,6 +338,9 @@ impl TaskStore {
             result: None,
             error: None,
             created_at: now_millis(),
+            started_at: None,
+            finished_at: None,
+            metrics_recorded: false,
         };
         self.tasks.insert(id, record.clone());
         self.prune_terminal();
@@ -350,6 +371,106 @@ impl TaskStore {
         }
     }
 
+    fn record_metrics(&mut self, id: &str) {
+        let Some(task) = self.tasks.get_mut(id) else {
+            return;
+        };
+        if task.metrics_recorded
+            || !matches!(
+                task.status,
+                TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Canceled
+            )
+        {
+            return;
+        }
+        task.metrics_recorded = true;
+        let status = task.status;
+        let latency = match (task.started_at, task.finished_at) {
+            (Some(start), Some(end)) if end >= start => Some(end - start),
+            _ => None,
+        };
+        let (input_tokens, output_tokens) = task
+            .result
+            .as_ref()
+            .and_then(|result| result.get("usage"))
+            .map(|usage| {
+                let input = usage
+                    .get("input_tokens")
+                    .or_else(|| usage.get("inputTokens"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let output = usage
+                    .get("output_tokens")
+                    .or_else(|| usage.get("outputTokens"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                (input, output)
+            })
+            .unwrap_or((0, 0));
+        match status {
+            TaskStatus::Completed => self.metrics.completed_total += 1,
+            TaskStatus::Failed => self.metrics.failed_total += 1,
+            TaskStatus::Canceled => self.metrics.canceled_total += 1,
+            _ => {}
+        }
+        if let Some(latency) = latency {
+            self.metrics.latency_ms_total += latency;
+            self.metrics.latency_count += 1;
+        }
+        self.metrics.input_tokens_total += input_tokens;
+        self.metrics.output_tokens_total += output_tokens;
+    }
+
+    fn render_prometheus(&self) -> String {
+        let counts = self.counts();
+        let mut out = String::new();
+        out.push_str("# HELP tipple_tasks Current headless tasks by status.\n");
+        out.push_str("# TYPE tipple_tasks gauge\n");
+        for status in ["queued", "running", "completed", "failed", "canceled"] {
+            out.push_str(&format!(
+                "tipple_tasks{{status=\"{status}\"}} {}\n",
+                counts.get(status).and_then(Value::as_u64).unwrap_or(0)
+            ));
+        }
+        out.push_str(
+            "# HELP tipple_tasks_finished_total Total headless tasks by terminal status.\n",
+        );
+        out.push_str("# TYPE tipple_tasks_finished_total counter\n");
+        out.push_str(&format!(
+            "tipple_tasks_finished_total{{status=\"completed\"}} {}\n",
+            self.metrics.completed_total
+        ));
+        out.push_str(&format!(
+            "tipple_tasks_finished_total{{status=\"failed\"}} {}\n",
+            self.metrics.failed_total
+        ));
+        out.push_str(&format!(
+            "tipple_tasks_finished_total{{status=\"canceled\"}} {}\n",
+            self.metrics.canceled_total
+        ));
+        out.push_str("# HELP tipple_task_latency_seconds Headless task latency from start to terminal state.\n");
+        out.push_str("# TYPE tipple_task_latency_seconds summary\n");
+        out.push_str(&format!(
+            "tipple_task_latency_seconds_sum {:.6}\n",
+            self.metrics.latency_ms_total as f64 / 1000.0
+        ));
+        out.push_str(&format!(
+            "tipple_task_latency_seconds_count {}\n",
+            self.metrics.latency_count
+        ));
+        out.push_str("# HELP tipple_task_tokens_total Total tokens reported by headless tasks.\n");
+        out.push_str("# TYPE tipple_task_tokens_total counter\n");
+        out.push_str(&format!(
+            "tipple_task_tokens_total{{direction=\"input\"}} {}\n",
+            self.metrics.input_tokens_total
+        ));
+        out.push_str(&format!(
+            "tipple_task_tokens_total{{direction=\"output\"}} {}\n",
+            self.metrics.output_tokens_total
+        ));
+        out
+    }
+
     fn cancel(&mut self, id: &str) -> CancelOutcome {
         let outcome = match self.tasks.get_mut(id) {
             None => return CancelOutcome::NotFound,
@@ -357,6 +478,7 @@ impl TaskStore {
                 TaskStatus::Queued => {
                     task.status = TaskStatus::Canceled;
                     task.error = Some("canceled before start".to_string());
+                    task.finished_at = Some(now_millis());
                     CancelOutcome::Canceled(task.clone())
                 }
                 TaskStatus::Canceled => CancelOutcome::Canceled(task.clone()),
@@ -364,39 +486,48 @@ impl TaskStore {
             },
         };
         if matches!(outcome, CancelOutcome::Canceled(_)) {
+            self.record_metrics(id);
             self.persist_pending();
         }
         outcome
     }
 
     fn cancel_queued(&mut self, reason: &str) -> usize {
-        let mut canceled = 0;
+        let mut canceled = Vec::new();
         for task in self.tasks.values_mut() {
             if task.status == TaskStatus::Queued {
                 task.status = TaskStatus::Canceled;
                 task.error = Some(reason.to_string());
-                canceled += 1;
+                task.finished_at = Some(now_millis());
+                canceled.push(task.id.clone());
             }
         }
-        if canceled > 0 {
+        for id in &canceled {
+            self.record_metrics(id);
+        }
+        if !canceled.is_empty() {
             self.persist_pending();
         }
-        canceled
+        canceled.len()
     }
 
     fn cancel_running(&mut self, reason: &str) -> usize {
-        let mut canceled = 0;
+        let mut canceled = Vec::new();
         for task in self.tasks.values_mut() {
             if task.status == TaskStatus::Running {
                 task.status = TaskStatus::Canceled;
                 task.error = Some(reason.to_string());
-                canceled += 1;
+                task.finished_at = Some(now_millis());
+                canceled.push(task.id.clone());
             }
         }
-        if canceled > 0 {
+        for id in &canceled {
+            self.record_metrics(id);
+        }
+        if !canceled.is_empty() {
             self.persist_pending();
         }
-        canceled
+        canceled.len()
     }
 
     fn running_session(&self) -> Option<String> {
@@ -742,6 +873,7 @@ async fn run_headless_task(
             return;
         }
         task.status = TaskStatus::Running;
+        task.started_at = Some(now_millis());
         (task.prompt.clone(), task.cwd.clone())
     };
     let cwd = cwd.unwrap_or_else(|| {
@@ -754,7 +886,9 @@ async fn run_headless_task(
         if let Some(task) = store.tasks.get_mut(&task_id) {
             task.status = TaskStatus::Failed;
             task.error = Some(format!("task cwd is no longer available: {cwd}"));
+            task.finished_at = Some(now_millis());
         }
+        store.record_metrics(&task_id);
         store.persist_pending();
         return;
     }
@@ -775,7 +909,9 @@ async fn run_headless_task(
                 if let Some(task) = store.tasks.get_mut(&task_id) {
                     task.status = TaskStatus::Failed;
                     task.error = Some(message);
+                    task.finished_at = Some(now_millis());
                 }
+                store.record_metrics(&task_id);
                 store.persist_pending();
                 return;
             }
@@ -785,7 +921,9 @@ async fn run_headless_task(
             if let Some(task) = store.tasks.get_mut(&task_id) {
                 task.status = TaskStatus::Failed;
                 task.error = Some(err.to_string());
+                task.finished_at = Some(now_millis());
             }
+            store.record_metrics(&task_id);
             store.persist_pending();
             return;
         }
@@ -819,27 +957,34 @@ async fn run_headless_task(
                     task.status = TaskStatus::Canceled;
                     task.error = Some("canceled while running".to_string());
                     task.result = value.get("result").cloned();
+                    task.finished_at = Some(now_millis());
                 } else {
                     task.status = TaskStatus::Completed;
                     task.result = value.get("result").cloned();
+                    task.finished_at = Some(now_millis());
                 }
             }
             Ok(value) if task.status == TaskStatus::Canceled => {
                 task.error = Some("canceled while running".to_string());
+                task.finished_at.get_or_insert_with(now_millis);
             }
             Ok(value) => {
                 task.status = TaskStatus::Failed;
                 task.error = Some(rpc_error_message(&value));
+                task.finished_at = Some(now_millis());
             }
             Err(_) if task.status == TaskStatus::Canceled => {
                 task.error = Some("canceled while running".to_string());
+                task.finished_at.get_or_insert_with(now_millis);
             }
             Err(err) => {
                 task.status = TaskStatus::Failed;
                 task.error = Some(err.to_string());
+                task.finished_at = Some(now_millis());
             }
         }
     }
+    store.record_metrics(&task_id);
     store.persist_pending();
 }
 
@@ -1109,20 +1254,26 @@ impl Bridge {
                     .await;
                 }
                 let mut store = self.tasks.lock().unwrap();
-                let Some(task) = store.tasks.get_mut(id) else {
-                    return CancelOutcome::NotFound;
-                };
-                match task.status {
-                    TaskStatus::Running => {
-                        task.status = TaskStatus::Canceled;
-                        task.error = Some("canceled while running".to_string());
-                        let record = task.clone();
-                        store.persist_pending();
-                        CancelOutcome::Canceled(record)
+                let outcome = {
+                    let Some(task) = store.tasks.get_mut(id) else {
+                        return CancelOutcome::NotFound;
+                    };
+                    match task.status {
+                        TaskStatus::Running => {
+                            task.status = TaskStatus::Canceled;
+                            task.error = Some("canceled while running".to_string());
+                            task.finished_at = Some(now_millis());
+                            CancelOutcome::Canceled(task.clone())
+                        }
+                        TaskStatus::Canceled => CancelOutcome::Canceled(task.clone()),
+                        _ => CancelOutcome::Conflict,
                     }
-                    TaskStatus::Canceled => CancelOutcome::Canceled(task.clone()),
-                    _ => CancelOutcome::Conflict,
+                };
+                if matches!(outcome, CancelOutcome::Canceled(_)) {
+                    store.record_metrics(id);
+                    store.persist_pending();
                 }
+                outcome
             }
         }
     }
@@ -1174,6 +1325,10 @@ impl Bridge {
 
     fn task_counts(&self) -> Value {
         self.tasks.lock().unwrap().counts()
+    }
+
+    fn render_metrics(&self) -> String {
+        self.tasks.lock().unwrap().render_prometheus()
     }
 }
 
@@ -1554,6 +1709,20 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             object.insert("tasks".to_string(), bridge.task_counts());
         }
         return write_json(&mut writer, 200, status).await;
+    }
+    if req.method == "GET" && path == "/metrics" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let body = bridge.render_metrics();
+        return write_response(
+            &mut writer,
+            200,
+            "text/plain; version=0.0.4; charset=utf-8",
+            &[("Cache-Control", "no-store")],
+            body.as_bytes(),
+        )
+        .await;
     }
     if req.method == "POST" && path == "/api/prompt" {
         if !authorized(&req, &bridge.token) {
@@ -3713,6 +3882,9 @@ mod tests {
                 result: None,
                 error: Some("canceled while running".to_string()),
                 created_at: 1,
+                started_at: None,
+                finished_at: None,
+                metrics_recorded: false,
             },
             TaskRecord {
                 id: "task-7".to_string(),
@@ -3723,6 +3895,9 @@ mod tests {
                 result: None,
                 error: None,
                 created_at: 2,
+                started_at: None,
+                finished_at: None,
+                metrics_recorded: false,
             },
         ];
         std::fs::write(&path, serde_json::to_string(&records).unwrap()).unwrap();
@@ -4007,6 +4182,51 @@ mod tests {
         assert!(store
             .tasks
             .contains_key(&format!("task-{}", MAX_RETAINED_TASKS + 10)));
+    }
+
+    #[tokio::test]
+    async fn metrics_endpoint_exposes_prometheus_task_metrics() {
+        let (handle, dir) = start_test_server().await;
+        let (status, _, _) = http_request(handle.addr, "GET", "/metrics", None, None).await;
+        assert_eq!(status, 401);
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"metrics hello"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let created: Value = serde_json::from_str(&body).unwrap();
+        let task_id = created["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &task_id, "completed").await;
+
+        let (status, body, headers) =
+            http_request(handle.addr, "GET", "/metrics", Some("test-token"), None).await;
+        assert_eq!(status, 200);
+        assert!(headers
+            .get("content-type")
+            .is_some_and(|value| value.starts_with("text/plain")));
+        assert!(
+            body.contains("tipple_tasks{status=\"completed\"} 1"),
+            "{body}"
+        );
+        assert!(body.contains("tipple_tasks_finished_total{status=\"completed\"} 1"));
+        assert!(
+            body.contains("tipple_task_latency_seconds_count 1"),
+            "{body}"
+        );
+        assert!(
+            body.contains("tipple_task_tokens_total{direction=\"input\"} 10"),
+            "{body}"
+        );
+        assert!(
+            body.contains("tipple_task_tokens_total{direction=\"output\"} 5"),
+            "{body}"
+        );
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
