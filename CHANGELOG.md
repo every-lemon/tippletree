@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+Shell allowlist mode now looks through wrapper programs (`env`, `nice`,
+`nohup`, `timeout`, `stdbuf`, `time`, `command`, `exec`) and requires the wrapped
+command to match an entry, so listing `env` or `timeout` no longer allows any
+command they wrap; `xargs` always asks.
+
 - Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
 - A model-supplied `command` override passed to `lint`, `coverage`,
