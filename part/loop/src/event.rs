@@ -160,7 +160,10 @@ mod tests {
             AgentEvent::ReasoningDelta {
                 text: "thinking".to_string(),
             },
-            AgentEvent::StreamReset,
+            AgentEvent::StreamReset {
+                text: "retry".to_string(),
+                thinking: String::new(),
+            },
             AgentEvent::ToolStart {
                 id: "call-1".to_string(),
                 name: "shell".to_string(),
@@ -267,8 +270,15 @@ mod tests {
         })
         .expect("event serializes to a value");
         assert_eq!(encoded, serde_json::json!({"TextDelta": {"text": "hi"}}));
-        let reset = serde_json::to_value(AgentEvent::StreamReset).expect("unit variant serializes");
-        assert_eq!(reset, serde_json::json!("StreamReset"));
+        let reset = serde_json::to_value(AgentEvent::StreamReset {
+            text: "retry".to_string(),
+            thinking: String::new(),
+        })
+        .expect("event serializes to a value");
+        assert_eq!(
+            reset,
+            serde_json::json!({"StreamReset": {"text": "retry", "thinking": ""}})
+        );
     }
 
     #[test]
