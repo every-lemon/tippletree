@@ -88,6 +88,7 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
 | `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `{"id", "decision": "resolved"}` or `{"id", "decision": "override", "reason"}`; a missing `id`, any other decision, or an empty override reason returns `400` |
 | `POST /api/prompt` | required | Convenience prompt submission through `session/prompt` |
+| `GET /api/health` | required | Server name, version, and default provider/model snapshot; answers `401` without the token |
 | `GET /api/status` | required | Server version, default model/provider, active jobs, and task counts |
 | `POST /tasks` | required | Queue a headless task with `{"prompt", "cwd"}`; returns `202` with a `queued` task record |
 | `GET /tasks` | required | List queued and finished headless tasks |

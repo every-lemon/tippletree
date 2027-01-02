@@ -2,6 +2,7 @@
 
 ## 0.0.1
 
+- `docs/web-ui.md` lists the `GET /api/health` route, which the web server answers with the name, version, and default provider/model snapshot (401 without the token).
 - Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
