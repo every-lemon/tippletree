@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Tool-call audit records are written under a process-wide lock, so
+  concurrent agents sharing one audit log no longer read the same tail hash
+  and append two records claiming the same predecessor, which made
+  `tipple audit-log --verify` report a broken chain.
 The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
 `documented_allowlist_guarantees_hold` test pins every documented guarantee.
