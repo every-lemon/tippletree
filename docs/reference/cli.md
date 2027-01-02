@@ -61,7 +61,7 @@ Resolve a conflicted file and print every choice made
 
 ## `tipple init`
 
-Initialize project or global TippleTree files
+Initialize project or global Tipple files
 
 | Flag | Description | Default |
 | --- | --- | --- |
@@ -847,11 +847,15 @@ Check for and apply updates
 
 ## `tipple config`
 
-Show, validate, migrate, or set configuration
+Show, validate, migrate, set, or unset configuration
 
 ### `tipple config list`
 
 List effective config keys with secret values masked
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit machine-readable JSON |  |
 
 ### `tipple config get`
 
@@ -869,6 +873,10 @@ Print the effective config as redacted TOML
 
 Validate config values and print issues with key paths
 
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit machine-readable JSON |  |
+
 ### `tipple config migrate`
 
 Upgrade config to the current schema version
@@ -881,6 +889,15 @@ Set a scalar config key with validation
 | --- | --- | --- |
 | `<KEY>` | Config key, e.g. general.model or budget.daily_usd |  |
 | `<VALUE>` | New value |  |
+
+### `tipple config unset`
+
+Remove one config key from config.toml
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<KEY>` | Config key to remove, e.g. general.model |  |
+| `--json` | Print the result as JSON |  |
 
 ### `tipple config profile`
 
@@ -1131,6 +1148,16 @@ Evaluate the configured policy rules for one action and target
 | --- | --- | --- |
 | `<ACTION>` | Action to evaluate: read, write, or exec |  |
 | `<TARGET>` | Path for read/write, or the command string for exec |  |
+| `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy explain`
+
+Explain which policy rule or allowlist entry matches a shell command, or that it would ask
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Shell command line to explain |  |
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
@@ -1668,6 +1695,7 @@ Show one job's details and output tail
 | --- | --- | --- |
 | `<ID>` | Job id |  |
 | `--tail <TAIL>` | Output lines to show | `30` |
+| `--json` | Emit the job and output tail as JSON |  |
 
 ### `tipple jobs attach`
 
@@ -2312,7 +2340,7 @@ Send a desktop terminal notification with an optional bell
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--title <TITLE>` | Notification title (default TippleTree) |  |
+| `--title <TITLE>` | Notification title (default Tipple) |  |
 | `<MESSAGE>` | Notification body |  |
 | `--no-bell` | Skip the terminal bell |  |
 

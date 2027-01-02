@@ -5006,6 +5006,8 @@ impl TuiState {
             KeyCode::Down => self.scroll_down(1),
             KeyCode::PageUp => self.scroll_up(10),
             KeyCode::PageDown => self.scroll_down(10),
+            KeyCode::Home => self.scroll_up(usize::MAX / 2),
+            KeyCode::End => self.follow_tail(),
             KeyCode::Char('g') => self.scroll_up(usize::MAX / 2),
             KeyCode::Char('G') => self.follow_tail(),
             KeyCode::Char('j') => self.scroll_down(1),
@@ -7663,6 +7665,26 @@ mod tests {
         state.apply(key(KeyCode::Char('j')));
         assert_eq!(state.scroll_from_bottom, 1);
         state.apply(key(KeyCode::Char('G')));
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn transcript_pages_and_home_end_scroll() {
+        let mut state = TuiState::new();
+        state.focus = Focus::Transcript;
+        state.apply(key(KeyCode::PageUp));
+        assert_eq!(state.scroll_from_bottom, 10);
+        state.apply(key(KeyCode::PageUp));
+        assert_eq!(state.scroll_from_bottom, 20);
+        state.apply(key(KeyCode::PageDown));
+        assert_eq!(state.scroll_from_bottom, 10);
+        state.apply(key(KeyCode::Home));
+        assert!(state.scroll_from_bottom >= usize::MAX / 2);
+        state.apply(key(KeyCode::End));
+        assert_eq!(state.scroll_from_bottom, 0);
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.scroll_from_bottom, 1);
+        state.apply(key(KeyCode::Down));
         assert_eq!(state.scroll_from_bottom, 0);
     }
 

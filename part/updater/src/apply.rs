@@ -429,7 +429,7 @@ pub fn verify_main(args: &[String]) -> i32 {
     ) {
         Ok(_) => {
             println!("health: ok");
-            println!("tippletree {} installed and verified", tipple_core::VERSION);
+            println!("tipple {} installed and verified", tipple_core::VERSION);
             0
         }
         Err(err) => {
