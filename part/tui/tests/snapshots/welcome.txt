@@ -7,7 +7,7 @@
                                             ▄██▄ ▄██▄ ▄██▄
                                             ███▀ ████ ▀███
 
-  >_ TippleTree (v0.0.1)
+  >_ TippleTree (v0.0.1-beta.1)
      /home/dev/tippletree
 
   Type a prompt · / commands · @ files · Ctrl+P palette · ? help

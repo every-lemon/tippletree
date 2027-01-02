@@ -2023,7 +2023,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                 let prefix = match line.kind {
                     '+' => "+",
                     '-' => "-",
-                    '@' => "@",
+                    '@' => "",
                     _ => " ",
                 };
                 for chunk in wrap_text(&format!(" {prefix}{}", line.text), width.max(4)) {
