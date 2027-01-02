@@ -109,9 +109,20 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
             let mut conflicts = Vec::new();
             if existing.is_none() {
                 conflicts.push(format!("{old_path}: file not found"));
-            } else if !force {
-                if let Err(message) = ctx.ensure_fresh(&resolved) {
-                    conflicts.push(format!("{old_path}: {message}"));
+            } else {
+                if !force {
+                    if let Err(message) = ctx.ensure_fresh(&resolved) {
+                        conflicts.push(format!("{old_path}: {message}"));
+                    }
+                }
+                if let Some(content) = &existing {
+                    if !file.hunks.is_empty() {
+                        match apply_hunks(content, &file.hunks, false) {
+                            Ok(remaining) if remaining.is_empty() => {}
+                            Ok(_) => conflicts.push(format!("{old_path}: hunk context not found")),
+                            Err(message) => conflicts.push(format!("{old_path}: {message}")),
+                        }
+                    }
                 }
             }
             if let Some(content) = existing.as_deref() {
@@ -696,6 +707,29 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("missing/dir/file.txt")).unwrap(),
             "new file\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_delete_with_mismatched_content_is_a_conflict() {
+        let dir = temp_dir("delete-mismatch");
+        fs::write(dir.join("gone.txt"), "actual\n").unwrap();
+        let patch = "--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("hunk context not found"),
+            "{}",
+            output.content
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("gone.txt")).unwrap(),
+            "actual\n"
         );
         let _ = fs::remove_dir_all(&dir);
     }

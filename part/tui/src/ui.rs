@@ -1280,7 +1280,7 @@ fn markdown_lines_opt(text: &str, width: usize, theme: &Theme, wrap: bool) -> Ve
     out
 }
 
-const TERMINAL_ART: &str = include_str!("../../../assets/brand/tippletree-terminal.txt");
+const TERMINAL_ART: &str = include_str!("../../../assets/brand/tipple-terminal.txt");
 
 fn terminal_art() -> Vec<&'static str> {
     TERMINAL_ART
@@ -6227,7 +6227,7 @@ mod tests {
         assert!(art.iter().all(|row| row.chars().count() <= 60));
         let mut state = TuiState::new();
         let text = render(&mut state, 100, 40);
-        assert!(text.contains("▄███  ███▄"));
+        assert!(text.contains("▀██   ▀███▄▄▄▄▄▄▄▄███▀"));
         assert!(text.contains(">_ Tipple"));
         assert!(text.contains("Tipple"));
     }
