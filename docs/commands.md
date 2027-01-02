@@ -1579,9 +1579,10 @@ Delete sessions not updated in the given number of days; prints the pruned ids.
 
 Rewrite one session file losslessly: messages superseded by the latest
 compaction snapshot are replaced by that snapshot's messages, earlier
-compaction events are dropped, and only the last usage line is kept. All other
-records (metadata, custom events, titles) stay as they are, and the session
-still loads with the same messages, usage, and cost.
+compaction events are dropped, and only the last usage line is kept. Bookmarks
+whose message index no longer exists in the compacted transcript are dropped,
+like a rewind does. All other records (metadata, custom events, titles) stay as
+they are, and the session still loads with the same messages, usage, and cost.
 
 | Flag | Meaning |
 | --- | --- |
