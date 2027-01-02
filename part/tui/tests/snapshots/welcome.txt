@@ -14,7 +14,7 @@
                                         ▀▀█████▄▄▄▄▄▄█████▀▀
                                              ▀▀▀▀▀▀▀▀▀▀
 
-  >_ Tipple (v0.0.1-beta.1)
+  >_ Tipple (v0.0.1-beta.2)
      /home/dev/tippletree
 
   Type a prompt · / commands · @ files · Ctrl+P palette · ? help
