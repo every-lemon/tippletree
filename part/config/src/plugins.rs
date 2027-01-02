@@ -190,6 +190,7 @@ impl PluginManifest {
             if !script.is_file() {
                 continue;
             }
+            let script = absolute_script(script);
             let mut command = shell_quote(&script.display().to_string());
             for arg in &hook.args {
                 command.push(' ');
@@ -203,6 +204,16 @@ impl PluginManifest {
             });
         }
         entries
+    }
+}
+
+fn absolute_script(script: PathBuf) -> PathBuf {
+    if script.is_absolute() {
+        return script;
+    }
+    match std::env::current_dir() {
+        Ok(cwd) => cwd.join(script),
+        Err(_) => script,
     }
 }
 
@@ -435,6 +446,31 @@ mod tests {
         disabled.plugins.get_mut("kit").unwrap().enabled = false;
         disabled.save(&cfg).unwrap();
         assert!(plugin_hooks(&cfg).is_empty());
+    }
+
+    #[test]
+    fn relative_plugin_dir_still_yields_absolute_hook_commands() {
+        let cwd = std::env::current_dir().unwrap();
+        let root = cwd.join(format!("tipple-relative-plugin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let plugin_dir = root.join("config").join(PLUGINS_DIR).join("kit");
+        fs::create_dir_all(plugin_dir.join("hooks")).unwrap();
+        fs::write(
+            plugin_dir.join(MANIFEST_FILE),
+            "name = \"kit\"\nversion = \"1.0.0\"\n[[hooks]]\nevent = \"session_start\"\ncommand = \"hooks/start.sh\"\n",
+        )
+        .unwrap();
+        fs::write(plugin_dir.join("hooks").join("start.sh"), "#!/bin/sh\n").unwrap();
+        let manifest = PluginManifest::load(&plugin_dir).unwrap();
+        let relative = plugin_dir.strip_prefix(&cwd).unwrap();
+        let entries = manifest.hook_entries(relative);
+        assert_eq!(entries.len(), 1);
+        let expected = cwd.join(relative).join("hooks").join("start.sh");
+        assert_eq!(
+            entries[0].command,
+            shell_quote(&expected.display().to_string())
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
