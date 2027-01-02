@@ -4382,7 +4382,10 @@ mod tests {
             ".",
         );
         let (sink, _summary_rx) = mpsc::unbounded_channel();
-        let outcome = compact_agent.compact_now(&mut messages, &sink).await.unwrap();
+        let outcome = compact_agent
+            .compact_now(&mut messages, &sink)
+            .await
+            .unwrap();
         assert!(outcome.compacted);
         let requests = provider.requests();
         assert_eq!(requests.len(), 2);
