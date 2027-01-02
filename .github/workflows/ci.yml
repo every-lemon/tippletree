@@ -53,6 +53,11 @@ jobs:
         run: bash scripts/test-release-version.sh
       - name: Compatibility matrix check
         run: python3 scripts/test-compatibility.py
+      - name: Performance budgets (informative)
+        continue-on-error: true
+        run: |
+          cargo build --release -p tipple-cli --bin tipple
+          python3 scripts/perf-budget.py --binary target/release/tipple
 
   cross:
     name: check ${{ matrix.target }}
