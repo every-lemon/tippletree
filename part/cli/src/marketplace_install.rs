@@ -283,7 +283,7 @@ pub async fn marketplace_install(
     force: bool,
     json: bool,
 ) -> Output {
-    let entry = match crate::marketplace_commands::configured_index(index).await {
+    let entry = match crate::marketplace_commands::configured_index_verified(index, None).await {
         Ok(index) => match find_entry(&index, name) {
             Some(entry) => entry.clone(),
             None => {
@@ -815,7 +815,7 @@ pub fn format_update_outcomes(outcomes: &[UpdateOutcome]) -> String {
 }
 
 pub async fn marketplace_update(name: Option<&str>, index: Option<&str>, json: bool) -> Output {
-    let index = match crate::marketplace_commands::configured_index(index).await {
+    let index = match crate::marketplace_commands::configured_index_verified(index, None).await {
         Ok(index) => index,
         Err(err) => return Output::error(format!("tipple plugins: {err}")),
     };
