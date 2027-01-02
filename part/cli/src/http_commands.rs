@@ -161,7 +161,7 @@ pub fn http_command(args: HttpArgs) -> Output {
                 Ok(config) => config,
                 Err(output) => return output,
             };
-            if config.general.offline {
+            if tipple_config::offline_mode(&config) {
                 return Output::error(
                     "tipple: http: offline mode: network access is disabled".to_string(),
                 );
