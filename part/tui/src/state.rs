@@ -3001,8 +3001,8 @@ impl TuiState {
     pub fn set_models(&mut self, models: Vec<ModelOption>) {
         if !models.is_empty() {
             self.models = models;
+            let max = self.filtered_models().len().saturating_sub(1);
             if let Some(picker) = self.model_picker.as_mut() {
-                let max = self.filtered_models().len().saturating_sub(1);
                 picker.selected = picker.selected.min(max);
             }
         }
