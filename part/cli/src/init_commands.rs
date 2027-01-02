@@ -43,10 +43,46 @@ fn ensure_file(
 }
 
 pub fn init_command(args: InitArgs) -> crate::Output {
-    match run_init(&args) {
+    match if args.wizard {
+        run_wizard_command(&args)
+    } else {
+        run_init(&args)
+    } {
         Ok(out) => crate::Output::ok(out),
         Err(err) => crate::Output::error(format!("tipple init: {err}")),
     }
+}
+
+fn resolve_project_root(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        normalize_path(
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(path),
+        )
+    }
+}
+
+fn run_wizard_command(args: &InitArgs) -> Result<String, String> {
+    let paths = tipple_config::paths();
+    let defaults = tipple_config::load().unwrap_or_default();
+    let workspace = resolve_project_root(&args.path);
+    let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
+    let mut writer = std::io::stdout();
+    let plan = crate::init_wizard::run_wizard(&mut reader, &mut writer, &defaults, &workspace)?;
+    crate::init_wizard::write_wizard_config(&plan, &paths.config_file)?;
+    let scaffold = run_init(&InitArgs {
+        path: plan.workspace.clone(),
+        global: false,
+        force: args.force,
+        wizard: false,
+    })?;
+    let mut out = crate::init_wizard::describe_plan(&plan, &paths.config_file);
+    out.push_str(&scaffold);
+    Ok(out)
 }
 
 fn run_init(args: &InitArgs) -> Result<String, String> {
@@ -78,15 +114,7 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
             )?;
         }
     } else {
-        let root = if args.path.is_absolute() {
-            args.path.clone()
-        } else {
-            normalize_path(
-                std::env::current_dir()
-                    .unwrap_or_else(|_| PathBuf::from("."))
-                    .join(&args.path),
-            )
-        };
+        let root = resolve_project_root(&args.path);
         fs::create_dir_all(&root)
             .map_err(|err| format!("cannot create {}: {err}", root.display()))?;
         let scope = root.join(".tippletree");
@@ -196,6 +224,7 @@ mod tests {
             path: root.clone(),
             global: false,
             force: false,
+            wizard: false,
         };
         let out = run_init(&args).unwrap();
         assert!(out.contains("initialized Tipple project\n"));
@@ -233,6 +262,7 @@ mod tests {
             path: root.clone(),
             global: false,
             force: true,
+            wizard: false,
         };
         let out = run_init(&args).unwrap();
         assert!(out.contains("(overwritten)"));

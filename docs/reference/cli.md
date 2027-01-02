@@ -68,6 +68,7 @@ Initialize project or global Tipple files
 | `<PATH>` | Project directory to initialize | `.` |
 | `--global` | Initialize global configuration instead of a project |  |
 | `--force` | Overwrite existing template files |  |
+| `--wizard` | Ask for provider, model, policy preset, and workspace, then write the config |  |
 
 ## `tipple migrate`
 
