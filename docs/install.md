@@ -1,6 +1,6 @@
-# Installing TippleTree
+# Installing Tipple
 
-TippleTree ships as a single binary named `tipple`, also installed as `tt`.
+Tipple ships as a single binary named `tipple`, also installed as `tt`.
 Every release publishes one archive per target:
 
 | Target | Archive | Binary |
@@ -28,7 +28,7 @@ Inside every archive:
 ## Install script
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TippleTree/tippleagent/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/tipplelabs/tippleagent/main/scripts/install.sh | sh
 ```
 
 The script picks the archive for the machine it runs on from `uname`
@@ -104,7 +104,7 @@ install paths, all built from the same release binaries:
 The Linux packages install `/usr/bin/tipple`, the `tt` symlink, the man pages
 in `/usr/share/man/man1`, and shell completions into the system completion
 directories. The Windows installer puts `tipple.exe` under
-`%LOCALAPPDATA%\Programs\TippleTree`, adds that folder to the user `Path`,
+`%LOCALAPPDATA%\Programs\Tipple`, adds that folder to the user `Path`,
 and registers an uninstaller.
 
 ## Windows
@@ -140,7 +140,7 @@ verification pass.
 ## Portable mode
 
 If a directory named `tippletree-data` exists next to the `tipple` binary,
-TippleTree runs in portable mode: config and state live inside that folder
+Tipple runs in portable mode: config and state live inside that folder
 (`tippletree-data/config.toml`, `tippletree-data/state/`) instead of
 `~/.config` and `~/.local/state`. This is useful for USB sticks or
 self-contained project installs.

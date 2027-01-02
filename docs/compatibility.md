@@ -1,6 +1,6 @@
 # Compatibility matrix
 
-What TippleTree is built and checked against: operating systems and
+What Tipple is built and checked against: operating systems and
 architectures, terminals and terminal capabilities, providers, and model
 families. Each row says whether CI verifies it automatically or whether it is
 a manual check.

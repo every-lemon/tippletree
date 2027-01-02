@@ -1,6 +1,6 @@
 # Structural search and AST edits
 
-TippleTree bundles tree-sitter grammars for Rust, TypeScript/JavaScript,
+Tipple bundles tree-sitter grammars for Rust, TypeScript/JavaScript,
 Python, and Go, exposing structure-aware search and editing tools. Unlike
 text grep, queries match syntax nodes, so they ignore comments, formatting,
 and similar-looking strings.

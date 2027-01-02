@@ -24,7 +24,7 @@ are a terminal.
 
 ## `tipple init`
 
-Initialize a project for TippleTree. Creates `.tippletree/` with `agents/`,
+Initialize a project for Tipple. Creates `.tippletree/` with `agents/`,
 `commands/`, and `skills/` directories, a `memory.md` file, and a root
 `TIPPLE.md` instructions template. Existing files are kept unless `--force` is passed.
 Use `--global` to initialize the global config directory instead.
@@ -280,7 +280,7 @@ self-contained HTML file for a saved session, styled with the active theme's
 colours. It contains inline CSS only (no external fonts, scripts, or URLs):
 user/assistant turns, collapsible reasoning blocks, tool calls with status
 and output, highlighted code blocks, and a token/cost footer under the
-TippleTree header.
+Tipple header.
 
 ```sh
 tipple sessions export abc123 --format html -o session.html
@@ -957,7 +957,7 @@ requested version is not greater than the current one.
 | `tipple release --json` | emit the plan or outcome as JSON |
 
 ```sh
-tipple release --bump minor --repo-url https://github.com/TippleTree/tippleagent
+tipple release --bump minor --repo-url https://github.com/tipplelabs/tippleagent
 tipple release --bump minor --apply --notes-file dist/notes.md
 gh release create v0.1.0 --notes-file dist/notes.md dist/*
 ```
@@ -1123,7 +1123,7 @@ tipple review --bots --pr 42            # post findings as inline PR comments
 
 ## `tipple fix-last`
 
-Explain the last failed shell command and propose a corrected one. TippleTree
+Explain the last failed shell command and propose a corrected one. Tipple
 records the command, exit code, output tail, and working directory of every
 failing shell tool call in `<state dir>/last-error.json`; a real terminal can
 feed the same file with the shell hook.
@@ -1871,7 +1871,7 @@ the same name wins over a tool file.
 ## `tipple workspace`
 
 A team workspace is a shared folder that a team keeps sessions, memory, and
-tool permissions in. Each member points TippleTree at the same folder (a
+tool permissions in. Each member points Tipple at the same folder (a
 shared drive, a synced directory, or a checkout of a git repository) and can
 share work into it or apply what others shared.
 
@@ -2047,7 +2047,7 @@ repository, validates every `SKILL.md` (root or `skills/<name>/SKILL.md`),
 and copies the skills into `$XDG_CONFIG_HOME/tippletree/skills/<name>/` with
 the fetched commit recorded in `installed.json`. `--ref` installs a branch,
 tag, or ref instead of the default branch; `--force` replaces a skill folder
-in that directory that was not installed by TippleTree. Invalid frontmatter
+in that directory that was not installed by Tipple. Invalid frontmatter
 or unsafe names abort before anything is written.
 
 `tipple skills update [name]` re-fetches each installed skill from its
@@ -2829,8 +2829,8 @@ as the `docs-site` artifact. Serve a build locally with
 
 Send a terminal notification from a script, hook, or shell prompt: writes the
 OSC 777 notification sequence followed by a bell to stdout when stdout is a
-terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
-notification title (default `TippleTree`, as is an empty or blank title or
+terminal, and prints `Tipple: <message>` when piped. `--title` sets the
+notification title (default `Tipple`, as is an empty or blank title or
 message), `--no-bell` skips the bell, and
 `TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
 `TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set; the title and body

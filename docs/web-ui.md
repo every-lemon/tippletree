@@ -1,6 +1,6 @@
-# TippleTree Web UI
+# Tipple Web UI
 
-`tipple serve --web` starts the same TippleTree app-server used by the TUI and
+`tipple serve --web` starts the same Tipple app-server used by the TUI and
 editor integrations, and serves an embedded browser client from the same
 single binary. There is no npm build step, no external CDN, and no separate
 runtime server.
@@ -14,7 +14,7 @@ tipple --demo serve --web --port 0
 The command prints a URL such as:
 
 ```text
-TippleTree Web UI: http://127.0.0.1:8787/ui?token=4f2c…
+Tipple Web UI: http://127.0.0.1:8787/ui?token=4f2c…
 ```
 
 Open it in a browser and the client stores the token for that browser, strips
@@ -64,7 +64,7 @@ transport for editors and IDEs.
 Keyboard shortcuts: `Enter` sends, `Shift+Enter` newlines, `Ctrl+B` toggles
 the sessions sidebar, `Ctrl+Shift+D` opens Changes, `Ctrl+Shift+J` opens Jobs,
 and `Esc` closes overlays. The layout works from 420 px wide upward and uses
-the TippleTree palette: Ink (`#0D1F1A`), Snow (`#EAF4EE`), Canopy Green
+the Tipple palette: Ink (`#0D1F1A`), Snow (`#EAF4EE`), Canopy Green
 (`#1F7A4C`), and Deep Canopy (`#14523B`).
 
 ## HTTP bridge and authentication
@@ -212,7 +212,7 @@ channel private.
 ## Exposure rules and security
 
 The default bind is `127.0.0.1`, and the token is required for every API and
-SSE call. The web server has the same capabilities as the local TippleTree
+SSE call. The web server has the same capabilities as the local Tipple
 session, including running shell tools with approval.
 
 - **Localhost only (default):** use a browser on the same machine. Corporate

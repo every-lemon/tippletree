@@ -1,6 +1,6 @@
 # Policy presets and the tool-call audit log
 
-TippleTree ships three policy presets that set a starting posture for tool
+Tipple ships three policy presets that set a starting posture for tool
 permissions, the Safeguard, and autonomous features. The preset is a baseline:
 anything you set explicitly (for example `tools.permissions.write = "allow"`)
 still wins.

@@ -1,6 +1,6 @@
 # Test runner integration
 
-TippleTree ships a `test_run` tool that detects the workspace's test runner,
+Tipple ships a `test_run` tool that detects the workspace's test runner,
 runs it, and returns a structured report so the agent can see exactly which
 tests failed and where without scraping raw terminal output.
 
