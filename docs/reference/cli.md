@@ -1113,6 +1113,10 @@ Serve canned responses from a route table for offline runs
 
 Diagnose the installation and environment
 
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--fix` | Repair safe config values and create missing state directories |  |
+
 ## `tipple hooks`
 
 Inspect lifecycle hooks
