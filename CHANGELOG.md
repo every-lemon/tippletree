@@ -9,6 +9,7 @@ The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
 `documented_allowlist_guarantees_hold` test pins every documented guarantee.
 
+- The org policy is never silently dropped: a good parse is cached in `<state_dir>/policy/org.last-good.toml`, and a missing, corrupt, or unparsable org policy file keeps enforcing that last good copy with a named warning on stderr instead of falling back to the user's looser rules.
 Shell allowlist mode now asks for commands that use variable expansion
 (`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
 the entries matched, and it looks through `busybox` applet prefixes.
