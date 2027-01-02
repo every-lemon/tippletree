@@ -3702,6 +3702,7 @@ impl TuiState {
                     tab.session_id = self.session_id.clone();
                 }
                 self.messages.clear();
+                self.todos.clear();
                 self.had_user_message = !messages.is_empty();
                 for entry in messages {
                     self.messages.push(Message::new(entry.role, entry.text));
@@ -10750,6 +10751,22 @@ mod tests {
         assert!(!effects
             .iter()
             .any(|effect| matches!(effect, Effect::Rewind { .. })));
+    }
+
+    #[test]
+    fn session_restore_clears_previous_todos() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::TodoUpdated(vec![TodoItem {
+            text: "old plan".to_string(),
+            done: false,
+        }])));
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "other".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert!(state.todos.is_empty());
     }
 
     #[test]
