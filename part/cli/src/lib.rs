@@ -3397,7 +3397,7 @@ impl Output {
 
 pub fn splash() -> String {
     format!(
-        "{}\nTippleTree interactive terminal UI\nThis placeholder will become the live TUI.\nRun `tipple --help` for available commands.",
+        "{}\nTippleTree interactive terminal UI\nRun `tipple` in a terminal for the TUI, or `tipple --help` for available commands.",
         tipple_tui::banner()
     )
 }
@@ -9936,6 +9936,8 @@ mod tests {
         assert_eq!(output.code, 0);
         assert!(output.stdout.contains("TippleTree"));
         assert!(output.stdout.contains("protocol v"));
+        assert!(output.stdout.contains("tipple --help"));
+        assert!(!output.stdout.contains("placeholder"));
     }
 
     #[test]
