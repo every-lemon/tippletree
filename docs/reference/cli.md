@@ -201,6 +201,14 @@ List saved sessions, optionally only live ones
 | `--search <SEARCH>` | Only show sessions whose id, title, label, model, cwd, folder, or tags contain this text |  |
 | `--pinned` | Only show pinned sessions |  |
 
+### `tipple sessions folders`
+
+List the folders sessions are filed under, with session counts
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the folder counts as JSON |  |
+
 ### `tipple sessions export`
 
 Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic
