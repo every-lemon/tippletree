@@ -65,6 +65,7 @@ approval gate.
   `members.toml` keep the owner-level local behaviour.
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket. It runs the same mock engine as `tipple http mock`; `[[route]]` and `[[routes]]` tables both work.
 - `tipple audit-log` reads the log as bytes line by line: a malformed or non-UTF-8 line is skipped on its own instead of making the whole audit log look empty.
+- Policy layers command and runtime wiring: `tipple policy layers` shows the org, project, and user layers with the merged rule set (each rule tagged by the layer it came from), `tipple policy diff` dry-runs what the org and project layers change, and `tipple policy check` plus the sandbox rule set now evaluate the merged policy, so an org policy pulled from the hub actually governs tool calls.
 - Policy presets no longer overwrite an explicit `[tools] default`: a
   `strict` preset leaves a user-set `allow` or `deny` default intact, and a
   `yolo` preset only raises the untouched default to `allow`, matching the
@@ -75,6 +76,7 @@ approval gate.
   host named instead of forwarding the bearer token, basic credential, or auth
   header; anonymous requests still follow up to five hops.
 
+- Layered policy scalars follow the documented order: the user's `[policy]` `preset`, `shell_allowlist_mode` and `shell_allowlist` now win over the org and project layers when set, and a default-valued `[policy]` no longer clobbers the layer values.
 - Layered policy documents: an org policy file, a project `.tippletree/policy.toml`, and the user's `[policy]` now merge as one policy set with org < project < user precedence, where a stronger layer overrides a rule with the same name (or action and pattern) and scalar settings take the strongest layer that sets them.
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
   `add_many`, and `remove` take a per-file lock (stale locks older than 30s

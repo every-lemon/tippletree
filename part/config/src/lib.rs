@@ -61,9 +61,9 @@ pub use plugins::{
     PluginToolSpec, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
 };
 pub use policy_layers::{
-    effective_policy, find_project_policy, org_policy_path, parse_policy_document,
-    parse_policy_overlay, project_policy_path, rule_key, EffectivePolicy, LayeredRule,
-    PolicyDocument, PolicyLayer, PolicyOverlay, PolicySource,
+    effective_config_policy, effective_policy, find_project_policy, load_layers, org_policy_path,
+    parse_policy_document, parse_policy_overlay, project_policy_path, read_layer, rule_key,
+    EffectivePolicy, LayeredRule, PolicyDocument, PolicyLayer, PolicyOverlay, PolicySource,
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
