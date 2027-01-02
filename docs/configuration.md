@@ -619,6 +619,23 @@ max_concurrent = 2
 base_url = "http://127.0.0.1:8080/v1"
 ```
 
+### Prompt caching
+
+Anthropic requests carry `cache_control: {"type": "ephemeral"}` markers on the
+system prompt, the last tool definition, and the final content block of the
+last message, so the stable prefix is a cache write on the first request and a
+cache read afterwards. The markers follow the provider catalog's `prompt_cache`
+flag, which is on by default; when it is off the request sends a plain
+`system` string and no tool mark.
+
+OpenAI (Chat Completions and Responses) and Gemini cache the prompt on their
+side, so nothing is added to their requests. Every provider records the cache
+numbers its response carries — `cache_creation_input_tokens` and
+`cache_read_input_tokens` from Anthropic and Bedrock, `cached_tokens` from
+OpenAI's `prompt_tokens_details` / `input_tokens_details` — in the usage
+ledger, so `tipple usage --json` reports `total.cache_creation_input_tokens`
+and `total.cache_read_input_tokens` next to the input and output counts.
+
 ### `[databases.<name>]`
 
 Named database connections for `tipple db list|introspect|query|migrate`.
