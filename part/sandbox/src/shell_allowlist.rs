@@ -475,8 +475,9 @@ mod tests {
             decision(&list, "cargo test ../other"),
             Some(PolicyDecision::Ask)
         );
+        assert_eq!(decision(&list, "cat logs"), Some(PolicyDecision::Allow));
         assert_eq!(
-            decision(&list, "cat logs/notes.txt"),
+            decision(&list, "cat logs extra"),
             Some(PolicyDecision::Allow)
         );
         assert_eq!(
