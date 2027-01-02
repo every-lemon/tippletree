@@ -219,11 +219,13 @@ pub fn scan_staged_diff(cwd: &Path) -> Vec<DiffLine> {
 
 pub fn parse_diff(text: &str) -> Vec<DiffLine> {
     let mut lines = Vec::new();
+    let mut in_hunk = false;
     for line in text.lines() {
         if line.starts_with("diff --git") || line.starts_with("index ") {
+            in_hunk = false;
             continue;
         }
-        if line.starts_with("+++") || line.starts_with("---") {
+        if !in_hunk && (line.starts_with("+++") || line.starts_with("---")) {
             continue;
         }
         if let Some(rest) = line.strip_prefix('+') {
@@ -237,6 +239,7 @@ pub fn parse_diff(text: &str) -> Vec<DiffLine> {
                 text: rest.to_string(),
             });
         } else if let Some(rest) = line.strip_prefix('@') {
+            in_hunk = true;
             lines.push(DiffLine {
                 kind: '@',
                 text: format!("@{rest}"),
@@ -291,5 +294,27 @@ mod tests {
         assert_eq!(lines[2].kind, '+');
         assert_eq!(lines[2].text, "new");
         assert_eq!(lines[3].kind, ' ');
+    }
+
+    #[test]
+    fn parses_hunk_lines_that_look_like_file_headers() {
+        let text = "diff --git a/q.sql b/q.sql\nindex 1111111..2222222 100644\n--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old comment\n+++ new line\n select 1;\ndiff --git a/q.rs b/q.rs\n--- a/q.rs\n+++ b/q.rs\n@@ -1,1 +1,2 @@\n keep\n+++ extra\n";
+        let lines = parse_diff(text);
+        let rendered: Vec<(char, &str)> = lines
+            .iter()
+            .map(|line| (line.kind, line.text.as_str()))
+            .collect();
+        assert_eq!(
+            rendered,
+            vec![
+                ('@', "@@ -1,2 +1,2 @@"),
+                ('-', "-- old comment"),
+                ('+', "++ new line"),
+                (' ', "select 1;"),
+                ('@', "@@ -1,1 +1,2 @@"),
+                (' ', "keep"),
+                ('+', "++ extra"),
+            ]
+        );
     }
 }
