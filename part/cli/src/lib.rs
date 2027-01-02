@@ -6434,6 +6434,17 @@ fn session_search_filter(
     }
 }
 
+fn sessions_error(message: impl std::fmt::Display) -> Output {
+    let text = message.to_string();
+    if text.starts_with("session not found: ") {
+        Output::error(format!(
+            "tipple sessions: {text} (list saved sessions with `tipple sessions list`)"
+        ))
+    } else {
+        Output::error(format!("tipple sessions: {text}"))
+    }
+}
+
 async fn sessions_command(args: SessionsArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     if let Some(action) = args.action {
@@ -6454,38 +6465,38 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                             folder.as_deref(),
                             pinned,
                         ))),
-                        Err(err) => Output::error(format!("tipple sessions: {err}")),
+                        Err(err) => sessions_error(err),
                     }
                 }
             }
             SessionsAction::Tag { id, tags } => match session_tag_command(&store, &id, &tags, true)
             {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Untag { id, tags } => {
                 match session_tag_command(&store, &id, &tags, false) {
                     Ok(message) => Output::ok(message),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 }
             }
             SessionsAction::Pin { id } => match session_pin_command(&store, &id, true) {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Unpin { id } => match session_pin_command(&store, &id, false) {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Folder { id, name } => {
                 match session_folder_command(&store, &id, name.as_deref()) {
                     Ok(message) => Output::ok(message),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 }
             }
             SessionsAction::Bookmarks { id } => match store.load(&id) {
                 Ok(state) => Output::ok(format_session_bookmarks(&state)),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Bookmark {
                 id,
@@ -6493,12 +6504,12 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 label,
             } => match session_bookmark_command(&store, &id, message_index, label.as_deref()) {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Unbookmark { id, message_index } => {
                 match session_unbookmark_command(&store, &id, message_index) {
                     Ok(message) => Output::ok(message),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 }
             }
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
@@ -6548,12 +6559,12 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 };
                 let contents = match rendered {
                     Ok(contents) => contents,
-                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => return sessions_error(err),
                 };
                 match output {
                     Some(path) => {
                         if let Err(err) = std::fs::write(&path, &contents) {
-                            return Output::error(format!("tipple sessions: {err}"));
+                            return sessions_error(err);
                         }
                         Output::ok(format!("exported session {id} to {}\n", path.display()))
                     }
@@ -6604,7 +6615,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         ))
                     }
                 }
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Import { file, format } => {
                 let lower = format.trim().to_ascii_lowercase();
@@ -6619,7 +6630,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 };
                 match result {
                     Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 }
             }
             SessionsAction::Search {
@@ -6637,7 +6648,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         Output::ok(format!("{}\n", format_session_search_json(&results)))
                     }
                     Ok(results) => Output::ok(format_session_search(&results)),
-                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => sessions_error(err),
                 };
             }
             SessionsAction::Fork { id, at_turn, name } => {
@@ -6682,7 +6693,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     stats.documents,
                     stats.terms
                 )),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Prune { older_than } => match store.prune_days(older_than) {
                 Ok(removed) if removed.is_empty() => Output::ok("no sessions pruned\n".to_string()),
@@ -6692,7 +6703,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     if removed.len() == 1 { "" } else { "s" },
                     removed.join(", ")
                 )),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
+                Err(err) => sessions_error(err),
             },
             SessionsAction::Diff {
                 left,
@@ -6706,11 +6717,11 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             } => {
                 let left_state = match store.load(&left) {
                     Ok(state) => state,
-                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => return sessions_error(err),
                 };
                 let right_state = match store.load(&right) {
                     Ok(state) => state,
-                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                    Err(err) => return sessions_error(err),
                 };
                 let options = tipple_session::DiffOptions {
                     include_thinking,
@@ -6725,7 +6736,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 match output {
                     Some(path) => {
                         if let Err(err) = std::fs::write(&path, &contents) {
-                            return Output::error(format!("tipple sessions: {err}"));
+                            return sessions_error(err);
                         }
                         Output::ok(format!("wrote diff to {}\n", path.display()))
                     }
@@ -6738,7 +6749,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
         let filter = session_search_filter(args.cwd.clone(), args.model.clone(), args.since);
         return match store.search_with(query, &filter) {
             Ok(results) => Output::ok(format_session_search(&results)),
-            Err(err) => Output::error(format!("tipple sessions: {err}")),
+            Err(err) => sessions_error(err),
         };
     }
     if args.live {
@@ -6751,7 +6762,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             args.folder.as_deref(),
             args.pinned,
         ))),
-        Err(err) => Output::error(format!("tipple sessions: {err}")),
+        Err(err) => sessions_error(err),
     }
 }
 
@@ -12209,5 +12220,18 @@ mod tests {
         assert!(listed.contains("in / 0 out tokens"));
         assert!(format_forks(&store, "other", &[]).contains("no forks"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sessions_not_found_error_points_at_sessions_list() {
+        let missing = sessions_error(tipple_session::SessionError::NotFound("nope".to_string()));
+        assert_eq!(missing.code, 1);
+        assert!(missing
+            .stderr
+            .contains("tipple sessions: session not found: nope"));
+        assert!(missing.stderr.contains("`tipple sessions list`"));
+        let other = sessions_error("boom");
+        assert_eq!(other.stderr, "tipple sessions: boom\n");
+        assert!(!other.stderr.contains("tipple sessions list"));
     }
 }
