@@ -144,10 +144,12 @@ approval triggers a push so the phone can answer without a terminal:
 Opening the link on the phone renders `/approve`, a small mobile page that
 fetches the pending approval through `/api/approval` and offers **Approve
 once**, **Always allow**, and **Deny**. The response is relayed to the same
-app-server approval gate, so the waiting tool call continues immediately, the
-desktop modal closes, and the transcript gets an `approval answered from
-phone` note. SSE events `approval/pending`, `approval/pushed`, and
-`approval/resolved` carry the same state to connected clients.
+app-server approval gate, so the waiting tool call continues immediately and
+the desktop modal closes. SSE events `approval/pending`, `approval/pushed`,
+and `approval/resolved` carry the same state to connected clients; the
+`approval/resolved` params carry the `source` that answered it (`phone` for
+the approval page, `web` for the browser client, `timeout` for the expiry
+deny, or the source passed on the request).
 
 ```toml
 [approval_push]
