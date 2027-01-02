@@ -113,6 +113,27 @@ fi
 case "$out" in *"Downloading ${musl_archive}"*) ;; *) fail "musl archive not selected: $out" ;; esac
 [ -x "$musl_prefix/tipple" ] || fail "musl tipple binary not installed"
 
+macos_shim="$tmp/macos-shim"
+mkdir -p "$macos_shim"
+cat > "$macos_shim/uname" <<'SHIM'
+#!/bin/sh
+case "$1" in
+  -s) echo Darwin ;;
+  -m) echo arm64 ;;
+  *) /usr/bin/uname "$@" ;;
+esac
+SHIM
+chmod +x "$macos_shim/uname"
+macos_archive="tipple-macos-universal.tar.gz"
+cp "$fixtures/$archive_name" "$fixtures/$macos_archive"
+write_checksum "$macos_archive"
+macos_prefix="$tmp/macos-prefix"
+if ! out="$(PATH="$macos_shim:$shim:$PATH" FIXTURE_DIR="$fixtures" MANDIR="$tmp/macos-man" sh "$installer" --prefix "$macos_prefix" 2>&1)"; then
+  fail "macos install failed: $out"
+fi
+case "$out" in *"Downloading ${macos_archive}"*) ;; *) fail "universal macos archive not selected: $out" ;; esac
+[ -x "$macos_prefix/tipple" ] || fail "macos tipple binary not installed"
+
 link_stage="$tmp/link-stage"
 mkdir -p "$link_stage/man"
 ln -s /etc/hostname "$link_stage/tipple"

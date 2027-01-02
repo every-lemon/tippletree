@@ -16,6 +16,11 @@ returns a response summary with secrets removed.
 | `form` | Form-encoded body fields |
 | `body` | Raw text body |
 
+Header names must be HTTP token characters and header values may only carry
+printable ASCII, spaces, and tabs; a name with spaces or a value with a newline
+or other control character is rejected before the request is sent, naming the
+header, instead of failing later inside the HTTP client.
+
 Send at most one of `json`, `form`, and `body`; two of them is an argument
 error. The single field that is set is sent as given.
 

@@ -1904,6 +1904,7 @@ impl AgentLoop {
                 let context = context.clone();
                 let call = call.clone();
                 let mut args = call.arguments();
+                let mut hook_allowed = false;
                 if !hooks.is_empty() {
                     let outcome = hooks
                         .run(
@@ -1923,6 +1924,9 @@ impl AgentLoop {
                         let _ = sink.send(AgentEvent::Error { message: warning });
                     }
                     hook_context.extend(outcome.context);
+                    if outcome.allowed {
+                        hook_allowed = true;
+                    }
                     if let Some(modified) = outcome.args {
                         args = modified;
                     }
@@ -1962,6 +1966,9 @@ impl AgentLoop {
                         let _ = sink.send(AgentEvent::Error { message: warning });
                     }
                     hook_context.extend(outcome.context);
+                    if outcome.allowed {
+                        hook_allowed = true;
+                    }
                     if let Some(modified) = outcome.args {
                         args = modified;
                     }
@@ -1977,6 +1984,7 @@ impl AgentLoop {
                         continue;
                     }
                 }
+                let context = context.with_hook_allow(hook_allowed);
                 let mut checkpoint_ids = Vec::new();
                 if self.session.is_some()
                     && matches!(

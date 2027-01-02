@@ -312,6 +312,44 @@ fn value_text(value: &Value) -> String {
     }
 }
 
+fn content_size(metrics: &Value) -> Option<(f64, f64)> {
+    let size = metrics
+        .get("cssContentSize")
+        .or_else(|| metrics.get("contentSize"))?;
+    let width = size.get("width").and_then(Value::as_f64)?;
+    let height = size.get("height").and_then(Value::as_f64)?;
+    if width > 0.0 && height > 0.0 {
+        Some((width, height))
+    } else {
+        None
+    }
+}
+
+fn screenshot_params(full_page: bool, size: Option<(f64, f64)>) -> Value {
+    if !full_page {
+        return json!({"format": "png"});
+    }
+    match size {
+        Some((width, height)) => json!({
+            "format": "png",
+            "captureBeyondViewport": true,
+            "clip": {"x": 0.0, "y": 0.0, "width": width, "height": height, "scale": 1.0}
+        }),
+        None => json!({"format": "png", "captureBeyondViewport": true}),
+    }
+}
+
+fn normalize_url(url: &str) -> &str {
+    url.trim_end_matches('/')
+}
+
+fn context_switching(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("execution context was destroyed")
+        || lower.contains("cannot find context")
+        || lower.contains("cannot find default execution context")
+}
+
 fn js_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
@@ -933,12 +971,16 @@ impl Tool for BrowserTool {
                     .get("full_page")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let result = session
-                    .call(
-                        "Page.captureScreenshot",
-                        json!({"format": "png", "captureBeyondViewport": full_page}),
-                    )
-                    .await?;
+                let params = if full_page {
+                    let metrics = session
+                        .call("Page.getLayoutMetrics", json!({}))
+                        .await
+                        .unwrap_or(Value::Null);
+                    screenshot_params(full_page, content_size(&metrics))
+                } else {
+                    screenshot_params(false, None)
+                };
+                let result = session.call("Page.captureScreenshot", params).await?;
                 let data = result
                     .get("data")
                     .and_then(Value::as_str)
@@ -1053,6 +1095,56 @@ mod tests {
             "{script}"
         );
         assert!(script.contains("HTMLTextAreaElement.prototype"), "{script}");
+    }
+
+    #[test]
+    fn navigation_context_errors_are_recognized_and_urls_normalized() {
+        assert!(context_switching(
+            "Runtime.evaluate failed: Execution context was destroyed."
+        ));
+        assert!(context_switching(
+            "page script error: Cannot find context with specified id"
+        ));
+        assert!(context_switching(
+            "Runtime.evaluate failed: Cannot find default execution context"
+        ));
+        assert!(!context_switching(
+            "page script error: SyntaxError: Unexpected token"
+        ));
+        assert_eq!(
+            normalize_url("http://127.0.0.1:8080/"),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(normalize_url("about:blank"), "about:blank");
+    }
+
+    #[test]
+    fn full_page_screenshots_clip_to_the_content_size() {
+        assert_eq!(
+            screenshot_params(false, Some((800.0, 600.0))),
+            json!({"format": "png"})
+        );
+        assert_eq!(screenshot_params(false, None), json!({"format": "png"}));
+        let unscoped = screenshot_params(true, None);
+        assert_eq!(unscoped["captureBeyondViewport"], json!(true));
+        assert!(unscoped.get("clip").is_none());
+        let clipped = screenshot_params(true, Some((1280.0, 4096.0)));
+        assert_eq!(clipped["captureBeyondViewport"], json!(true));
+        assert_eq!(clipped["clip"]["x"], json!(0.0));
+        assert_eq!(clipped["clip"]["y"], json!(0.0));
+        assert_eq!(clipped["clip"]["width"], json!(1280.0));
+        assert_eq!(clipped["clip"]["height"], json!(4096.0));
+        assert_eq!(clipped["clip"]["scale"], json!(1.0));
+        let metrics = json!({
+            "cssContentSize": {"width": 900.0, "height": 3000.0},
+            "contentSize": {"width": 1.0, "height": 1.0}
+        });
+        assert_eq!(content_size(&metrics), Some((900.0, 3000.0)));
+        let legacy = json!({"contentSize": {"width": 640.0, "height": 480.0}});
+        assert_eq!(content_size(&legacy), Some((640.0, 480.0)));
+        let empty = json!({"cssContentSize": {"width": 0.0, "height": 0.0}});
+        assert_eq!(content_size(&empty), None);
+        assert_eq!(content_size(&json!({})), None);
     }
 
     #[test]
