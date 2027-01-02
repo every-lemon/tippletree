@@ -107,19 +107,66 @@ pub fn load_layers(config_dir: &Path, cwd: &Path) -> Result<Vec<PolicyLayer>, St
     Ok(layers)
 }
 
+pub const ORG_POLICY_LAST_GOOD_FILE: &str = "org.last-good.toml";
+
+pub fn org_policy_last_good_path(state_dir: &Path) -> PathBuf {
+    state_dir.join(POLICY_DIR).join(ORG_POLICY_LAST_GOOD_FILE)
+}
+
+fn org_layer(
+    config_dir: &Path,
+    last_good: &Path,
+    warnings: &mut Vec<String>,
+) -> Option<PolicyLayer> {
+    let org = org_policy_path(config_dir);
+    let good = read_layer(last_good, PolicySource::Org).ok();
+    if org.is_file() {
+        match read_layer(&org, PolicySource::Org) {
+            Ok(layer) => {
+                if let Some(parent) = last_good.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::copy(&org, last_good);
+                return Some(layer);
+            }
+            Err(err) => {
+                if let Some(layer) = good {
+                    warnings.push(format!(
+                        "{}; keeping the last good org policy from {}",
+                        format!("org policy {err} is not usable"),
+                        last_good.display()
+                    ));
+                    return Some(layer);
+                }
+                warnings.push(format!(
+                    "ignoring org policy {err}: no last good copy at {}",
+                    last_good.display()
+                ));
+                return None;
+            }
+        }
+    }
+    if let Some(layer) = good {
+        warnings.push(format!(
+            "org policy {} is missing; keeping the last good org policy from it (delete {} to drop the org policy)",
+            org.display(),
+            last_good.display()
+        ));
+        return Some(layer);
+    }
+    None
+}
+
 pub fn layered_policy_with_warnings(
     user: &PolicyConfig,
     config_dir: &Path,
+    last_good: &Path,
     cwd: &Path,
 ) -> (EffectivePolicy, Vec<String>) {
     let mut layers = Vec::new();
     let mut warnings = Vec::new();
-    let org = org_policy_path(config_dir);
-    if org.is_file() {
-        match read_layer(&org, PolicySource::Org) {
-            Ok(layer) => layers.push(layer),
-            Err(err) => warnings.push(format!("ignoring org policy {err}")),
-        }
+    if let Some(layer) = org_layer(config_dir, last_good, &mut warnings) {
+        layers.push(layer);
     }
     if let Some(project) = find_project_policy(cwd) {
         match read_layer(&project, PolicySource::Project) {
@@ -131,7 +178,9 @@ pub fn layered_policy_with_warnings(
 }
 
 pub fn effective_config_policy(user: &PolicyConfig, cwd: &Path) -> EffectivePolicy {
-    let (policy, warnings) = layered_policy_with_warnings(user, &crate::paths().config_dir, cwd);
+    let paths = crate::paths();
+    let last_good = org_policy_last_good_path(&paths.state_dir);
+    let (policy, warnings) = layered_policy_with_warnings(user, &paths.config_dir, &last_good, cwd);
     for warning in warnings {
         eprintln!("warning: {warning}");
     }
@@ -292,7 +341,9 @@ mod tests {
             rules: vec![rule(Some("keep-me"), "write", "src/**", "allow")],
             ..PolicyConfig::default()
         };
-        let (effective, warnings) = layered_policy_with_warnings(&user, &config_dir, &project);
+        let last_good = org_policy_last_good_path(&root.join("state"));
+        let (effective, warnings) =
+            layered_policy_with_warnings(&user, &config_dir, &last_good, &project);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("org.toml"), "{:?}", warnings[0]);
         let patterns: Vec<&str> = effective
@@ -301,6 +352,85 @@ mod tests {
             .map(|entry| entry.rule.pattern.as_str())
             .collect();
         assert_eq!(patterns, vec!["curl *", "src/**"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn org_policy_fixture(
+        label: &str,
+    ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+        let root = policy_temp_root(label);
+        let config_dir = root.join("config");
+        let last_good = org_policy_last_good_path(&root.join("state"));
+        std::fs::create_dir_all(org_policy_path(&config_dir).parent().unwrap()).unwrap();
+        std::fs::write(
+            org_policy_path(&config_dir),
+            "[[policy.rules]]\nname = \"no-env\"\naction = \"read\"\npattern = \"**/.env\"\ndecision = \"deny\"\n",
+        )
+        .unwrap();
+        let (_, warnings) =
+            layered_policy_with_warnings(&PolicyConfig::default(), &config_dir, &last_good, &root);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(
+            last_good.is_file(),
+            "the good org policy should be remembered"
+        );
+        (root, config_dir, last_good)
+    }
+
+    fn org_rule_names(effective: &EffectivePolicy) -> Vec<String> {
+        effective
+            .rules
+            .iter()
+            .filter(|entry| entry.source == PolicySource::Org)
+            .filter_map(|entry| entry.rule.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_missing_org_policy_after_a_good_one_keeps_enforcing_it() {
+        let (root, config_dir, last_good) = org_policy_fixture("missing");
+        std::fs::remove_file(org_policy_path(&config_dir)).unwrap();
+        let (effective, warnings) =
+            layered_policy_with_warnings(&PolicyConfig::default(), &config_dir, &last_good, &root);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("missing"), "{:?}", warnings[0]);
+        assert_eq!(org_rule_names(&effective), vec!["no-env".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_corrupt_org_policy_keeps_the_last_good_one() {
+        let (root, config_dir, last_good) = org_policy_fixture("corrupt");
+        std::fs::write(org_policy_path(&config_dir), b"\x00\x01not toml").unwrap();
+        let (effective, warnings) =
+            layered_policy_with_warnings(&PolicyConfig::default(), &config_dir, &last_good, &root);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("last good org policy"),
+            "{:?}",
+            warnings[0]
+        );
+        assert_eq!(org_rule_names(&effective), vec!["no-env".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unparsable_org_policy_keeps_the_last_good_one() {
+        let (root, config_dir, last_good) = org_policy_fixture("unparsable");
+        std::fs::write(
+            org_policy_path(&config_dir),
+            "[policy]\nrules = \"not a list\"\n",
+        )
+        .unwrap();
+        let (effective, warnings) =
+            layered_policy_with_warnings(&PolicyConfig::default(), &config_dir, &last_good, &root);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("last good org policy"),
+            "{:?}",
+            warnings[0]
+        );
+        assert_eq!(org_rule_names(&effective), vec!["no-env".to_string()]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
