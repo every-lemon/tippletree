@@ -1003,6 +1003,71 @@ fn go_package_failure(output: &str) -> Option<TestFailure> {
     })
 }
 
+fn escape_regex(text: &str) -> String {
+    let mut escaped = String::new();
+    for ch in text.chars() {
+        if matches!(
+            ch,
+            '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$'
+        ) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+fn quoted_argument(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\"))
+}
+
+pub fn failing_test_command(
+    cwd: &Path,
+    filter: Option<&str>,
+    failures: &[String],
+) -> Option<String> {
+    let names: Vec<String> = failures
+        .iter()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let (_, kind) = detect_test_command(cwd, filter, None)?;
+    let escaped: Vec<String> = names
+        .iter()
+        .map(|name| escape_regex(name))
+        .collect::<Vec<_>>();
+    let pattern = escaped.join("|");
+    match kind {
+        TestKind::Cargo => {
+            let mut parts = vec![
+                "cargo".to_string(),
+                "test".to_string(),
+                "--no-fail-fast".to_string(),
+                "--".to_string(),
+            ];
+            parts.extend(names.iter().map(|name| quoted_argument(name)));
+            Some(parts.join(" "))
+        }
+        TestKind::Go => Some(format!(
+            "go test ./... -run {}",
+            quoted_argument(&format!("^({pattern})$"))
+        )),
+        TestKind::Pytest => Some(format!(
+            "pytest -q -k {}",
+            quoted_argument(&escaped.join(" or "))
+        )),
+        TestKind::Vitest => Some(format!(
+            "npx vitest run --reporter=json -t {}",
+            quoted_argument(&pattern)
+        )),
+        TestKind::Jest => Some(format!("npx jest --json -t {}", quoted_argument(&pattern))),
+        TestKind::Generic => None,
+    }
+}
+
 fn parse_any(output: &str) -> ParsedTests {
     let cargo = parse_cargo_tests(output);
     if cargo.failed > 0 || cargo.passed.unwrap_or(0) > 0 {
@@ -1302,6 +1367,42 @@ mod tests {
             Some("tests/test_math.py")
         );
         assert!(parsed.failures[0].message.contains("assert 1 == 2"));
+    }
+
+    #[test]
+    fn builds_runner_specific_failure_filters() {
+        let cargo = temp_dir("failing-cargo");
+        std::fs::write(cargo.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        let command = failing_test_command(&cargo, None, &["test_add".to_string()]).unwrap();
+        assert_eq!(command, "cargo test --no-fail-fast -- \"test_add\"");
+
+        let go = temp_dir("failing-go");
+        std::fs::write(go.join("go.mod"), "module example.com/demo\n").unwrap();
+        let command = failing_test_command(&go, None, &["TestAdd".to_string()]).unwrap();
+        assert_eq!(command, "go test ./... -run \"^(TestAdd)$\"");
+
+        let py = temp_dir("failing-py");
+        std::fs::write(py.join("pyproject.toml"), "[project]\nname = \"demo\"\n").unwrap();
+        let names = vec!["test_add".to_string(), "TestMath::test_sub".to_string()];
+        let command = failing_test_command(&py, None, &names).unwrap();
+        assert_eq!(command, "pytest -q -k \"test_add or TestMath::test_sub\"");
+
+        let js = temp_dir("failing-js");
+        std::fs::write(
+            js.join("package.json"),
+            "{\"devDependencies\":{\"jest\":\"29.0.0\"}}",
+        )
+        .unwrap();
+        let command = failing_test_command(&js, None, &["adds numbers".to_string()]).unwrap();
+        assert_eq!(command, "npx jest --json -t \"adds numbers\"");
+
+        assert!(failing_test_command(&cargo, None, &[]).is_none());
+
+        let empty = temp_dir("failing-none");
+        assert!(failing_test_command(&empty, None, &["test_x".to_string()]).is_none());
+        for dir in [cargo, go, py, js, empty] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

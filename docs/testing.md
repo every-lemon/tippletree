@@ -108,6 +108,17 @@ is hit.
 tipple test loop --target 85 --max-iterations 3
 ```
 
+`tipple test watch` keeps that idea on a timer: the first run is the normal
+suite, and after each workspace change it reruns only the names that failed
+last time through the runner's own filter (`cargo test --no-fail-fast -- <name>`,
+`go test ./... -run`, `pytest -q -k`, `vitest -t`, `jest -t`). After a green
+run, or when the runner has no name filter, the next change reruns the full
+suite again.
+
+```sh
+tipple test watch --max-runs 5 --debounce-ms 500
+```
+
 See [commands.md](commands.md#tipple-test-affected) for every flag and
 [quality.md](quality.md#test-generation-mode) for the `testgen` agent.
 

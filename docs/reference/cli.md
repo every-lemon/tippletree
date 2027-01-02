@@ -2295,6 +2295,17 @@ Report uncovered branches in the edited files and loop until covered
 | `-m, --model <MODEL>` | Model to use for the test agent |  |
 | `--provider <PROVIDER>` | Provider to use for the test agent |  |
 
+### `tipple test watch`
+
+Rerun only the failing tests whenever workspace files change
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--max-runs <MAX_RUNS>` | Stop after this many test runs (0 = watch until interrupted) | `0` |
+| `--poll-ms <POLL_MS>` | Filesystem poll interval in milliseconds | `250` |
+| `--debounce-ms <DEBOUNCE_MS>` | Debounce window in milliseconds before rerunning | `300` |
+| `--timeout-secs <TIMEOUT_SECS>` | Per-run timeout in seconds | `300` |
+
 ## `tipple testgen`
 
 Write tests for the least-covered code using coverage gaps
