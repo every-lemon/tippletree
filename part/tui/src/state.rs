@@ -4478,7 +4478,10 @@ impl TuiState {
         if self.model_picker.is_some() {
             return self.handle_picker_key(key);
         }
-        if self.keymap.matches(Action::Settings, &key) {
+        if self.keymap.matches(Action::Settings, &key)
+            && self.session_picker.is_none()
+            && !self.palette_active()
+        {
             self.settings_open = true;
             self.settings_selected = 0;
             return Vec::new();
@@ -8337,6 +8340,24 @@ mod tests {
         state.apply(ctrl(','));
         assert!(!state.settings_open);
         assert!(state.model_picker.is_some());
+    }
+
+    #[test]
+    fn settings_shortcut_stays_closed_under_session_picker_and_palette() {
+        let mut state = TuiState::new();
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.session_picker.is_some());
+        state.session_picker = None;
+        typed(&mut state, "/");
+        assert!(state.palette_active());
+        state.apply(ctrl(','));
+        assert!(!state.settings_open);
+        assert!(state.palette_active());
     }
 
     #[test]
