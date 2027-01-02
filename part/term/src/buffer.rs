@@ -259,6 +259,9 @@ impl Buffer {
         }
         changed |= self.set_raw(x, y, cell);
         if cell.width == 2 && x + 1 < self.width {
+            if self.cells[y * self.width + x + 1].width == 2 && x + 2 < self.width {
+                changed |= self.set_raw(x + 2, y, Cell::default());
+            }
             changed |= self.set_raw(x + 1, y, cell.continuation());
         }
         changed
@@ -398,6 +401,20 @@ mod tests {
         assert_eq!(width, 2);
         let accent: usize = "e\u{0301}".chars().map(char_width).sum();
         assert_eq!(accent, 1);
+    }
+
+    #[test]
+    fn wide_char_overwrite_clears_the_orphaned_continuation() {
+        let mut buffer = Buffer::new(6, 1);
+        buffer.set(0, 0, Cell::new('界'));
+        buffer.set(2, 0, Cell::new('界'));
+        assert_eq!(buffer.cell(3, 0).unwrap().width, 0);
+        buffer.set(1, 0, Cell::new('漢'));
+        assert_eq!(buffer.cell(0, 0).unwrap().ch, ' ');
+        assert_eq!(buffer.cell(1, 0).unwrap().ch, '漢');
+        assert_eq!(buffer.cell(2, 0).unwrap().width, 0);
+        assert_eq!(buffer.cell(3, 0).unwrap().width, 1);
+        assert_eq!(buffer.cell(3, 0).unwrap().ch, ' ');
     }
 
     #[test]
