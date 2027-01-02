@@ -22,6 +22,30 @@ role to be `editor` or `owner` (see
 `-32000` error naming the role the action requires. Workspaces without
 members stay single-user, and read-only routes are not role-gated.
 
+## Workspace API tokens
+
+`tipple serve --web` accepts long-lived API tokens scoped to one workspace
+directory in addition to the session token it prints. A token is issued,
+listed, and revoked over HTTP with the session token in the `Authorization`
+header:
+
+```text
+POST   /api/workspace-tokens          {"workspace": "/abs/path", "name": "laptop"}
+GET    /api/workspace-tokens
+DELETE /api/workspace-tokens/<id>
+```
+
+`POST` answers `201` with the token (`ttw-…`) exactly once; only its SHA-256
+hash is stored, in `<state_dir>/workspace-tokens.json`. A workspace token can
+call the same routes as the session token, except the token management routes
+themselves, which answer `403`. Every `/api/rpc` call made with a workspace
+token has its `cwd` pinned to that workspace: a request without `cwd` gets the
+workspace root and a request for a directory outside it answers `403`.
+
+Revoking a token (`DELETE`, or `POST /api/workspace-tokens/revoke` with
+`{"id": "<id>"}`) marks it revoked in the store, and the next request that
+presents it answers `401`.
+
 ## Methods
 
 ### `initialize`

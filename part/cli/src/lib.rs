@@ -8387,6 +8387,11 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         live: Default::default(),
         on_config_reload: Some(on_config_reload),
         task_store: Some(tipple_config::paths().state_dir.join("headless-tasks.json")),
+        token_store: Some(
+            tipple_config::paths()
+                .state_dir
+                .join("workspace-tokens.json"),
+        ),
     };
     if args.web {
         let token = args

@@ -13,6 +13,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::approvals::{ApprovalRelay, APPROVAL_PAGE};
+use crate::tokens::WorkspaceTokenStore;
 use crate::{serve_with, ServeOptions};
 
 const WEB_UI: &str = include_str!("web_ui.html");
@@ -496,6 +497,7 @@ struct Bridge {
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     relay: Arc<ApprovalRelay>,
     login: Arc<Mutex<LoginThrottle>>,
+    tokens: WorkspaceTokenStore,
     next_id: AtomicU64,
     shutting_down: AtomicBool,
 }
@@ -508,6 +510,11 @@ impl Bridge {
         addr_url: String,
     ) -> io::Result<Self> {
         let task_store_path = options.task_store.clone();
+        let token_store_path = options.token_store.clone().unwrap_or_else(|| {
+            tipple_config::paths()
+                .state_dir
+                .join("workspace-tokens.json")
+        });
         let approval_config = options.config.approval_push.clone();
         let public_url = if approval_config.public_url.trim().is_empty() {
             addr_url
@@ -641,6 +648,7 @@ impl Bridge {
             pending,
             relay,
             login: Arc::new(Mutex::new(LoginThrottle::default())),
+            tokens: WorkspaceTokenStore::new(token_store_path),
             next_id: AtomicU64::new(1),
             shutting_down: AtomicBool::new(false),
         })
@@ -708,9 +716,18 @@ fn session_id_from_response(value: &Value) -> Option<String> {
 }
 
 fn resolve_workspace_cwd(cwd: Option<&str>) -> Result<String, String> {
-    let root = std::env::current_dir()
-        .and_then(|path| path.canonicalize())
-        .map_err(|_| "workspace root is unavailable".to_string())?;
+    resolve_scoped_cwd(cwd, None)
+}
+
+fn resolve_scoped_cwd(cwd: Option<&str>, root: Option<&str>) -> Result<String, String> {
+    let root = match root {
+        Some(root) => std::path::PathBuf::from(root)
+            .canonicalize()
+            .map_err(|_| "workspace root is unavailable".to_string())?,
+        None => std::env::current_dir()
+            .and_then(|path| path.canonicalize())
+            .map_err(|_| "workspace root is unavailable".to_string())?,
+    };
     let requested = match cwd {
         Some(value) if !value.trim().is_empty() => std::path::PathBuf::from(value),
         _ => root.clone(),
@@ -1062,6 +1079,23 @@ fn authorized(req: &HttpRequest, token: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RequestAccess {
+    Full,
+    Workspace(String),
+}
+
+fn request_access(req: &HttpRequest, bridge: &Bridge) -> Option<RequestAccess> {
+    let candidate = request_token(req)?;
+    if token_equal(&candidate, &bridge.token) {
+        return Some(RequestAccess::Full);
+    }
+    match bridge.tokens.lookup(&candidate) {
+        Ok(Some(entry)) => Some(RequestAccess::Workspace(entry.workspace)),
+        _ => None,
+    }
+}
+
 impl Bridge {
     fn enqueue_task(&self, prompt: String, cwd: Option<String>) -> Option<TaskRecord> {
         let task = self.tasks.lock().unwrap().enqueue(prompt, cwd)?;
@@ -1198,7 +1232,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
     }
     let path = req.path.as_str();
     if path == "/api/events" && req.method == "GET" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         let last_event_id = req
@@ -1252,10 +1286,89 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         .await;
     }
     if path == "/api/health" && req.method == "GET" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         return write_json(&mut writer, 200, bridge.status.clone()).await;
+    }
+    if path == "/api/workspace-tokens" && req.method == "GET" {
+        if !matches!(request_access(&req, &bridge), Some(RequestAccess::Full)) {
+            return write_json(&mut writer, 403, json!({"error": "forbidden"})).await;
+        }
+        match bridge.tokens.list() {
+            Ok(tokens) => {
+                let entries: Vec<Value> = tokens.iter().map(|token| token.summary()).collect();
+                return write_json(&mut writer, 200, json!({"tokens": entries})).await;
+            }
+            Err(err) => return write_json(&mut writer, 500, json!({"error": err})).await,
+        }
+    }
+    if path == "/api/workspace-tokens" && req.method == "POST" {
+        if !matches!(request_access(&req, &bridge), Some(RequestAccess::Full)) {
+            return write_json(&mut writer, 403, json!({"error": "forbidden"})).await;
+        }
+        let Some(body) = req.body_json() else {
+            return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+        };
+        let Some(workspace) = body
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return write_json(&mut writer, 400, json!({"error": "missing workspace"})).await;
+        };
+        let workspace = match std::path::Path::new(workspace).canonicalize() {
+            Ok(path) if path.is_dir() => path.to_string_lossy().into_owned(),
+            _ => {
+                return write_json(
+                    &mut writer,
+                    400,
+                    json!({"error": "workspace must be an existing directory"}),
+                )
+                .await
+            }
+        };
+        let name = body.get("name").and_then(Value::as_str);
+        return match bridge.tokens.issue(&workspace, name) {
+            Ok(issued) => {
+                write_json(
+                    &mut writer,
+                    201,
+                    json!({
+                        "id": issued.id,
+                        "token": issued.token,
+                        "workspace": issued.workspace,
+                        "name": issued.name,
+                        "createdAt": issued.created_at,
+                    }),
+                )
+                .await
+            }
+            Err(err) => write_json(&mut writer, 500, json!({"error": err})).await,
+        };
+    }
+    if (path == "/api/workspace-tokens/revoke" && req.method == "POST")
+        || (path.starts_with("/api/workspace-tokens/") && req.method == "DELETE")
+    {
+        if !matches!(request_access(&req, &bridge), Some(RequestAccess::Full)) {
+            return write_json(&mut writer, 403, json!({"error": "forbidden"})).await;
+        }
+        let id = if path == "/api/workspace-tokens/revoke" {
+            req.body_json()
+                .and_then(|body| body.get("id").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_default()
+        } else {
+            path.trim_start_matches("/api/workspace-tokens/")
+                .to_string()
+        };
+        if id.trim().is_empty() {
+            return write_json(&mut writer, 400, json!({"error": "missing token id"})).await;
+        }
+        return match bridge.tokens.revoke(id.trim()) {
+            Ok(token) => write_json(&mut writer, 200, json!({"token": token.summary()})).await,
+            Err(_) => write_json(&mut writer, 404, json!({"error": "token not found"})).await,
+        };
     }
     if path == "/api/login" && req.method == "POST" {
         let now = Instant::now();
@@ -1301,9 +1414,13 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 401, json!({"error": "invalid token"})).await;
     }
     if path == "/api/rpc" && req.method == "POST" {
-        if !authorized(&req, &bridge.token) {
+        let Some(access) = request_access(&req, &bridge) else {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
-        }
+        };
+        let scope = match &access {
+            RequestAccess::Full => None,
+            RequestAccess::Workspace(root) => Some(root.clone()),
+        };
         let Some(mut message) = req.body_json() else {
             return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
         };
@@ -1326,19 +1443,20 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
                 .and_then(Value::as_str)
                 .map(str::to_string)
             {
-                match resolve_workspace_cwd(Some(&requested)) {
+                match resolve_scoped_cwd(Some(&requested), scope.as_deref()) {
                     Ok(cwd) => {
                         params.insert("cwd".to_string(), json!(cwd));
                     }
                     Err(error) => {
-                        return write_json(&mut writer, 400, json!({"error": error})).await;
+                        let status = if scope.is_some() { 403 } else { 400 };
+                        return write_json(&mut writer, status, json!({"error": error})).await;
                     }
                 }
                 cwd_supplied = true;
             }
         }
-        if rpc_method.as_deref() == Some("session/new") && !cwd_supplied {
-            match resolve_workspace_cwd(None) {
+        if (rpc_method.as_deref() == Some("session/new") || scope.is_some()) && !cwd_supplied {
+            match resolve_scoped_cwd(None, scope.as_deref()) {
                 Ok(cwd) => {
                     if let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) {
                         params.insert("cwd".to_string(), json!(cwd));
@@ -1365,7 +1483,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         }
     }
     if path == "/api/permission" && req.method == "POST" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         let Some(body) = req.body_json() else {
@@ -1391,7 +1509,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 200, json!({"ok": true})).await;
     }
     if path == "/api/approval" && req.method == "GET" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         let Some(approval_id) = req
@@ -1408,7 +1526,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         };
     }
     if path == "/api/approvals" && req.method == "GET" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         return write_json(
@@ -1419,7 +1537,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         .await;
     }
     if path == "/api/approval" && req.method == "POST" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         let Some(body) = req.body_json() else {
@@ -1464,7 +1582,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         };
     }
     if path == "/api/second_opinion" && req.method == "POST" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         let Some(body) = req.body_json() else {
@@ -1514,7 +1632,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 200, json!({"ok": true})).await;
     }
     if path == "/api/review" && req.method == "POST" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         let Some(body) = req.body_json() else {
@@ -1538,7 +1656,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 200, json!({"ok": true})).await;
     }
     if req.method == "GET" && path == "/api/status" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         let jobs = bridge
@@ -1556,7 +1674,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 200, status).await;
     }
     if req.method == "POST" && path == "/api/prompt" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         let Some(body) = req.body_json() else {
@@ -1575,7 +1693,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         };
     }
     if path == "/tasks" {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         if req.method == "GET" {
@@ -1636,7 +1754,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return write_json(&mut writer, 405, json!({"error": "method not allowed"})).await;
     }
     if let Some(rest) = path.strip_prefix("/tasks/") {
-        if !authorized(&req, &bridge.token) {
+        if request_access(&req, &bridge).is_none() {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
         if req.method == "DELETE" && !rest.ends_with("/events") {
@@ -2104,6 +2222,7 @@ mod tests {
             live: Default::default(),
             on_config_reload: None,
             task_store: None,
+            token_store: None,
         };
         (options, dir)
     }
@@ -2609,6 +2728,87 @@ mod tests {
         throttle.record_success();
         assert!(throttle.retry_after(after).is_none());
         assert!(throttle.failures.is_empty());
+    }
+
+    #[tokio::test]
+    async fn workspace_tokens_issue_use_and_revoke() {
+        let (handle, dir) = start_test_server().await;
+        let workspace = dir.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let body = json!({"workspace": workspace, "name": "laptop"}).to_string();
+        let (status, issued, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/workspace-tokens",
+            Some("test-token"),
+            Some(&body),
+        )
+        .await;
+        assert_eq!(status, 201, "{issued}");
+        let issued: Value = serde_json::from_str(&issued).unwrap();
+        let token = issued["token"].as_str().unwrap().to_string();
+        let id = issued["id"].as_str().unwrap().to_string();
+        assert!(token.starts_with("ttw-"));
+
+        let (status, _, _) =
+            http_request(handle.addr, "GET", "/api/health", Some(&token), None).await;
+        assert_eq!(status, 200);
+
+        let (status, listed, _) = http_request(
+            handle.addr,
+            "GET",
+            "/api/workspace-tokens",
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let listed: Value = serde_json::from_str(&listed).unwrap();
+        assert_eq!(listed["tokens"][0]["id"], id.as_str());
+        assert!(listed.to_string().find(&token).is_none());
+
+        let (status, _, _) = http_request(
+            handle.addr,
+            "GET",
+            "/api/workspace-tokens",
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(status, 403);
+
+        let outside = dir.parent().unwrap().to_string_lossy().into_owned();
+        let rpc_body = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": {"cwd": outside},
+        })
+        .to_string();
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some(&token),
+            Some(&rpc_body),
+        )
+        .await;
+        assert_eq!(status, 403);
+
+        let (status, _, _) = http_request(
+            handle.addr,
+            "DELETE",
+            &format!("/api/workspace-tokens/{id}"),
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (status, _, _) =
+            http_request(handle.addr, "GET", "/api/health", Some(&token), None).await;
+        assert_eq!(status, 401);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
