@@ -1705,6 +1705,13 @@ pub enum ConfigAction {
     },
     #[command(about = "Print the effective config as redacted TOML")]
     Show,
+    #[command(
+        about = "Show effective config values against defaults with the layer that set each one"
+    )]
+    Diff {
+        #[arg(long, help = "Emit machine-readable JSON")]
+        json: bool,
+    },
     #[command(about = "Validate config values and print issues with key paths")]
     Validate {
         #[arg(long, help = "Emit machine-readable JSON")]
@@ -9706,6 +9713,13 @@ fn config_command(args: ConfigArgs) -> Output {
             }
         }
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
+        Some(ConfigAction::Diff { json }) => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            match config_commands::config_diff(&paths, &cwd, &|key| std::env::var(key).ok(), json) {
+                Ok(report) => Output::ok(report),
+                Err(err) => Output::error(format!("tipple config: {err}")),
+            }
+        }
         Some(ConfigAction::Validate { json }) => {
             let themes = tipple_tui::theme::theme_names();
             let mut issues = config_commands::validate_config(
