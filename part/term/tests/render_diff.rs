@@ -15,10 +15,23 @@ fn first_render_clears_and_paints_cells_row_major() {
     buffer.set(3, 1, Cell::new('z'));
     let output = renderer.render(&buffer);
     assert!(output.starts_with("\x1b[2J\x1b[H"), "output: {output:?}");
-    let visible: String = output
-        .chars()
-        .filter(|ch| !ch.is_control() && !ch.is_ascii_digit() && *ch != ';' && *ch != '[')
-        .collect();
+    let mut visible = String::new();
+    let mut in_escape = false;
+    for ch in output.chars() {
+        if in_escape {
+            if ('\x40'..='\x7e').contains(&ch) {
+                in_escape = false;
+            }
+            continue;
+        }
+        if ch == '\x1b' {
+            in_escape = true;
+            continue;
+        }
+        if !ch.is_control() {
+            visible.push(ch);
+        }
+    }
     assert_eq!(visible, "JHab     z", "row-major cells: {visible:?}");
     assert!(output.find('a').unwrap() < output.find('b').unwrap());
     assert!(output.contains('z'));
