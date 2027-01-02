@@ -134,7 +134,7 @@ impl WebPolicy {
         } else {
             host_port.split(':').next().unwrap_or("")
         };
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = canonical_host(&host.trim_end_matches('.').to_ascii_lowercase());
         if host.is_empty() {
             return Err(crate::error::SandboxError::Network(
                 "missing host".to_string(),
@@ -170,6 +170,70 @@ fn is_private_ipv4(ipv4: std::net::Ipv4Addr) -> bool {
         || ipv4.is_broadcast()
 }
 
+fn canonical_host(host: &str) -> String {
+    match parse_whatwg_ipv4(host) {
+        Some(ipv4) => ipv4.to_string(),
+        None => host.to_string(),
+    }
+}
+
+fn ends_in_number(host: &str) -> bool {
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last() == Some(&"") {
+        if parts.len() > 1 {
+            parts.pop();
+        } else {
+            return false;
+        }
+    }
+    let Some(last) = parts.last() else {
+        return false;
+    };
+    !last.is_empty() && last.chars().all(|character| character.is_ascii_digit())
+}
+
+fn parse_whatwg_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last() == Some(&"") {
+        if parts.len() > 1 {
+            parts.pop();
+        } else {
+            return None;
+        }
+    }
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut numbers = Vec::with_capacity(parts.len());
+    for part in parts {
+        if part.is_empty() {
+            return None;
+        }
+        let (radix, digits) =
+            if let Some(rest) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+                (16, if rest.is_empty() { "0" } else { rest })
+            } else if part.len() > 1 && part.starts_with('0') {
+                (8, &part[1..])
+            } else {
+                (10, part)
+            };
+        let value = u32::from_str_radix(digits, radix).ok()?;
+        numbers.push(value);
+    }
+    let last = numbers.pop()?;
+    if numbers.iter().any(|number| *number > 255) {
+        return None;
+    }
+    if last >= 256u32.pow(4 - numbers.len() as u32) {
+        return None;
+    }
+    let mut value = last;
+    for (index, number) in numbers.iter().enumerate() {
+        value += number * 256u32.pow(3 - index as u32);
+    }
+    Some(std::net::Ipv4Addr::from(value))
+}
+
 fn is_private_host(host: &str) -> bool {
     if host == "localhost"
         || host.ends_with(".localhost")
@@ -180,6 +244,12 @@ fn is_private_host(host: &str) -> bool {
     }
     if let Ok(ipv4) = host.parse::<std::net::Ipv4Addr>() {
         return is_private_ipv4(ipv4);
+    }
+    if let Some(ipv4) = parse_whatwg_ipv4(host) {
+        return is_private_ipv4(ipv4);
+    }
+    if ends_in_number(host) {
+        return true;
     }
     if let Ok(ipv6) = host.parse::<std::net::Ipv6Addr>() {
         if let Some(ipv4) = ipv6.to_ipv4() {
@@ -277,6 +347,36 @@ mod tests {
         assert!(permissive.check_url("http://localhost").is_ok());
         assert!(permissive.check_url("http://127.0.0.1").is_ok());
         assert!(permissive.check_url("http://192.168.1.10").is_ok());
+    }
+
+    #[test]
+    fn web_policy_blocks_non_dotted_ipv4_host_forms() {
+        let policy = WebPolicy::new();
+        for url in [
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://0x7f.0.0.1/",
+            "http://0177.0.0.1/",
+            "http://127.1/",
+            "http://127.0.1/",
+            "http://2852039166/",
+            "http://10.1/",
+            "http://0/",
+        ] {
+            assert!(
+                matches!(policy.check_url(url), Err(SandboxError::Network(_))),
+                "{url}"
+            );
+        }
+        assert!(policy.check_url("http://134744072/").is_ok());
+        assert!(policy.check_url("http://0x08080808/").is_ok());
+        let denied = WebPolicy::new().deny_host("10.0.0.1");
+        assert!(matches!(
+            denied.check_url("http://167772161/"),
+            Err(SandboxError::Network(_))
+        ));
+        let permissive = WebPolicy::new().allow_private(true);
+        assert!(permissive.check_url("http://2130706433/").is_ok());
     }
 
     #[test]
