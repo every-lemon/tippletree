@@ -167,6 +167,9 @@ shell_allowlist = [
 - Plain entries are token prefixes: `cargo test` allows `cargo test --workspace`
   but not `cargo testify`. Entries with glob characters (`*`, `?`, `[`) match
   the whole normalized command string.
+- An entry is a token prefix, not a directory scope: `cat logs` also allows
+  `cat logs/secrets/key`. Any argument with a `..` path component always asks,
+  so `cat logs/../../etc/passwd` does not match a `cat logs` entry.
 - Leading environment assignments are ignored for matching, so
   `RUST_LOG=debug cargo test` matches `cargo test`.
 - Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
