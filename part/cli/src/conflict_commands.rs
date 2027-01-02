@@ -39,6 +39,9 @@ pub fn conflicts_command(args: ConflictsArgs, cwd: Option<PathBuf>) -> Output {
                 None => files,
             };
             if selected.is_empty() {
+                if json {
+                    return Output::ok("[]\n".to_string());
+                }
                 return Output::ok("no conflicted files\n".to_string());
             }
             if json {
@@ -303,10 +306,22 @@ mod tests {
                     json: false,
                 }),
             },
-            Some(dir),
+            Some(dir.clone()),
         );
         assert_eq!(filtered.code, 0, "{}", filtered.stderr);
         assert_eq!(filtered.stdout, "no conflicted files\n");
+
+        let empty_json = conflicts_command(
+            ConflictsArgs {
+                action: Some(ConflictsAction::Show {
+                    file: None,
+                    json: true,
+                }),
+            },
+            Some(dir.clone()),
+        );
+        assert_eq!(empty_json.code, 0, "{}", empty_json.stderr);
+        assert_eq!(empty_json.stdout, "[]\n");
     }
 
     #[test]

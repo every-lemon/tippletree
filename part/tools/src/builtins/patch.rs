@@ -24,7 +24,7 @@ struct Step {
     label: String,
     path: PathBuf,
     op: StepOp,
-    previous: Option<String>,
+    previous: Option<Vec<u8>>,
 }
 
 struct FileChange {
@@ -54,7 +54,7 @@ fn count_changes(file: &PatchFile) -> (usize, usize) {
 }
 
 fn read_existing(path: &Path) -> Result<Option<String>, String> {
-    match fs::read_to_string(path) {
+    match tipple_sandbox::read_to_string_no_follow(path) {
         Ok(content) => Ok(Some(content)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.to_string()),
@@ -109,9 +109,27 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
             let mut conflicts = Vec::new();
             if existing.is_none() {
                 conflicts.push(format!("{old_path}: file not found"));
-            } else if !force {
-                if let Err(message) = ctx.ensure_fresh(&resolved) {
-                    conflicts.push(format!("{old_path}: {message}"));
+            } else {
+                if !force {
+                    if let Err(message) = ctx.ensure_fresh(&resolved) {
+                        conflicts.push(format!("{old_path}: {message}"));
+                    }
+                }
+                if let Some(content) = &existing {
+                    if !file.hunks.is_empty() {
+                        match apply_hunks(content, &file.hunks, false) {
+                            Ok(remaining) if remaining.is_empty() => {}
+                            Ok(_) => conflicts.push(format!("{old_path}: hunk context not found")),
+                            Err(message) => conflicts.push(format!("{old_path}: {message}")),
+                        }
+                    }
+                }
+            }
+            if let Some(content) = existing.as_deref() {
+                if !file.hunks.is_empty() {
+                    if let Err(message) = apply_hunks(content, &file.hunks, false) {
+                        conflicts.push(format!("{old_path}: {message}"));
+                    }
                 }
             }
             let before = existing.clone();
@@ -126,7 +144,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
                     label: old_path.clone(),
                     path: resolved,
                     op: StepOp::Remove,
-                    previous: existing,
+                    previous: existing.map(String::into_bytes),
                 }],
                 conflicts,
             })
@@ -164,14 +182,19 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
             match (updated, &original) {
                 (Ok(content), Some(original)) => {
                     let renamed = old_resolved != new_resolved;
+                    let overwritten = if renamed {
+                        fs::read(&new_resolved).ok()
+                    } else {
+                        None
+                    };
                     let mut steps = vec![Step {
                         label: new_path.clone(),
                         path: new_resolved.clone(),
                         op: StepOp::Write(content.clone()),
                         previous: if renamed {
-                            None
+                            overwritten
                         } else {
-                            Some(original.clone())
+                            Some(original.clone().into_bytes())
                         },
                     }];
                     if renamed {
@@ -179,7 +202,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
                             label: old_path.clone(),
                             path: old_resolved.clone(),
                             op: StepOp::Remove,
-                            previous: Some(original.clone()),
+                            previous: Some(original.clone().into_bytes()),
                         });
                     }
                     Ok(FileChange {
@@ -376,13 +399,13 @@ fn rollback_refs(applied: &[&Step]) {
     for step in applied.iter().rev() {
         match (&step.op, &step.previous) {
             (StepOp::Write(_), Some(previous)) => {
-                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_bytes());
+                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_slice());
             }
             (StepOp::Write(_), None) => {
                 let _ = fs::remove_file(&step.path);
             }
             (StepOp::Remove, Some(previous)) => {
-                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_bytes());
+                let _ = tipple_sandbox::write_file_no_follow(&step.path, previous.as_slice());
             }
             (StepOp::Remove, None) => {}
         }
@@ -483,6 +506,22 @@ impl Tool for PatchTool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn read_existing_refuses_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("tipple-patch-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.txt");
+        fs::write(&target, "content").unwrap();
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = read_existing(&link).unwrap_err();
+        assert!(err.contains("Too many levels of symbolic links"), "{err}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "content");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "tipple-patch-tool-{label}-{}-{}",
@@ -573,6 +612,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_delete_with_unmatched_hunk_keeps_the_file() {
+        let dir = temp_dir("delete-conflict");
+        fs::write(dir.join("gone.txt"), "actual\n").unwrap();
+        let patch = "--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("gone.txt"));
+        assert!(output.content.contains("hunk context not found"));
+        assert_eq!(
+            fs::read_to_string(dir.join("gone.txt")).unwrap(),
+            "actual\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn a_write_failure_rolls_back_earlier_files() {
         let dir = temp_dir("rollback");
         fs::write(dir.join("one.txt"), "alpha\nbeta\n").unwrap();
@@ -590,6 +649,56 @@ mod tests {
             "alpha\nbeta\n"
         );
         assert!(dir.join("blocked.txt").is_dir());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_later_section_restores_an_overwritten_rename_target() {
+        let dir = temp_dir("rename-rollback");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("rolled back"));
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_later_section_keeps_a_binary_rename_target() {
+        let dir = temp_dir("rename-rollback-binary");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.bin"), [0xff, 0x00, 0xfe, 0x01]).unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.bin\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("rolled back"));
+        assert_eq!(
+            fs::read(dir.join("new.bin")).unwrap(),
+            vec![0xff, 0x00, 0xfe, 0x01]
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -669,6 +778,29 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("missing/dir/file.txt")).unwrap(),
             "new file\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_delete_with_mismatched_content_is_a_conflict() {
+        let dir = temp_dir("delete-mismatch");
+        fs::write(dir.join("gone.txt"), "actual\n").unwrap();
+        let patch = "--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("hunk context not found"),
+            "{}",
+            output.content
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("gone.txt")).unwrap(),
+            "actual\n"
         );
         let _ = fs::remove_dir_all(&dir);
     }

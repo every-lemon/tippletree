@@ -788,7 +788,13 @@ impl Server {
             self.gate.resolve(&message);
             self.review_gate.resolve(&message);
             self.second_opinion_gate.resolve(&message);
+            return;
         }
+        self.send_value(json!({
+            "jsonrpc": "2.0",
+            "id": id.unwrap_or(Value::Null),
+            "error": {"code": -32600, "message": "invalid request"}
+        }));
     }
 
     async fn handle_request(&mut self, method: &str, params: Value) -> RequestOutcome {
@@ -1042,7 +1048,9 @@ impl Server {
         let client = Self::client_info(&params);
         let label = Self::client_label(&params);
         let attached = self.attached.entry(session_id.clone()).or_default();
-        attached.push(client.clone());
+        if !attached.iter().any(|item| item == &client) {
+            attached.push(client.clone());
+        }
         let count = attached.len();
         let note = format!(
             "client {label} attached to this session (owner pid {} on {}); prompts are last-writer-wins",
@@ -1219,8 +1227,6 @@ impl Server {
         let count = if let Some(list) = self.attached.get_mut(&session_id) {
             if let Some(index) = list.iter().position(|item| item == &client) {
                 list.remove(index);
-            } else if !list.is_empty() {
-                list.pop();
             }
             list.len()
         } else {
@@ -1481,7 +1487,7 @@ impl Server {
         let cancel = Cancellation::new();
         let (events, handle) = agent.run_in_background(messages, cancel.clone());
         let request_id = self.pending_request_id.clone().unwrap_or(Value::Null);
-        self.publish_live(&session_id);
+        let publish_id = session_id.clone();
         self.active = Some(ActiveTurn {
             session_id,
             request_id,
@@ -1489,6 +1495,7 @@ impl Server {
             events,
             handle,
         });
+        self.publish_live(&publish_id);
         RequestOutcome::Deferred
     }
 
@@ -3009,6 +3016,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_json_rpc_requests_get_an_invalid_request_error() {
+        let dir = temp_dir("invalid-request");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.send(&json!([1, 2])).await;
+        let response = client.read().await;
+        assert_eq!(response["id"], Value::Null, "{response}");
+        assert_eq!(response["error"]["code"], -32600, "{response}");
+        client.send(&json!({"jsonrpc": "2.0", "id": 7})).await;
+        let response = client.read().await;
+        assert_eq!(response["id"], 7, "{response}");
+        assert_eq!(response["error"]["code"], -32600, "{response}");
+        let initialized = client.request(8, "initialize", json!({})).await;
+        assert!(initialized["result"].is_object(), "{initialized}");
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn commit_and_narrative_notifications_include_session_id() {
         let dir = temp_dir("notify-session");
         for args in [
@@ -3354,6 +3381,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repeated_attach_and_foreign_detach_keep_attached_clients_accurate() {
+        let dir = temp_dir("attach-count");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        let attached_client = json!({"label": "attach", "pid": 2, "host": "test"});
+        let first = client
+            .request(
+                3,
+                "session/attach",
+                json!({"sessionId": session_id, "client": attached_client}),
+            )
+            .await;
+        assert_eq!(first["result"]["attachedClients"], 1, "{first}");
+        let second = client
+            .request(
+                4,
+                "session/attach",
+                json!({"sessionId": session_id, "client": attached_client}),
+            )
+            .await;
+        assert_eq!(second["result"]["attachedClients"], 1, "{second}");
+        let foreign = client
+            .request(
+                5,
+                "session/detach",
+                json!({
+                    "sessionId": session_id,
+                    "client": {"label": "other", "pid": 3, "host": "test"}
+                }),
+            )
+            .await;
+        assert_eq!(foreign["result"]["attachedClients"], 1, "{foreign}");
+        let detached = client
+            .request(
+                6,
+                "session/detach",
+                json!({"sessionId": session_id, "client": attached_client}),
+            )
+            .await;
+        assert_eq!(detached["result"]["attachedClients"], 0, "{detached}");
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn fork_session_creates_independent_branch_and_compare() {
         let dir = temp_dir("fork");
         let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![
@@ -3624,6 +3706,46 @@ mod tests {
             prompt_response.unwrap()["result"]["stopReason"],
             "cancelled"
         );
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn prompt_publishes_running_status_to_the_live_registry() {
+        let dir = temp_dir("live-running");
+        let provider: Arc<dyn Provider> = Arc::new(HangingProvider);
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        let _ = client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "input": "wait"}
+            }))
+            .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let entry = crate::live::get(&session_id).expect("live session published");
+        assert_eq!(entry.status, "running");
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "session/cancel",
+                "params": {"sessionId": session_id}
+            }))
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        crate::live::remove(&session_id);
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);

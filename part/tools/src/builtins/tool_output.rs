@@ -31,6 +31,18 @@ impl Default for ToolOutputTool {
     }
 }
 
+fn bound(input: &Value, name: &str, default: usize) -> Result<usize, ToolError> {
+    match input.get(name) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => match value.as_u64() {
+            Some(number) => Ok(number as usize),
+            None => Err(ToolError::InvalidArgs(format!(
+                "{name} must be a non-negative integer"
+            ))),
+        },
+    }
+}
+
 fn read_page(text: &str, offset: usize, limit: usize) -> String {
     let start = offset.saturating_sub(1);
     let lines: Vec<&str> = text.lines().collect();
@@ -130,18 +142,8 @@ impl Tool for ToolOutputTool {
         let text = self.store.load(id).map_err(ToolError::NotFound)?;
         match action {
             "read" => {
-                let offset = input
-                    .get("offset")
-                    .and_then(Value::as_u64)
-                    .map(|value| value as usize)
-                    .unwrap_or(1)
-                    .max(1);
-                let limit = input
-                    .get("limit")
-                    .and_then(Value::as_u64)
-                    .map(|value| value as usize)
-                    .unwrap_or(DEFAULT_LIMIT)
-                    .max(1);
+                let offset = bound(&input, "offset", 1)?.max(1);
+                let limit = bound(&input, "limit", DEFAULT_LIMIT)?.max(1);
                 Ok(ToolOutput::new(read_page(&text, offset, limit), display))
             }
             "grep" => {
@@ -150,12 +152,7 @@ impl Tool for ToolOutputTool {
                     .or_else(|| input.get("grep"))
                     .and_then(Value::as_str)
                     .ok_or_else(|| ToolError::InvalidArgs("missing pattern".to_string()))?;
-                let max_matches = input
-                    .get("max_matches")
-                    .and_then(Value::as_u64)
-                    .map(|value| value as usize)
-                    .unwrap_or(DEFAULT_MAX_MATCHES)
-                    .max(1);
+                let max_matches = bound(&input, "max_matches", DEFAULT_MAX_MATCHES)?.max(1);
                 Ok(ToolOutput::new(
                     grep_page(&text, pattern, max_matches)?,
                     display,
@@ -227,6 +224,29 @@ mod tests {
         assert!(listed.content.contains(&saved.id));
         let missing = tool.execute(json!({"id": "out-missing"}), &ctx).await;
         assert!(missing.is_err());
+        for bad in [
+            json!({"id": saved.id, "action": "read", "offset": -1}),
+            json!({"id": saved.id, "action": "read", "limit": "10"}),
+            json!({"id": saved.id, "action": "grep", "pattern": "needle", "max_matches": 5.5}),
+        ] {
+            let err = match tool.execute(bad, &ctx).await {
+                Ok(_) => panic!("expected an invalid-argument error"),
+                Err(err) => err,
+            };
+            let debug = format!("{err:?}");
+            assert!(
+                matches!(&err, ToolError::InvalidArgs(message) if message.ends_with("must be a non-negative integer")),
+                "{debug}"
+            );
+        }
+        let defaulted = tool
+            .execute(
+                json!({"id": saved.id, "action": "read", "offset": null}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(defaulted.content.contains("1: output line 1"));
         let _ = std::fs::remove_dir_all(store.root());
     }
 

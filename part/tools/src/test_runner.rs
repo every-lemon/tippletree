@@ -594,7 +594,7 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
                         counts_here = true;
                     }
                     "failed" | "error" | "errors" => {
-                        failed = count;
+                        failed += count;
                         counts_here = true;
                     }
                     "skipped" | "xfailed" => {
@@ -1302,6 +1302,15 @@ mod tests {
             Some("tests/test_math.py")
         );
         assert!(parsed.failures[0].message.contains("assert 1 == 2"));
+    }
+
+    #[test]
+    fn sums_pytest_failed_and_error_summary_counts() {
+        let output =
+            "========================= 1 failed, 1 error in 0.30s =========================\n";
+        let parsed = parse_pytest(output);
+        assert_eq!(parsed.failed, 2);
+        assert_eq!(parsed.passed, Some(0));
     }
 
     #[test]

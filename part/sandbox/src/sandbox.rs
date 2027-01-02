@@ -478,6 +478,9 @@ impl Sandbox {
     }
 
     fn safe_mode_shell_denial(&self, command: &str) -> Option<String> {
+        if command.contains('`') {
+            return Some("command substitution is blocked in safe mode".to_string());
+        }
         let tokens = shell_tokens(command);
         if tokens.is_empty() {
             return None;
@@ -490,7 +493,20 @@ impl Sandbox {
                 ));
             }
             if program == "git" {
-                if let Some(subcommand) = tokens.get(index + 1) {
+                let mut cursor = index + 1;
+                while let Some(argument) = tokens.get(cursor) {
+                    if matches!(
+                        argument.as_str(),
+                        "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+                    ) {
+                        cursor += 2;
+                    } else if argument.starts_with('-') {
+                        cursor += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if let Some(subcommand) = tokens.get(cursor) {
                     if matches!(
                         subcommand.as_str(),
                         "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule" | "remote"
@@ -500,6 +516,19 @@ impl Sandbox {
                         ));
                     }
                 }
+            }
+            if program == "xargs" {
+                return Some("xargs is blocked in safe mode".to_string());
+            }
+            if program == "find"
+                && tokens.iter().skip(index + 1).any(|argument| {
+                    matches!(
+                        argument.as_str(),
+                        "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete"
+                    )
+                })
+            {
+                return Some("find -exec and -delete are blocked in safe mode".to_string());
             }
         }
         if let Some(reason) = install_denial(&tokens) {
@@ -534,7 +563,31 @@ impl Sandbox {
                 continue;
             }
             let mut paths: Vec<String> = Vec::new();
-            if let Some(rest) = token.strip_prefix(">>").or_else(|| token.strip_prefix('>')) {
+            let redirect = token
+                .strip_prefix(">>")
+                .or_else(|| token.strip_prefix('>'))
+                .or_else(|| {
+                    token
+                        .strip_prefix("&>>")
+                        .or_else(|| token.strip_prefix("&>"))
+                })
+                .or_else(|| {
+                    token
+                        .trim_start_matches(|character: char| character.is_ascii_digit())
+                        .strip_prefix("<>")
+                })
+                .or_else(|| {
+                    let position = token.find('>')?;
+                    let (prefix, rest) = token.split_at(position);
+                    if !prefix.is_empty()
+                        && prefix.chars().all(|character| character.is_ascii_digit())
+                    {
+                        Some(rest.trim_start_matches('>'))
+                    } else {
+                        None
+                    }
+                });
+            if let Some(rest) = redirect {
                 if rest.is_empty() {
                     if let Some(next) = tokens.get(index + 1) {
                         paths.push(next.clone());
@@ -549,11 +602,25 @@ impl Sandbox {
                 }
             }
             if WRITE_PROGRAMS.contains(&program) {
-                for argument in tokens.iter().skip(index + 1) {
-                    if argument.starts_with('-') {
+                let mut arg_index = index + 1;
+                while arg_index < tokens.len() {
+                    let argument = tokens[arg_index].as_str();
+                    if let Some(rest) = argument.strip_prefix("--target-directory=") {
+                        paths.push(rest.to_string());
+                    } else if argument == "-t" || argument == "--target-directory" {
+                        if let Some(next) = tokens.get(arg_index + 1) {
+                            paths.push(next.clone());
+                        }
+                        arg_index += 2;
                         continue;
+                    } else if let Some(rest) = argument.strip_prefix("-t") {
+                        if !rest.is_empty() {
+                            paths.push(rest.to_string());
+                        }
+                    } else if !argument.starts_with('-') {
+                        paths.push(argument.to_string());
                     }
-                    paths.push(argument.clone());
+                    arg_index += 1;
                 }
             }
             for path in paths {
@@ -598,8 +665,11 @@ impl Sandbox {
                 '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '`'
             )
         });
-        if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.starts_with('$') {
+        if trimmed.is_empty() || trimmed.starts_with('-') {
             return None;
+        }
+        if trimmed.contains('$') || trimmed.contains('`') {
+            return Some(format!("cannot resolve write path in safe mode: {trimmed}"));
         }
         let expanded = if trimmed == "~" {
             self.home_dir
@@ -883,7 +953,9 @@ fn install_denial(tokens: &[String]) -> Option<String> {
                 matches!(next, Some("pull" | "run" | "build" | "login" | "push"))
             }
             "make" => matches!(next, Some("install")),
-            "python" | "python3" => next == Some("-m") && third == Some("pip"),
+            "python" | "python3" => {
+                (next == Some("-m") && third == Some("pip")) || next == Some("-mpip")
+            }
             _ => false,
         };
         if blocked {
@@ -1325,12 +1397,16 @@ mod tests {
             "wget https://example.com/file",
             "git push origin main",
             "git clone https://example.com/repo",
+            "git -C . push origin main",
+            "git -c core.hooksPath=. clone https://example.com/repo",
             "npm install left-pad",
             "npm ci",
             "pnpm add vite",
             "yarn add react",
             "pip install requests",
             "python3 -m pip install requests",
+            "python3 -mpip install requests",
+            "python -mpip install requests",
             "uv pip install ruff",
             "cargo install ripgrep",
             "cargo add serde",
@@ -1349,6 +1425,7 @@ mod tests {
             "cargo test --workspace",
             "npm test",
             "git status",
+            "git -C . status",
             "ls -la",
             "python3 script.py",
         ] {
@@ -1407,6 +1484,10 @@ mod tests {
             sandbox.resolve("shell", &json!({"command": "echo hi > src/out.txt"})),
             Decision::Allow
         );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "echo hi 2>&1"})),
+            Decision::Allow
+        );
         for command in [
             "echo hi > /etc/hosts",
             "echo hi >> /tmp/outside.txt",
@@ -1417,6 +1498,26 @@ mod tests {
             "echo hi > ../outside.txt",
             "echo hi > sub/../../outside.txt",
             "cp file ../escaped.txt",
+            "cp -t/tmp file",
+            "cp --target-directory=/tmp file",
+            "mv --target-directory=/tmp file",
+            "mv -t /tmp file",
+            "cp -t ~/ file",
+            "echo hi > $HOME/outside.txt",
+            "echo hi > ${HOME}/outside.txt",
+            "echo hi > src/$(pwd)/out.txt",
+            "touch $HOME/pwned.txt",
+            "cp file $HOME/outside.txt",
+            "echo hi 2> /tmp/outside.txt",
+            "echo hi 2>/tmp/outside.txt",
+            "echo hi > `echo /tmp/outside.txt`",
+            "echo /tmp/outside.txt | xargs touch",
+            "find /tmp -exec touch {} \\;",
+            "find /tmp -delete",
+            "echo hi 1>>/tmp/outside.txt",
+            "echo hi &>/tmp/outside.txt",
+            "echo hi <>/tmp/outside.txt",
+            "echo hi 1<> /tmp/outside.txt",
             "dd if=/dev/zero of=/dev/sda",
         ] {
             assert_eq!(

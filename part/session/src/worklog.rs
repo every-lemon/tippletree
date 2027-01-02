@@ -213,26 +213,39 @@ impl WorklogStore {
     }
 
     pub fn entries(&self) -> Result<Vec<WorklogEntry>, String> {
+        Ok(self.entries_with_skipped()?.0)
+    }
+
+    pub fn entries_with_skipped(&self) -> Result<(Vec<WorklogEntry>, usize), String> {
         let path = self.entries_path();
         let contents = match fs::read_to_string(&path) {
             Ok(contents) => contents,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
             Err(err) => return Err(format!("cannot read {}: {err}", path.display())),
         };
         let mut entries = Vec::new();
+        let mut skipped = 0usize;
         for line in contents.lines() {
             if line.trim().is_empty() {
                 continue;
             }
-            if let Ok(entry) = serde_json::from_str::<WorklogEntry>(line) {
-                entries.push(entry);
+            match serde_json::from_str::<WorklogEntry>(line) {
+                Ok(entry) => entries.push(entry),
+                Err(_) => skipped += 1,
             }
         }
-        Ok(entries)
+        Ok((entries, skipped))
     }
 
     pub fn filter(&self, filter: &WorklogFilter) -> Result<Vec<WorklogEntry>, String> {
-        let entries = self.entries()?;
+        Ok(self.filter_with_skipped(filter)?.0)
+    }
+
+    pub fn filter_with_skipped(
+        &self,
+        filter: &WorklogFilter,
+    ) -> Result<(Vec<WorklogEntry>, usize), String> {
+        let (entries, skipped) = self.entries_with_skipped()?;
         let task = filter
             .task
             .as_deref()
@@ -245,7 +258,7 @@ impl WorklogStore {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
-        Ok(entries
+        let entries: Vec<WorklogEntry> = entries
             .into_iter()
             .filter(|entry| {
                 if let Some(session) = &session {
@@ -265,7 +278,8 @@ impl WorklogStore {
                 }
                 true
             })
-            .collect())
+            .collect();
+        Ok((entries, skipped))
     }
 
     pub fn summary(&self, entries: &[WorklogEntry]) -> WorklogSummary {
@@ -449,6 +463,29 @@ mod tests {
         assert!(store.stop().is_err());
         let entries = store.entries().unwrap();
         assert_eq!(entries.len(), 1);
+    }
+
+    #[test]
+    fn corrupt_entry_lines_are_counted_as_skipped() {
+        let dir = TempDir::new("corrupt");
+        let store = WorklogStore::new(&dir.path);
+        store
+            .record("fix parser", Some("sess-1"), 1_000, 61_000, None)
+            .unwrap();
+        let mut contents = fs::read_to_string(store.entries_path()).unwrap();
+        contents.push_str("{not a worklog entry\n");
+        contents.push_str("\n");
+        fs::write(store.entries_path(), contents).unwrap();
+
+        assert_eq!(store.entries().unwrap().len(), 1);
+        let (entries, skipped) = store.entries_with_skipped().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(skipped, 1);
+        let (filtered, skipped) = store
+            .filter_with_skipped(&WorklogFilter::default())
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(skipped, 1);
     }
 
     #[test]

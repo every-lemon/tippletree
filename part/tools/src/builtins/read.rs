@@ -82,12 +82,32 @@ impl Tool for ReadTool {
         };
         let lines: Vec<&str> = content.lines().collect();
         let total = lines.len();
-        let start = input.get("start_line").and_then(Value::as_u64).unwrap_or(1) as usize;
-        let end = input
-            .get("end_line")
-            .and_then(Value::as_u64)
-            .map(|value| value as usize)
-            .unwrap_or(total.max(start));
+        let start = match input.get("start_line") {
+            None | Some(Value::Null) => 1,
+            Some(value) => match value.as_u64() {
+                Some(number) => number as usize,
+                None => {
+                    return Ok(ToolOutput::error(
+                        ToolKind::Read,
+                        path.to_string(),
+                        "start_line must be a non-negative integer".to_string(),
+                    ));
+                }
+            },
+        };
+        let end = match input.get("end_line") {
+            None | Some(Value::Null) => total.max(start),
+            Some(value) => match value.as_u64() {
+                Some(number) => number as usize,
+                None => {
+                    return Ok(ToolOutput::error(
+                        ToolKind::Read,
+                        path.to_string(),
+                        "end_line must be a non-negative integer".to_string(),
+                    ));
+                }
+            },
+        };
         if start == 0 || end < start {
             return Ok(ToolOutput::error(
                 ToolKind::Read,
@@ -215,6 +235,35 @@ mod tests {
                 .unwrap()
         };
         assert!(!empty.is_error);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rejects_negative_and_non_integer_line_bounds() {
+        let dir = std::env::temp_dir().join(format!("tipple-read-bounds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("sample.txt"), "one\ntwo\nthree\n").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let tool = ReadTool;
+        let negative_start = tool
+            .execute(json!({"path": "sample.txt", "start_line": -1}), &ctx)
+            .await
+            .unwrap();
+        assert!(negative_start.is_error);
+        assert!(negative_start.content.contains("start_line"));
+        let string_end = tool
+            .execute(json!({"path": "sample.txt", "end_line": "2"}), &ctx)
+            .await
+            .unwrap();
+        assert!(string_end.is_error);
+        assert!(string_end.content.contains("end_line"));
+        let float_start = tool
+            .execute(json!({"path": "sample.txt", "start_line": 1.5}), &ctx)
+            .await
+            .unwrap();
+        assert!(float_start.is_error);
+        assert!(float_start.content.contains("start_line"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

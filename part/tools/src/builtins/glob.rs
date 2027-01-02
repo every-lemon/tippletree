@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use glob::Pattern;
@@ -78,7 +77,7 @@ impl Tool for GlobTool {
                     in_cwd.clone()
                 };
                 matches.push(path_to_display(&shown));
-                if let Ok(content) = fs::read_to_string(&root) {
+                if let Ok(content) = tipple_sandbox::read_to_string_no_follow(&root) {
                     ctx.record_content(&root, &content);
                 }
             }
@@ -92,7 +91,7 @@ impl Tool for GlobTool {
                     };
                     matches.push(path_to_display(&shown));
                     let full_path = root.join(&relative);
-                    if let Ok(content) = fs::read_to_string(&full_path) {
+                    if let Ok(content) = tipple_sandbox::read_to_string_no_follow(&full_path) {
                         ctx.record_content(&full_path, &content);
                     }
                     if matches.len() >= MAX_RESULTS {

@@ -688,7 +688,7 @@ mod tests {
             .to_string_lossy()
             .starts_with("crash-"));
         assert!(report.contains("Tipple crash report"));
-        assert!(report.contains("version: tippletree"));
+        assert!(report.contains("version: tipple"));
         assert!(report.contains(&format!("platform: {}", platform_label())));
         assert!(report.contains("location: src/main.rs:10:5"));
         assert!(report.contains("message: boom message"));

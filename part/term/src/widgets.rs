@@ -1276,7 +1276,7 @@ mod tests {
     #[test]
     fn golden_sample_screen_snapshot() {
         let mut buffer = Buffer::new(30, 7);
-        let block = Block::bordered().title(" TippleTree ");
+        let block = Block::bordered().title(" Tipple ");
         let outer = Rect::new(0, 0, 30, 7);
         block.render(outer, &mut buffer);
         let inner = block.inner(outer);
@@ -1300,7 +1300,7 @@ mod tests {
             },
             &mut buffer,
         );
-        let expected = "┌ TippleTree ────────────────┐\n│Hello 世界                 ░│\n│alpha                      █│\n│beta                       █│\n│gamma                      ░│\n│                           ░│\n└────────────────────────────┘\n";
+        let expected = "┌ Tipple ────────────────────┐\n│Hello 世界                 ░│\n│alpha                      █│\n│beta                       █│\n│gamma                      ░│\n│                           ░│\n└────────────────────────────┘\n";
         assert_eq!(snapshot(&buffer), expected);
     }
 }

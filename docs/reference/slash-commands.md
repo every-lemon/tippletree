@@ -24,7 +24,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/issue` | Load a tracker issue into context |
 | `/commit` | Scan staged changes for secrets and commit |
 | `/audit` | Audit dependencies for known vulnerabilities |
-| `/compact` | Compact the conversation now (`preview` shows the summary plan first) |
+| `/compact` | Compact the conversation now (`preview` shows the summary plan, or pass your own summary text to pin it) |
 | `/model` | Switch the active model |
 | `/sessions` | New fetch, resume, or delete sessions |
 | `/new` | Start a new session |
@@ -44,7 +44,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/clear` | Clear the transcript |
 | `/status` | Show session id, model, tokens, cwd, and queued approvals |
 | `/help` | Show keys and commands |
-| `/quit` | Exit TippleTree |
+| `/quit` | Exit Tipple |
 | `/stack` | Stacked branches: create, restack, submit, list |
 | `/cherry-pick` | Cherry-pick commits onto the current branch |
 | `/bisect` | Bisect history with a test command to find the culprit |

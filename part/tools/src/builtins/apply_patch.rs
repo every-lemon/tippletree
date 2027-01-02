@@ -278,6 +278,7 @@ enum PlannedFile {
         resolved: PathBuf,
         label: String,
         content: String,
+        overwritten: Option<Vec<u8>>,
     },
     Delete {
         resolved: PathBuf,
@@ -290,29 +291,49 @@ enum PlannedFile {
         label: String,
         content: String,
         original: String,
+        overwritten: Option<Vec<u8>>,
     },
 }
 
-fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolError> {
+fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<PlannedFile, ToolError> {
     match (&file.old_path, &file.new_path) {
         (None, Some(new_path)) => {
             let resolved = ctx.check_path(new_path, PathMode::Write)?;
+            if !force && resolved.is_file() {
+                return Err(ToolError::Other(format!(
+                    "{new_path}: file already exists (add target)"
+                )));
+            }
             let content = apply_hunks("", &file.hunks, true).map_err(ToolError::InvalidArgs)?;
+            let overwritten = if resolved.is_file() {
+                tipple_sandbox::read_file_no_follow(&resolved).ok()
+            } else {
+                None
+            };
             Ok(PlannedFile::Add {
                 resolved,
                 label: new_path.clone(),
                 content,
+                overwritten,
             })
         }
         (Some(old_path), None) => {
             let resolved = ctx.check_path(old_path, PathMode::Write)?;
-            let original = fs::read_to_string(&resolved).map_err(|err| {
+            if is_symlink_at(ctx, old_path) {
+                return Err(ToolError::InvalidArgs(format!(
+                    "refusing to delete symlink: {old_path}"
+                )));
+            }
+            let original = tipple_sandbox::read_to_string_no_follow(&resolved).map_err(|err| {
                 if err.kind() == std::io::ErrorKind::NotFound {
                     ToolError::NotFound(format!("file not found: {old_path}"))
                 } else {
                     ToolError::Io(err.to_string())
                 }
             })?;
+            if !file.hunks.is_empty() {
+                apply_hunks(&original, &file.hunks, false).map_err(ToolError::InvalidArgs)?;
+            }
             Ok(PlannedFile::Delete {
                 resolved,
                 label: old_path.clone(),
@@ -322,27 +343,53 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext) -> Result<PlannedFile, ToolErr
         (Some(old_path), Some(new_path)) => {
             let old_resolved = ctx.check_path(old_path, PathMode::Write)?;
             let new_resolved = ctx.check_path(new_path, PathMode::Write)?;
-            let original = fs::read_to_string(&old_resolved).map_err(|err| {
-                if err.kind() == std::io::ErrorKind::NotFound {
-                    ToolError::NotFound(format!("file not found: {old_path}"))
-                } else {
-                    ToolError::Io(err.to_string())
-                }
-            })?;
+            if old_resolved != new_resolved && new_resolved.exists() && !force {
+                return Err(ToolError::Other(format!(
+                    "{new_path}: file already exists (rename target)"
+                )));
+            }
+            let original =
+                tipple_sandbox::read_to_string_no_follow(&old_resolved).map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        ToolError::NotFound(format!("file not found: {old_path}"))
+                    } else {
+                        ToolError::Io(err.to_string())
+                    }
+                })?;
             let content =
                 apply_hunks(&original, &file.hunks, false).map_err(ToolError::InvalidArgs)?;
+            let overwritten = if old_resolved != new_resolved {
+                tipple_sandbox::read_file_no_follow(&new_resolved).ok()
+            } else {
+                None
+            };
             Ok(PlannedFile::Update {
                 old_resolved,
                 new_resolved,
                 label: new_path.clone(),
                 content,
                 original,
+                overwritten,
             })
         }
         (None, None) => Err(ToolError::InvalidArgs(
             "patch file section has no paths".to_string(),
         )),
     }
+}
+
+fn is_symlink_at(ctx: &ToolContext, raw: &str) -> bool {
+    let path = Path::new(raw);
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(sandbox) = &ctx.sandbox {
+        sandbox.workspace_root().join(path)
+    } else {
+        ctx.cwd.join(path)
+    };
+    fs::symlink_metadata(candidate)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 fn create_parent_directory(parent: Option<&Path>) -> Result<(), ToolError> {
@@ -363,6 +410,7 @@ fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, St
             resolved,
             label,
             content,
+            ..
         } => {
             create_parent_directory(resolved.parent())?;
             tipple_sandbox::write_file_no_follow(resolved, content.as_bytes())
@@ -412,10 +460,23 @@ fn apply_planned(planned: &PlannedFile, ctx: &ToolContext) -> Result<(String, St
 fn rollback_planned(applied: &[&PlannedFile], ctx: &ToolContext) {
     for item in applied.iter().rev() {
         match item {
-            PlannedFile::Add { resolved, .. } => {
-                let _ = fs::remove_file(resolved);
-                ctx.forget_content(resolved);
-            }
+            PlannedFile::Add {
+                resolved,
+                overwritten,
+                ..
+            } => match overwritten {
+                Some(previous) => {
+                    let _ = tipple_sandbox::write_file_no_follow(resolved, previous.as_slice());
+                    match std::str::from_utf8(previous) {
+                        Ok(text) => ctx.record_content(resolved, text),
+                        Err(_) => ctx.forget_content(resolved),
+                    }
+                }
+                None => {
+                    let _ = fs::remove_file(resolved);
+                    ctx.forget_content(resolved);
+                }
+            },
             PlannedFile::Delete {
                 resolved, original, ..
             } => {
@@ -426,14 +487,29 @@ fn rollback_planned(applied: &[&PlannedFile], ctx: &ToolContext) {
                 old_resolved,
                 new_resolved,
                 original,
+                overwritten,
                 ..
             } => {
                 if old_resolved == new_resolved {
                     let _ = tipple_sandbox::write_file_no_follow(new_resolved, original.as_bytes());
                     ctx.record_content(new_resolved, original);
                 } else {
-                    let _ = fs::remove_file(new_resolved);
-                    ctx.forget_content(new_resolved);
+                    match overwritten {
+                        Some(previous) => {
+                            let _ = tipple_sandbox::write_file_no_follow(
+                                new_resolved,
+                                previous.as_slice(),
+                            );
+                            match std::str::from_utf8(previous) {
+                                Ok(text) => ctx.record_content(new_resolved, text),
+                                Err(_) => ctx.forget_content(new_resolved),
+                            }
+                        }
+                        None => {
+                            let _ = fs::remove_file(new_resolved);
+                            ctx.forget_content(new_resolved);
+                        }
+                    }
                     let _ = tipple_sandbox::write_file_no_follow(old_resolved, original.as_bytes());
                     ctx.record_content(old_resolved, original);
                 }
@@ -489,7 +565,7 @@ impl Tool for ApplyPatchTool {
         }
         let mut planned = Vec::new();
         for file in &files {
-            planned.push(plan_file(file, ctx)?);
+            planned.push(plan_file(file, ctx, force)?);
         }
         let mut summary = Vec::new();
         let mut applied: Vec<&PlannedFile> = Vec::new();
@@ -555,6 +631,50 @@ mod tests {
         let output = tool.execute(json!({"patch": delete}), &ctx).await.unwrap();
         assert!(output.content.contains("deleted new.txt"));
         assert!(!dir.join("new.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refuses_to_delete_a_symlink() {
+        let dir = temp_dir("symlink-delete");
+        let target = dir.join("real.txt");
+        fs::write(&target, "keep\n").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("link.txt")).unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- a/link.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-keep\n";
+        let err = tool
+            .execute(json!({"patch": patch}), &ctx)
+            .await
+            .unwrap_err();
+        match err {
+            ToolError::InvalidArgs(message) => {
+                assert!(message.contains("refusing to delete symlink"), "{message}")
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
+        assert!(dir.join("link.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn delete_with_unmatched_hunk_keeps_the_file() {
+        let dir = temp_dir("delete-conflict");
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        fs::write(dir.join("gone.txt"), "actual\n").unwrap();
+        let delete = "--- a/gone.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-bye\n";
+        let err = tool
+            .execute(json!({"patch": delete}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("hunk context not found"));
+        assert_eq!(
+            fs::read_to_string(dir.join("gone.txt")).unwrap(),
+            "actual\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -836,6 +956,121 @@ mod tests {
             .unwrap();
         assert!(!forced.is_error);
         assert_eq!(fs::read_to_string(&file).unwrap(), "changed\nworld\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn renaming_onto_an_existing_file_is_refused_without_force() {
+        let dir = temp_dir("rename-existing");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool.execute(json!({"patch": patch}), &ctx).await;
+        match error {
+            Err(ToolError::Other(message)) => {
+                assert!(message.contains("new.txt"), "{message}");
+                assert!(message.contains("already exists"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        let forced = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!forced.is_error, "{}", forced.content);
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "alpha\ngamma\n"
+        );
+        assert!(!dir.join("old.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_later_section_restores_an_overwritten_rename_target() {
+        let dir = temp_dir("rename-rollback");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Is a directory"), "{error}");
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_later_section_keeps_a_binary_rename_target() {
+        let dir = temp_dir("rename-rollback-binary");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.bin"), [0xff, 0x00, 0xfe, 0x01]).unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.bin\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Is a directory"), "{error}");
+        assert_eq!(
+            fs::read(dir.join("new.bin")).unwrap(),
+            vec![0xff, 0x00, 0xfe, 0x01]
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn adding_onto_an_existing_file_is_refused_without_force() {
+        let dir = temp_dir("add-existing");
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        let patch = "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hello\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool.execute(json!({"patch": patch}), &ctx).await;
+        match error {
+            Err(ToolError::Other(message)) => {
+                assert!(message.contains("new.txt"), "{message}");
+                assert!(message.contains("already exists"), "{message}");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        let forced = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!forced.is_error, "{}", forced.content);
+        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "hello\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

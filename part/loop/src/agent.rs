@@ -467,11 +467,38 @@ impl AgentLoop {
             .await
     }
 
+    pub async fn compact_now_with_summary(
+        &self,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+        summary: &str,
+    ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
+        let trimmed = summary.trim();
+        if trimmed.is_empty() {
+            return Err(ProviderError::Parse(
+                "compaction summary cannot be empty".to_string(),
+            ));
+        }
+        self.compact_now_for_model_with_summary(messages, sink, &self.config.model, Some(trimmed))
+            .await
+    }
+
     async fn compact_now_for_model(
         &self,
         messages: &mut Vec<Message>,
         sink: &EventSink,
         model: &str,
+    ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
+        self.compact_now_for_model_with_summary(messages, sink, model, None)
+            .await
+    }
+
+    async fn compact_now_for_model_with_summary(
+        &self,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+        model: &str,
+        summary_override: Option<&str>,
     ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
         let window = self.effective_context_window_for(model);
         let Some(plan) = compaction::plan_budgeted_compaction(
@@ -489,9 +516,13 @@ impl AgentLoop {
         };
         let keep_start = plan.keep_start;
         let old_messages = messages[..keep_start].to_vec();
-        let summary = self
-            .summarize_with_role(&old_messages, window, sink)
-            .await?;
+        let summary = match summary_override {
+            Some(text) => text.to_string(),
+            None => {
+                self.summarize_with_role(&old_messages, window, sink)
+                    .await?
+            }
+        };
         let before_tokens = plan.before_tokens;
         let system_tokens = self
             .config
@@ -1681,6 +1712,7 @@ impl AgentLoop {
                     break 'turns;
                 }
 
+                compaction_blocked = false;
                 total_usage.input_tokens += turn_usage.input_tokens;
                 total_usage.output_tokens += turn_usage.output_tokens;
                 total_usage.cache_creation_input_tokens += turn_usage.cache_creation_input_tokens;
@@ -2686,7 +2718,7 @@ impl AgentLoop {
                     session_id_text.as_deref(),
                     tipple_config::HookEvent::AgentStop.as_str(),
                     json!({
-                        "stop_reason": format!("{:?}", stop_reason),
+                        "stop_reason": crate::replay::stop_reason_key(&stop_reason),
                         "cwd": self.cwd.display().to_string(),
                         "recent_context": hook_recent_context(&messages)
                     }),
@@ -2797,6 +2829,19 @@ async fn wait_backoff(cancel: &Cancellation, delay_ms: u64) -> bool {
     }
 }
 
+fn hook_message_content(message: &Message) -> String {
+    message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            Content::Text { text } => Some(text.as_str()),
+            Content::ToolResult { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn hook_recent_context(messages: &[Message]) -> Value {
     let recent: Vec<Value> = messages
         .iter()
@@ -2812,7 +2857,7 @@ fn hook_recent_context(messages: &[Message]) -> Value {
                 Role::Assistant => "assistant",
                 Role::Tool => "tool",
             };
-            let text = message.text();
+            let text = hook_message_content(message);
             let snippet: String = text.chars().take(400).collect();
             json!({"role": role, "content": snippet})
         })
@@ -3251,6 +3296,29 @@ mod tests {
             .any(|message| message.role == Role::Tool));
     }
 
+    #[test]
+    fn hook_recent_context_includes_tool_result_content() {
+        let messages = vec![
+            Message::user("inspect"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "ls"}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_1", "file.txt", false)],
+            ),
+        ];
+        let context = hook_recent_context(&messages);
+        let last = context.as_array().expect("array").last().expect("entry");
+        assert_eq!(last["role"], "tool");
+        assert_eq!(last["content"], "file.txt");
+    }
+
     #[tokio::test]
     async fn hook_context_is_sent_once_per_turn_not_accumulated() {
         let provider = Arc::new(MockProvider::new(
@@ -3286,6 +3354,36 @@ mod tests {
         assert_eq!(second.matches("hook-context").count(), 1);
         let third = requests[2].system.clone().unwrap_or_default();
         assert_eq!(third.matches("hook-context").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn agent_stop_hook_receives_canonical_stop_reason_key() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("final")]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let payload_path =
+            std::env::temp_dir().join(format!("tipple-agent-stop-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&payload_path);
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.hooks = tipple_config::HooksConfig {
+            entries: vec![tipple_config::HookEntry {
+                event: tipple_config::HookEvent::AgentStop,
+                matcher: String::new(),
+                command: format!("cat > {}", payload_path.display()),
+                timeout: 5_000,
+            }],
+        };
+        let agent = AgentLoop::new(provider, registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let payload = std::fs::read_to_string(&payload_path).expect("hook payload");
+        let _ = std::fs::remove_file(&payload_path);
+        assert!(
+            payload.contains("\"stop_reason\":\"end_turn\""),
+            "{payload}"
+        );
     }
 
     #[tokio::test]
@@ -3848,6 +3946,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn manual_compaction_pins_the_edited_summary() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![]));
+        let config = LoopConfig::new("custom-model").with_keep_recent_turns(1);
+        let agent = AgentLoop::new(provider.clone(), Arc::new(ToolRegistry::new()), config, ".");
+        let (sink, mut rx) = mpsc::unbounded_channel();
+        let mut messages = vec![
+            Message::user("a".repeat(1000)),
+            Message::assistant("b".repeat(1000)),
+            Message::user("last question"),
+        ];
+        let outcome = agent
+            .compact_now_with_summary(&mut messages, &sink, "  edited summary text  ")
+            .await
+            .unwrap();
+        assert!(outcome.compacted);
+        assert!(messages[0].text().contains("edited summary text"));
+        assert_eq!(messages[1].text(), "last question");
+        assert!(provider.requests().is_empty());
+        let events = drain(&mut rx);
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Compacted { .. })));
+
+        let mut fresh = vec![
+            Message::user("c".repeat(1000)),
+            Message::assistant("d".repeat(1000)),
+            Message::user("another question"),
+        ];
+        let error = agent
+            .compact_now_with_summary(&mut fresh, &sink, "   ")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot be empty"), "{error}");
+        assert_eq!(fresh.len(), 3);
+    }
+
+    #[tokio::test]
     async fn compaction_failure_keeps_history_and_continues() {
         let old_user = format!("old context {}", "y".repeat(2000));
         let provider = Arc::new(MockProvider::new(
@@ -3885,6 +4020,53 @@ mod tests {
         assert!(!events
             .iter()
             .any(|event| matches!(event, AgentEvent::Compacted { .. })));
+    }
+
+    #[tokio::test]
+    async fn compaction_retries_after_transient_summary_failure() {
+        let old_user = format!("old context {}", "q".repeat(2000));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                vec![Ok(StreamEvent::Error {
+                    message: "summary boom".to_string(),
+                    retryable: true,
+                })],
+                tool_events("call_1", "echo", json!({"text": "work"})),
+                text_events("RETRIED SUMMARY"),
+                text_events("final answer"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let config = LoopConfig::new("custom-model")
+            .with_context_window(200)
+            .with_compaction_threshold(0.5)
+            .with_keep_recent_turns(1);
+        let agent = AgentLoop::new(provider.clone(), registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(
+            vec![
+                Message::user(old_user),
+                Message::assistant("past reply"),
+                Message::user("recent question"),
+            ],
+            cancel,
+        );
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert!(events.iter().any(
+            |event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)
+        ));
+        assert!(outcome
+            .messages
+            .iter()
+            .any(|message| message.text().contains("RETRIED SUMMARY")));
+        assert!(provider.requests()[2]
+            .system
+            .as_deref()
+            .unwrap_or_default()
+            .contains("summarize"));
     }
 
     #[tokio::test]

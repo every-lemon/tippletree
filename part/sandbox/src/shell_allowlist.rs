@@ -248,8 +248,15 @@ fn nested_shell_command(tokens: &[String]) -> Result<Option<String>, String> {
         if token == "--" {
             return Ok(None);
         }
-        if !token.starts_with('-') || token.len() == 1 {
+        if (!token.starts_with('-') && !token.starts_with('+')) || token.len() == 1 {
             return Ok(None);
+        }
+        if matches!(
+            token,
+            "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file"
+        ) {
+            index += 2;
+            continue;
         }
         if token[1..].contains('c') {
             return tokens
@@ -774,6 +781,14 @@ mod tests {
             decision(&list, "timeout 5 bash -c 'cargo test'"),
             Some(PolicyDecision::Allow)
         );
+        assert_eq!(
+            decision(&list, "bash -o pipefail -c 'cargo test'"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "bash --rcfile ~/.bashrc -c 'echo hello'"),
+            Some(PolicyDecision::Allow)
+        );
         for command in [
             "bash -c 'rm -rf /'",
             "sh -c 'cargo test && rm -rf /'",
@@ -781,6 +796,7 @@ mod tests {
             "bash -c 'echo $(whoami)'",
             "bash -c 'cargo test",
             "bash -c",
+            "bash -o pipefail -c 'rm -rf /'",
         ] {
             assert_eq!(
                 decision(&list, command),

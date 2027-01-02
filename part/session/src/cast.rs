@@ -26,6 +26,7 @@ pub fn render_cast(contents: &str, session_id: &str) -> String {
     let mut model = String::new();
     let mut cwd = String::new();
     let mut events: Vec<ReplayEvent> = Vec::new();
+    let mut message_count = 0usize;
     let mut usage = TokenUsage::default();
     let mut cost_usd: Option<f64> = None;
     for line in contents.lines().filter(|line| !line.trim().is_empty()) {
@@ -62,6 +63,7 @@ pub fn render_cast(contents: &str, session_id: &str) -> String {
                 else {
                     continue;
                 };
+                message_count += 1;
                 for block in &message.content {
                     if let Some(text) = render_block(message.role, block) {
                         events.push(ReplayEvent { ts, text });
@@ -149,8 +151,8 @@ pub fn render_cast(contents: &str, session_id: &str) -> String {
         previous = time;
     }
     let summary = format!(
-        "{MUTED}── replay complete · {} messages · {} tokens in / {} out{}\r\n{RESET}",
-        events.len(),
+        "{MUTED}── replay complete · {} · {} tokens in / {} out{}\r\n{RESET}",
+        message_label(message_count),
         usage.input_tokens,
         usage.output_tokens,
         cost_usd
@@ -166,6 +168,14 @@ pub fn render_cast(contents: &str, session_id: &str) -> String {
         ));
     }
     out
+}
+
+fn message_label(count: usize) -> String {
+    if count == 1 {
+        "1 message".to_string()
+    } else {
+        format!("{count} messages")
+    }
 }
 
 fn render_block(role: Role, block: &Content) -> Option<String> {
@@ -335,6 +345,24 @@ mod tests {
         assert!(
             (last - previous - MIN_EVENT_GAP_SECS).abs() < 1e-9,
             "summary at {last} should be one gap after {previous}"
+        );
+    }
+
+    #[test]
+    fn summary_counts_transcript_messages_not_rendered_blocks() {
+        let contents = [
+            r#"{"type":"meta","id":"abc","created_at":1000,"cwd":"/work","model":"mock","parent_id":null,"title":"Counting"}"#,
+            r#"{"type":"message","ts":1200,"message":{"role":"user","content":[{"type":"text","text":"run the tests"}]}}"#,
+            r#"{"type":"usage","ts":1300,"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"cost_usd":0.001}"#,
+            r#"{"type":"message","ts":1400,"message":{"role":"assistant","content":[{"type":"text","text":"Checking the suite."},{"type":"tool_use","id":"c1","name":"shell","input":{"command":"cargo test"}}]}}"#,
+        ]
+        .join("\n");
+        let cast = render_cast(&contents, "abc");
+        let (_, events) = parse_cast(&cast);
+        let summary = events[events.len() - 1].2.clone();
+        assert!(
+            summary.contains("2 messages"),
+            "two message records, not four rendered blocks: {summary}"
         );
     }
 

@@ -53,8 +53,7 @@ pub fn manifest_path(root: &Path) -> PathBuf {
 
 pub fn find_repo_manifest(start: &Path) -> Option<PathBuf> {
     let mut current = Some(start);
-    for _ in 0..4 {
-        let dir = current?;
+    while let Some(dir) = current {
         let candidate = manifest_path(dir);
         if candidate.is_file() {
             return Some(candidate);
@@ -163,7 +162,19 @@ pub fn resolve_repo_dir(manifest: &Path, entry: &RepoEntry) -> PathBuf {
 }
 
 pub fn current_git_branch(repo: &Path) -> Option<String> {
-    let head = fs::read_to_string(repo.join(".git").join("HEAD")).ok()?;
+    let git = repo.join(".git");
+    let head = if git.is_dir() {
+        fs::read_to_string(git.join("HEAD")).ok()?
+    } else {
+        let pointer = fs::read_to_string(&git).ok()?;
+        let target = pointer.trim().strip_prefix("gitdir:")?.trim();
+        let dir = if Path::new(target).is_absolute() {
+            PathBuf::from(target)
+        } else {
+            repo.join(target)
+        };
+        fs::read_to_string(dir.join("HEAD")).ok()?
+    };
     let head = head.trim();
     head.strip_prefix("ref: refs/heads/")
         .map(|branch| branch.to_string())
@@ -255,6 +266,20 @@ branch = "feature/web-retry"
     }
 
     #[test]
+    fn finds_a_manifest_above_a_deeply_nested_directory() {
+        let root =
+            std::env::temp_dir().join(format!("tipple-manifest-depth-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let manifest = manifest_path(&root);
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        fs::write(&manifest, "[[repo]]\nname = \"api\"\npath = \"../api\"\n").unwrap();
+        let nested = root.join("a/b/c/d/e/f").join("checkout");
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(find_repo_manifest(&nested), Some(manifest));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn reads_the_git_branch_from_head() {
         let dir = std::env::temp_dir().join(format!("tipple-repo-branch-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -299,5 +324,31 @@ branch = "feature/web-retry"
         )
         .unwrap_err();
         assert!(err.contains("more than once"), "{err}");
+    }
+
+    #[test]
+    fn reads_the_git_branch_from_a_worktree_git_file() {
+        let root =
+            std::env::temp_dir().join(format!("tipple-repo-worktree-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let checkout = root.join("checkout");
+        let gitdir = root.join("main/.git/worktrees/checkout");
+        fs::create_dir_all(&checkout).unwrap();
+        fs::create_dir_all(&gitdir).unwrap();
+        fs::write(gitdir.join("HEAD"), "ref: refs/heads/feature/worktree\n").unwrap();
+        fs::write(
+            checkout.join(".git"),
+            format!("gitdir: {}\n", gitdir.display()),
+        )
+        .unwrap();
+        assert_eq!(
+            current_git_branch(&checkout).as_deref(),
+            Some("feature/worktree")
+        );
+        fs::write(checkout.join(".git"), "gitdir: missing\n").unwrap();
+        assert_eq!(current_git_branch(&checkout), None);
+        fs::write(checkout.join(".git"), "garbage\n").unwrap();
+        assert_eq!(current_git_branch(&checkout), None);
+        let _ = fs::remove_dir_all(&root);
     }
 }

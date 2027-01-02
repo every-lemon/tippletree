@@ -86,7 +86,8 @@ when both sides parse as numbers, otherwise lexicographic), `contains`,
 `startswith`, `endswith`, and `regex`. `format` selects `table`, `json`, or
 `csv` row output; the `summary` action additionally supports `json`.
 
-Options: `delimiter` (single character, default `,`), `has_header` (default
+Options: `delimiter` (single character, default `,`; an empty or multi-character
+value fails with `delimiter must be a single character`), `has_header` (default
 true; when false columns are named `column_1`, `column_2`, ...), `columns` to
 restrict summary or projected output. Output is capped at 40000 characters.
 

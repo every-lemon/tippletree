@@ -67,7 +67,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/audit", "Audit dependencies for known vulnerabilities"),
     (
         "/compact",
-        "Compact the conversation now (`preview` shows the summary plan first)",
+        "Compact the conversation now (`preview` shows the summary plan, or pass your own summary text to pin it)",
     ),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -103,7 +103,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "Show session id, model, tokens, cwd, and queued approvals",
     ),
     ("/help", "Show keys and commands"),
-    ("/quit", "Exit TippleTree"),
+    ("/quit", "Exit Tipple"),
     ("/stack", "Stacked branches: create, restack, submit, list"),
     (
         "/cherry-pick",
@@ -664,6 +664,11 @@ pub struct SessionTab {
     pub approval: Option<ApprovalPrompt>,
     pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
+    pub bookmarks: Vec<usize>,
+    pub bookmark_cursor: usize,
+    pub second_opinion: Option<SecondOpinionPrompt>,
+    pub touched_files: Vec<String>,
+    pub touched_selected: usize,
 }
 
 fn tab_label_text(text: &str, max: usize) -> String {
@@ -697,6 +702,11 @@ impl SessionTab {
             approval: None,
             approval_queue: Vec::new(),
             review: None,
+            bookmarks: Vec::new(),
+            bookmark_cursor: 0,
+            second_opinion: None,
+            touched_files: Vec::new(),
+            touched_selected: 0,
         }
     }
 
@@ -859,6 +869,15 @@ impl SessionTab {
             AppEvent::ReviewRequested { request_id, change } => {
                 self.streaming = true;
                 self.review = Some(ReviewPrompt::new(request_id, change));
+            }
+            AppEvent::SecondOpinionRequested { request_id, report } => {
+                self.streaming = true;
+                self.second_opinion = Some(SecondOpinionPrompt {
+                    request_id,
+                    report,
+                    editing: false,
+                    reason: String::new(),
+                });
             }
             _ => {}
         }
@@ -1245,6 +1264,7 @@ pub enum Effect {
     SetAgent(String),
     Compact,
     CompactPreview,
+    CompactWithSummary(String),
     RefreshWorkspace,
     GitCommand(String),
     GitWorkflowCommand(String),
@@ -1880,8 +1900,15 @@ impl TuiState {
         };
         match active {
             Some((_, query)) => {
-                if self.mention.as_ref().map(|state| state.query.as_str()) != Some(query.as_str()) {
-                    self.mention = Some(MentionState { query, selected: 0 });
+                let matches =
+                    fuzzy_filter(&query, &self.workspace_files, MAX_MENTION_MATCHES).len();
+                match self.mention.as_mut() {
+                    Some(state) if state.query == query => {
+                        state.selected = state.selected.min(matches.saturating_sub(1));
+                    }
+                    _ => {
+                        self.mention = Some(MentionState { query, selected: 0 });
+                    }
                 }
             }
             None => self.mention = None,
@@ -2175,7 +2202,7 @@ impl TuiState {
             ),
             PaletteItem::new(
                 "cmd:/quit",
-                "Quit TippleTree",
+                "Quit Tipple",
                 "Exit the TUI",
                 "/quit",
                 &["quit", "exit", "close"],
@@ -2769,10 +2796,10 @@ impl TuiState {
             } else {
                 self.language.t("status.idle")
             };
-            return format!("TippleTree · {state}");
+            return format!("Tipple · {state}");
         }
         if let Some(title) = self.session_title() {
-            return format!("TippleTree · {title}");
+            return format!("Tipple · {title}");
         }
         if let Some(prompt) = self
             .messages
@@ -2789,14 +2816,14 @@ impl TuiState {
                 .take(40)
                 .collect();
             if !snippet.is_empty() {
-                return format!("TippleTree · {snippet}");
+                return format!("Tipple · {snippet}");
             }
         }
-        "TippleTree".to_string()
+        "Tipple".to_string()
     }
 
     pub fn transcript_markdown(&self) -> String {
-        let mut out = String::from("# TippleTree transcript\n\n");
+        let mut out = String::from("# Tipple transcript\n\n");
         if let Some(title) = self.session_title() {
             out.push_str(&format!("Session: {title}\n\n"));
         }
@@ -3463,7 +3490,7 @@ impl TuiState {
                     && self.elapsed_ms.saturating_sub(self.turn_started_ms) >= LONG_TURN_MS
                 {
                     self.pending_completion = Some(format!(
-                        "TippleTree finished after {:.1}s",
+                        "Tipple finished after {:.1}s",
                         self.elapsed_ms.saturating_sub(self.turn_started_ms) as f64 / 1000.0
                     ));
                 }
@@ -3507,7 +3534,7 @@ impl TuiState {
                 self.status = Status::Streaming;
                 if self.notify && !self.focused {
                     self.pending_completion =
-                        Some(format!("TippleTree needs approval for {notice_tool}"));
+                        Some(format!("Tipple needs approval for {notice_tool}"));
                 }
             }
             AppEvent::ReviewRequested { request_id, change } => {
@@ -3572,6 +3599,7 @@ impl TuiState {
                 }
             }
             AppEvent::SessionChanged { id } => {
+                self.edit_rewind = None;
                 if self.session_id != id {
                     if !self.session_id.is_empty() {
                         self.session_drafts
@@ -3604,6 +3632,7 @@ impl TuiState {
                 tokens,
                 cost_micros,
             } => {
+                self.edit_rewind = None;
                 if self.session_id != id {
                     if !self.session_id.is_empty() {
                         self.session_drafts
@@ -3890,7 +3919,7 @@ impl TuiState {
                     self.jobs_notified.insert(id.clone());
                     if self.notify && !self.focused {
                         self.pending_completion =
-                            Some(format!("TippleTree job {id} {status} · {command}"));
+                            Some(format!("Tipple job {id} {status} · {command}"));
                     }
                 }
                 self.jobs = jobs;
@@ -4199,6 +4228,11 @@ impl TuiState {
         tab.approval = self.approval.clone();
         tab.approval_queue = self.approval_queue.clone();
         tab.review = self.review.clone();
+        tab.bookmarks = self.bookmarks.clone();
+        tab.bookmark_cursor = self.bookmark_cursor;
+        tab.second_opinion = self.second_opinion.clone();
+        tab.touched_files = self.touched_files.clone();
+        tab.touched_selected = self.touched_selected;
     }
 
     fn load_active_tab(&mut self, index: usize) {
@@ -4225,9 +4259,15 @@ impl TuiState {
         };
         self.history_pos = None;
         self.history_draft = None;
+        self.edit_rewind = None;
         self.approval = tab.approval;
         self.approval_queue = tab.approval_queue;
         self.review = tab.review;
+        self.bookmarks = tab.bookmarks;
+        self.bookmark_cursor = tab.bookmark_cursor;
+        self.second_opinion = tab.second_opinion;
+        self.touched_files = tab.touched_files;
+        self.touched_selected = tab.touched_selected;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4262,6 +4302,12 @@ impl TuiState {
         self.status = Status::Idle;
         self.approval = None;
         self.approval_queue.clear();
+        self.bookmarks.clear();
+        self.bookmark_cursor = 0;
+        self.review = None;
+        self.second_opinion = None;
+        self.touched_files.clear();
+        self.touched_selected = 0;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4328,6 +4374,12 @@ impl TuiState {
             self.todos.clear();
             self.approval = None;
             self.approval_queue.clear();
+            self.bookmarks.clear();
+            self.bookmark_cursor = 0;
+            self.review = None;
+            self.second_opinion = None;
+            self.touched_files.clear();
+            self.touched_selected = 0;
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
             return Vec::new();
@@ -4652,6 +4704,11 @@ impl TuiState {
                 } else if !self.input.is_empty() {
                     self.input.clear();
                     self.cursor = 0;
+                    self.history_pos = None;
+                    self.history_draft = None;
+                    self.mention = None;
+                    self.pasted_note = None;
+                    self.edit_rewind = None;
                 } else {
                     self.quit = true;
                     return vec![Effect::Quit];
@@ -6472,8 +6529,12 @@ impl TuiState {
                 return vec![Effect::RefreshPermissions];
             }
             "/compact" => {
-                if argument.trim().eq_ignore_ascii_case("preview") {
+                let trimmed = argument.trim();
+                if trimmed.eq_ignore_ascii_case("preview") {
                     return vec![Effect::CompactPreview];
+                }
+                if !trimmed.is_empty() {
+                    return vec![Effect::CompactWithSummary(trimmed.to_string())];
                 }
                 return vec![Effect::Compact];
             }
@@ -7255,6 +7316,7 @@ impl TuiState {
         let Some(pos) = self.history_pos else {
             return;
         };
+        self.edit_rewind = None;
         if pos + 1 >= self.history.len() {
             self.history_pos = None;
             let draft = self.history_draft.take().unwrap_or_default();
@@ -7534,6 +7596,35 @@ mod tests {
     }
 
     #[test]
+    fn history_down_clears_edit_rewind_and_stops_at_ends() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "second");
+        assert!(state.edit_rewind.is_some());
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "first");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "first");
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.input, "second");
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.input, "");
+        assert!(state.edit_rewind.is_none());
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.input, "");
+        typed(&mut state, "fresh");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Submit(text) if text == "fresh")));
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Rewind { .. })));
+    }
+
+    #[test]
     fn history_recall_restores_composer_draft() {
         let mut state = TuiState::new();
         state.history = vec!["previous".to_string()];
@@ -7543,6 +7634,31 @@ mod tests {
         state.apply(key(KeyCode::Down));
         assert_eq!(state.input, "my draft");
         assert!(state.history_pos.is_none());
+    }
+
+    #[test]
+    fn escape_clear_resets_history_and_edit_rewind() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "second");
+        assert!(state.edit_rewind.is_some());
+        state.apply(key(KeyCode::Esc));
+        assert!(state.input.is_empty());
+        assert!(state.edit_rewind.is_none());
+        assert!(state.history_pos.is_none());
+        typed(&mut state, "fresh");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Submit(text) if text == "fresh")));
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Rewind { .. })));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "fresh");
     }
 
     #[test]
@@ -7751,7 +7867,7 @@ mod tests {
         state.apply(Event::App(AppEvent::SafeguardBlocked {
             rule: "malware.create".to_string(),
             category: "malware and ransomware".to_string(),
-            message: "TippleTree Safeguard blocked tool shell: rule malware.create".to_string(),
+            message: "Tipple Safeguard blocked tool shell: rule malware.create".to_string(),
             decision: "block".to_string(),
             tool: Some("shell".to_string()),
         }));
@@ -8222,6 +8338,30 @@ mod tests {
         assert_eq!(state.input, format!("check @{expected} "));
         assert!(state.mention.is_none());
         assert_eq!(state.cursor, state.input.chars().count());
+    }
+
+    #[test]
+    fn refreshing_workspace_files_clamps_the_mention_selection() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "src/a.rs".to_string(),
+            "src/b.rs".to_string(),
+            "src/c.rs".to_string(),
+        ])));
+        typed(&mut state, "@src");
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.mention_index(), 2);
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "src/a.rs".to_string()
+        ])));
+        assert_eq!(state.mention.as_ref().unwrap().selected, 0);
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "src/a.rs".to_string(),
+            "src/b.rs".to_string(),
+            "src/c.rs".to_string(),
+        ])));
+        assert_eq!(state.mention.as_ref().unwrap().selected, 0);
     }
 
     #[test]
@@ -8854,16 +8994,16 @@ mod tests {
         assert!(state.screen_reader);
         assert!(state.reduced_motion);
         assert_eq!(state.theme_name, "high-contrast");
-        assert_eq!(state.terminal_title(), "TippleTree · idle");
+        assert_eq!(state.terminal_title(), "Tipple · idle");
         state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
         state.apply(Event::App(AppEvent::Delta("hi".to_string())));
-        assert_eq!(state.terminal_title(), "TippleTree · streaming");
+        assert_eq!(state.terminal_title(), "Tipple · streaming");
         state.apply(Event::App(AppEvent::MessageCompleted));
         assert_eq!(
             state.take_completion_notice().as_deref(),
             Some("Reply ready")
         );
-        assert_eq!(state.terminal_title(), "TippleTree · idle");
+        assert_eq!(state.terminal_title(), "Tipple · idle");
         state.execute_command("/screen-reader");
         assert!(!state.screen_reader);
         assert_eq!(state.theme_name, "high-contrast");
@@ -9066,6 +9206,63 @@ mod tests {
     }
 
     #[test]
+    fn background_tab_keeps_its_second_opinion_prompt() {
+        let mut state = TuiState::new();
+        state.open_new_tab();
+        let background_id = state.session_tabs[1].id;
+        state.switch_tab(0);
+        state.apply_tab_event(
+            background_id,
+            AppEvent::SecondOpinionRequested {
+                request_id: 4,
+                report: tipple_loop::SecondOpinionReport {
+                    provider: "mock".to_string(),
+                    model: "reviewer-1".to_string(),
+                    summary: "Found an issue".to_string(),
+                    findings: Vec::new(),
+                    blocking: true,
+                    warnings: Vec::new(),
+                },
+            },
+        );
+        state.switch_tab(1);
+        assert!(state.second_opinion.is_some());
+    }
+
+    #[test]
+    fn pending_review_and_second_opinion_do_not_follow_into_a_new_tab() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::ReviewRequested {
+            request_id: 9,
+            change: tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: "a\n".to_string(),
+                new_content: "b\n".to_string(),
+                hunks: Vec::new(),
+            },
+        }));
+        state.apply(Event::App(AppEvent::SecondOpinionRequested {
+            request_id: 4,
+            report: tipple_loop::SecondOpinionReport {
+                provider: "mock".to_string(),
+                model: "reviewer-1".to_string(),
+                summary: "Found an issue".to_string(),
+                findings: Vec::new(),
+                blocking: true,
+                warnings: Vec::new(),
+            },
+        }));
+        state.open_new_tab();
+        assert!(state.review.is_none());
+        assert!(state.second_opinion.is_none());
+        state.switch_tab(0);
+        assert!(state.review.is_some());
+        assert!(state.second_opinion.is_some());
+    }
+
+    #[test]
     fn transcript_bookmarks_toggle_and_jump() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
@@ -9088,6 +9285,21 @@ mod tests {
         let effects = state.apply(key(KeyCode::Char('b')));
         assert_eq!(effects, vec![Effect::RemoveBookmark { message_index: 1 }]);
         assert!(state.bookmarks.is_empty());
+    }
+
+    #[test]
+    fn bookmarks_stay_with_their_tab_across_switches() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first reply".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('b')));
+        assert_eq!(state.bookmarks, vec![0]);
+        state.open_new_tab();
+        assert!(state.bookmarks.is_empty());
+        state.switch_tab(0);
+        assert_eq!(state.bookmarks, vec![0]);
     }
 
     #[test]
@@ -9395,6 +9607,16 @@ mod tests {
         typed(&mut state, "/compact preview");
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::CompactPreview]);
+        assert_eq!(state.input, "");
+
+        typed(&mut state, "/compact goal: ship the rename");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::CompactWithSummary(
+                "goal: ship the rename".to_string()
+            )]
+        );
         assert_eq!(state.input, "");
     }
 
@@ -9718,15 +9940,15 @@ mod tests {
     #[test]
     fn terminal_title_uses_session_title_or_prompt_snippet() {
         let mut state = TuiState::new();
-        assert_eq!(state.terminal_title(), "TippleTree");
+        assert_eq!(state.terminal_title(), "Tipple");
         let effects = {
             typed(&mut state, "explain the render cache please");
             state.apply(key(KeyCode::Enter))
         };
         assert!(matches!(effects.first(), Some(Effect::Submit(_))));
         let title = state.terminal_title();
-        assert!(title.starts_with("TippleTree · explain the render cache"));
-        assert!(title.chars().count() <= "TippleTree · ".chars().count() + 40);
+        assert!(title.starts_with("Tipple · explain the render cache"));
+        assert!(title.chars().count() <= "Tipple · ".chars().count() + 40);
         state.apply(Event::App(AppEvent::SessionTitleChanged {
             id: "abc".to_string(),
             title: "Cache pass".to_string(),
@@ -9742,7 +9964,7 @@ mod tests {
             pinned: false,
             folder: None,
         }])));
-        assert_eq!(state.terminal_title(), "TippleTree · Cache pass");
+        assert_eq!(state.terminal_title(), "Tipple · Cache pass");
     }
 
     #[test]
@@ -9790,7 +10012,7 @@ mod tests {
         }));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
         let markdown = state.transcript_markdown();
-        assert!(markdown.starts_with("# TippleTree transcript"));
+        assert!(markdown.starts_with("# Tipple transcript"));
         assert!(markdown.contains("## User"));
         assert!(markdown.contains("hello there"));
         assert!(markdown.contains("## Assistant"));
@@ -9803,7 +10025,7 @@ mod tests {
         typed(&mut state, &format!("/export {}", path.display()));
         state.apply(key(KeyCode::Enter));
         let written = std::fs::read_to_string(&path).unwrap();
-        assert!(written.contains("# TippleTree transcript"));
+        assert!(written.contains("# Tipple transcript"));
         assert!(written.contains("Hi!"));
         let _ = std::fs::remove_file(&path);
     }
@@ -9817,7 +10039,7 @@ mod tests {
         state.apply(Event::Tick(2000));
         state.apply(Event::App(AppEvent::MessageCompleted));
         let notice = state.take_completion_notice().expect("expected notice");
-        assert!(notice.contains("TippleTree finished"));
+        assert!(notice.contains("Tipple finished"));
         assert!(state.take_completion_notice().is_none());
 
         state.notify = false;
@@ -10200,6 +10422,27 @@ mod tests {
     }
 
     #[test]
+    fn session_restore_clears_stale_edit_rewind() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        state.apply(key(KeyCode::Up));
+        assert!(state.edit_rewind.is_some());
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "other".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert!(state.edit_rewind.is_none());
+        typed(&mut state, "fresh");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Rewind { .. })));
+    }
+
+    #[test]
     fn jump_to_turn_sets_transcript_target() {
         let mut state = TuiState::new();
         state.scroll_from_bottom = 12;
@@ -10343,12 +10586,16 @@ mod tests {
                 cost_micros: 500_000,
                 input_tokens: 10,
                 output_tokens: 5,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
                 requests: 1,
             },
             today: crate::usage::UsageTotalsView {
                 cost_micros: 500_000,
                 input_tokens: 10,
                 output_tokens: 5,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
                 requests: 1,
             },
             last_days: vec![crate::usage::UsageDayView {
@@ -10357,6 +10604,8 @@ mod tests {
                     cost_micros: 500_000,
                     input_tokens: 10,
                     output_tokens: 5,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 1,
                 },
             }],
@@ -10366,6 +10615,8 @@ mod tests {
                     cost_micros: 500_000,
                     input_tokens: 10,
                     output_tokens: 5,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 1,
                 },
             )],
@@ -10375,6 +10626,8 @@ mod tests {
                     cost_micros: 500_000,
                     input_tokens: 10,
                     output_tokens: 5,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 1,
                 },
             )],
@@ -11274,6 +11527,25 @@ mod tests {
     }
 
     #[test]
+    fn touched_files_stay_with_their_tab_across_switches() {
+        let workspace = temp_workspace("touched-tabs");
+        let mut state = TuiState::new();
+        state.cwd = workspace.display().to_string();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Tool)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "write".to_string(),
+            summary: r#"{"path":"src/lib.rs","content":"x"}"#.to_string(),
+        }));
+        state.refresh_file_links();
+        assert_eq!(state.touched_files, vec!["src/lib.rs".to_string()]);
+        state.open_new_tab();
+        assert!(state.touched_files.is_empty());
+        state.switch_tab(0);
+        assert_eq!(state.touched_files, vec!["src/lib.rs".to_string()]);
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
     fn touched_files_list_opens_from_files_panel() {
         let workspace = temp_workspace("touched");
         let mut state = TuiState::new();
@@ -11635,7 +11907,7 @@ mod tests {
         let path = dir.join("tipple-transcript.html");
         let html = std::fs::read_to_string(&path).expect("html export written");
         assert!(html.starts_with("<!DOCTYPE html>"));
-        assert!(html.contains("TippleTree"));
+        assert!(html.contains("Tipple"));
         assert!(html.contains("hello &lt;world&gt;"));
         let _ = std::fs::remove_dir_all(&dir);
         let mut state = TuiState::new();

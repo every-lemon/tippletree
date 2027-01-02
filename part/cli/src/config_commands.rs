@@ -98,6 +98,13 @@ pub fn validate_config(
         ));
     }
 
+    if config.release.version_file.trim().is_empty() {
+        issues.push(ConfigIssue::error(
+            "release.version_file",
+            "release version file must not be empty",
+        ));
+    }
+
     if !matches!(
         config.safeguard.mode.trim().to_ascii_lowercase().as_str(),
         "strict" | "standard" | "off"
@@ -781,26 +788,6 @@ pub fn validate_config(
     if config.remote.ssh.port == Some(0) {
         issues.push(ConfigIssue::error(
             "remote.ssh.port",
-            "ssh port must be between 1 and 65535",
-        ));
-    }
-    for (name, profile) in &config.remote.ssh_profiles {
-        if profile.port == Some(0) {
-            issues.push(ConfigIssue::error(
-                format!("remote.ssh_profiles.{name}.port"),
-                "ssh port must be between 1 and 65535",
-            ));
-        }
-    }
-    if config.remote.docker.workdir.trim().is_empty() {
-        issues.push(ConfigIssue::error(
-            "remote.docker.workdir",
-            "container working directory must not be empty",
-        ));
-    }
-    if config.remote.ssh.port == Some(0) {
-        issues.push(ConfigIssue::error(
-            "remote.ssh.port",
             "ssh port must be between 1 and 65535, got 0",
         ));
     }
@@ -811,6 +798,18 @@ pub fn validate_config(
                 "ssh port must be between 1 and 65535, got 0",
             ));
         }
+    }
+    if config.remote.docker.workdir.trim().is_empty() {
+        issues.push(ConfigIssue::error(
+            "remote.docker.workdir",
+            "container working directory must not be empty",
+        ));
+    }
+    if config.release.changelog_file.trim().is_empty() {
+        issues.push(ConfigIssue::error(
+            "release.changelog_file",
+            "release changelog file must not be empty",
+        ));
     }
 
     let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
@@ -974,7 +973,7 @@ pub fn format_config_list(config: &Config) -> String {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::new();
     for (key, value) in entries {
-        if key_is_secret(&key) && !value.is_empty() {
+        if value_needs_redaction(&key, &value) {
             out.push_str(&format!("{key} = <redacted>\n"));
         } else {
             out.push_str(&format!("{key} = {value}\n"));
@@ -999,7 +998,7 @@ pub fn format_config_list_json(config: &Config) -> String {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let mut map = serde_json::Map::new();
     for (key, value) in entries {
-        let value = if key_is_secret(&key) && !value.is_empty() {
+        let value = if value_needs_redaction(&key, &value) {
             "<redacted>".to_string()
         } else {
             value
@@ -1102,6 +1101,16 @@ fn render_config_value(value: &toml::Value) -> String {
         }
         toml::Value::Table(_) => String::new(),
     }
+}
+
+fn value_needs_redaction(path: &str, value: &str) -> bool {
+    if value.is_empty() || !key_is_secret(path) {
+        return false;
+    }
+    if value == "true" || value == "false" {
+        return false;
+    }
+    !value.starts_with('[')
 }
 
 fn key_is_secret(path: &str) -> bool {
@@ -1900,7 +1909,8 @@ pub fn project_policy_preset_path(cwd: &Path) -> Option<std::path::PathBuf> {
 }
 
 pub fn set_project_policy_preset(path: &Path, preset: &str) -> Result<(), String> {
-    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let contents = std::fs::read_to_string(path)
+        .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     let mut document: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
     let Some(root) = document.as_table_mut() else {
         return Err("project policy must be a TOML table".to_string());
@@ -1919,7 +1929,7 @@ pub fn set_project_policy_preset(path: &Path, preset: &str) -> Result<(), String
         toml::Value::String(preset.to_string()),
     );
     let rendered = toml::to_string_pretty(&document).map_err(|err| err.to_string())?;
-    std::fs::write(path, rendered).map_err(|err| err.to_string())
+    std::fs::write(path, rendered).map_err(|err| format!("cannot write {}: {err}", path.display()))
 }
 
 fn profile_error(message: String) -> Output {
@@ -2069,7 +2079,7 @@ fn update_sparse_config(
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(err) => return Err(err.to_string()),
+        Err(err) => return Err(format!("cannot read {}: {err}", path.display())),
     };
     let mut overlay: toml::Value = if contents.trim().is_empty() {
         toml::Value::Table(toml::Table::new())
@@ -2097,7 +2107,8 @@ fn update_sparse_config(
         }
     }
     let rendered = toml::to_string_pretty(&overlay).map_err(|err| err.to_string())?;
-    std::fs::write(path, rendered).map_err(|err| err.to_string())?;
+    std::fs::write(path, rendered)
+        .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     Ok(changed)
 }
 
@@ -2481,6 +2492,36 @@ mod tests {
     }
 
     #[test]
+    fn rejects_an_empty_release_version_file() {
+        let mut config = Config::default();
+        config.release.version_file = "  ".to_string();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let reported: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.key == "release.version_file")
+            .collect();
+        assert_eq!(reported.len(), 1, "{issues:?}");
+        assert!(
+            reported[0].message.contains("must not be empty"),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_empty_release_changelog_file() {
+        let mut config = Config::default();
+        config.release.changelog_file = "  ".to_string();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.key == "release.changelog_file"
+                    && issue.message.contains("must not be empty")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
     fn validation_reports_each_invalid_value_with_key_paths() {
         let mut config = Config::default();
         config.general.default_provider = Some("nope".to_string());
@@ -2600,6 +2641,35 @@ mod tests {
         assert!(joined.contains("error: secrets.provider: unknown secret manager"));
         assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
         assert!(!joined.contains("secrets.refs.anthropic"));
+    }
+
+    #[test]
+    fn validation_checks_release_version_file() {
+        let mut config = Config::default();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key == "release.version_file")
+        );
+
+        config.release.version_file = "  ".to_string();
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: release.version_file: release version file must not be empty"),
+            "{joined}"
+        );
+
+        config.release.version_file = "Cargo.toml".to_string();
+        assert!(
+            !validate_config(&config, THEMES, known_providers(), &providers_ok)
+                .iter()
+                .any(|issue| issue.key == "release.version_file")
+        );
     }
 
     #[test]
@@ -3240,6 +3310,31 @@ mod tests {
     }
 
     #[test]
+    fn list_keeps_secret_named_flags_and_lists_visible() {
+        let mut config = Config::default();
+        config.commit.allow_secrets = true;
+        config.commit.scan_secrets = false;
+        config.safeguard.egress.secret_patterns = vec!["AKIA[0-9A-Z]{16}".to_string()];
+
+        let listed = format_config_list(&config);
+        assert!(listed.contains("commit.allow_secrets = true"), "{listed}");
+        assert!(listed.contains("commit.scan_secrets = false"), "{listed}");
+        assert!(
+            listed.contains("safeguard.egress.secret_patterns = [AKIA[0-9A-Z]{16}]"),
+            "{listed}"
+        );
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&format_config_list_json(&config)).unwrap();
+        assert_eq!(parsed["commit.allow_secrets"], "true");
+        assert_eq!(parsed["commit.scan_secrets"], "false");
+        assert_eq!(
+            parsed["safeguard.egress.secret_patterns"],
+            "[AKIA[0-9A-Z]{16}]"
+        );
+    }
+
+    #[test]
     fn show_redacts_provider_and_mcp_secrets() {
         let mut config = Config::default();
         config.providers.insert(
@@ -3293,6 +3388,33 @@ mod tests {
             Some("<redacted>")
         );
         assert_eq!(parsed.sync_server.token.as_deref(), Some("<redacted>"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_names_the_config_path_when_the_file_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("tipple-config-readonly-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[general]\ntheme = \"dark\"\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let outcome =
+            update_user_config(&path, "general.theme", "forest", THEMES, known_providers());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[general]\ntheme = \"dark\"\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let Err(err) = outcome else {
+            return;
+        };
+        assert!(err.contains(&path.display().to_string()), "{err}");
+        assert!(err.contains("cannot write"), "{err}");
     }
 
     #[test]

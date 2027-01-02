@@ -64,7 +64,7 @@ impl Tool for EditTool {
                 return Ok(ToolOutput::error(ToolKind::Edit, path.to_string(), message));
             }
         }
-        let original = match fs::read_to_string(&full_path) {
+        let original = match tipple_sandbox::read_to_string_no_follow(&full_path) {
             Ok(content) => content,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(ToolOutput::error(

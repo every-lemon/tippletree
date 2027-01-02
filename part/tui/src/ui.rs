@@ -97,7 +97,7 @@ pub fn layout(
 pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     let area = frame.area();
     if area.width < 20 || area.height < 6 {
-        let lines = vec![Line::from("TippleTree"), Line::from("terminal too small")];
+        let lines = vec![Line::from("Tipple"), Line::from("terminal too small")];
         frame.render_widget(Paragraph::new(lines), area);
         return;
     }
@@ -253,7 +253,7 @@ fn fade_color(target: Color, progress: f32) -> Color {
 fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let brand = Span::styled(
-        " ✻ TippleTree ",
+        " ✻ Tipple ",
         Style::default()
             .fg(theme.accent)
             .add_modifier(Modifier::BOLD),
@@ -1280,7 +1280,7 @@ fn markdown_lines_opt(text: &str, width: usize, theme: &Theme, wrap: bool) -> Ve
     out
 }
 
-const TERMINAL_ART: &str = include_str!("../../../assets/brand/tippletree-terminal.txt");
+const TERMINAL_ART: &str = include_str!("../../../assets/brand/tipple-terminal.txt");
 
 fn terminal_art() -> Vec<&'static str> {
     TERMINAL_ART
@@ -1323,7 +1323,7 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line> {
         }
         lines.push(Line::from(""));
     }
-    let header = format!("  >_ TippleTree (v{})", env!("CARGO_PKG_VERSION"));
+    let header = format!("  >_ Tipple (v{})", env!("CARGO_PKG_VERSION"));
     lines.push(Line::from(Span::styled(
         header,
         Style::default()
@@ -2112,7 +2112,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
         SideTab::Sessions => {
             if state.sessions.is_empty() {
                 lines.push(Line::from(Span::styled(
-                    "  no sessions yet",
+                    "  no sessions yet — type a prompt",
                     Style::default().fg(theme.muted),
                 )));
             }
@@ -2847,7 +2847,7 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             " 2. Yes, and don't ask again for {}: {pattern} (a)",
             prompt.tool
         ),
-        format!(" 3. No, and tell Tippletree what to do differently (Enter / Esc)"),
+        format!(" 3. No, and tell Tipple what to do differently (Enter / Esc)"),
     ];
     let selected = 2usize;
     for (index, option) in options.iter().enumerate() {
@@ -3020,7 +3020,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         }
     } else if state.sessions.is_empty() {
         lines.push(Line::from(Span::styled(
-            "  no saved sessions yet",
+            "  no saved sessions yet — your next prompt starts one",
             Style::default().fg(theme.muted),
         )));
     }
@@ -5097,8 +5097,8 @@ mod tests {
         let mut state = TuiState::new();
         state.apply(Event::Tick(500));
         let text = render(&mut state, 100, 30);
-        assert!(text.contains(">_ TippleTree"));
-        assert!(text.contains("TippleTree"));
+        assert!(text.contains(">_ Tipple"));
+        assert!(text.contains("Tipple"));
         assert!(text.contains("? for shortcuts"));
         assert!(text.contains("Type a prompt"));
         assert!(text.contains("idle"));
@@ -5484,7 +5484,7 @@ mod tests {
     fn tiny_terminal_degrades_gracefully() {
         let mut state = TuiState::new();
         let text = render(&mut state, 10, 4);
-        assert!(text.contains("TippleTree"));
+        assert!(text.contains("Tipple"));
     }
 
     #[test]
@@ -5619,7 +5619,7 @@ mod tests {
             providers: vec!["anthropic".to_string(), "openai".to_string()],
         }));
         let text = render(&mut state, 100, 30);
-        assert!(text.contains("Welcome to TippleTree"));
+        assert!(text.contains("Welcome to Tipple"));
         assert!(text.contains("Choose provider"));
         assert!(text.contains("anthropic"));
         state.onboarding = None;
@@ -5630,6 +5630,24 @@ mod tests {
         assert!(text.contains("Theme"));
         assert!(text.contains("mono"));
         assert!(text.contains("Reduced motion"));
+    }
+
+    #[test]
+    fn empty_session_views_point_at_starting_a_prompt() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.tab = SideTab::Sessions;
+        state.sidebar_open = true;
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("no sessions yet"), "{text}");
+        assert!(text.contains("type a prompt"), "{text}");
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("no saved sessions yet"), "{text}");
+        assert!(text.contains("next prompt starts one"), "{text}");
     }
 
     #[test]
@@ -6064,7 +6082,7 @@ mod tests {
         state.apply(Event::App(AppEvent::SafeguardBlocked {
             rule: "crack.tool".to_string(),
             category: "password and hash cracking".to_string(),
-            message: "TippleTree Safeguard blocked tool shell".to_string(),
+            message: "Tipple Safeguard blocked tool shell".to_string(),
             decision: "block".to_string(),
             tool: Some("shell".to_string()),
         }));
@@ -6208,7 +6226,7 @@ mod tests {
     fn splash_renders_gradient_header_and_rule() {
         let mut state = TuiState::new();
         let text = render(&mut state, 100, 30);
-        assert!(text.contains(">_ TippleTree"));
+        assert!(text.contains(">_ Tipple"));
         assert!(text.contains("Type a prompt"));
     }
 
@@ -6227,9 +6245,9 @@ mod tests {
         assert!(art.iter().all(|row| row.chars().count() <= 60));
         let mut state = TuiState::new();
         let text = render(&mut state, 100, 40);
-        assert!(text.contains("▄███  ███▄"));
-        assert!(text.contains(">_ TippleTree"));
-        assert!(text.contains("TippleTree"));
+        assert!(text.contains("▀██   ▀███▄▄▄▄▄▄▄▄███▀"));
+        assert!(text.contains(">_ Tipple"));
+        assert!(text.contains("Tipple"));
     }
 
     #[test]
@@ -6395,12 +6413,16 @@ mod tests {
                 cost_micros: 1_250_000,
                 input_tokens: 100,
                 output_tokens: 50,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
                 requests: 3,
             },
             today: crate::usage::UsageTotalsView {
                 cost_micros: 1_000_000,
                 input_tokens: 80,
                 output_tokens: 40,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
                 requests: 2,
             },
             last_days: vec![
@@ -6410,6 +6432,8 @@ mod tests {
                         cost_micros: 250_000,
                         input_tokens: 20,
                         output_tokens: 10,
+                        cache_creation_input_tokens: 0,
+                        cache_read_input_tokens: 0,
                         requests: 1,
                     },
                 },
@@ -6419,6 +6443,8 @@ mod tests {
                         cost_micros: 1_000_000,
                         input_tokens: 80,
                         output_tokens: 40,
+                        cache_creation_input_tokens: 0,
+                        cache_read_input_tokens: 0,
                         requests: 2,
                     },
                 },
@@ -6429,6 +6455,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 2,
                 },
             )],
@@ -6438,6 +6466,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 2,
                 },
             )],
@@ -6447,6 +6477,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 2,
                 },
                 turns: vec![
@@ -6778,8 +6810,8 @@ mod tests {
         state.language = crate::i18n::Language::Es;
         let text = render(&mut state, 120, 30);
         assert!(text.contains("inactivo"));
-        assert!(text.contains("Pídele a Tippletree lo que sea"));
-        assert!(!text.contains("Ask Tippletree"));
+        assert!(text.contains("Pídele a Tipple lo que sea"));
+        assert!(!text.contains("Ask Tipple"));
     }
 
     #[test]
@@ -6816,7 +6848,7 @@ mod tests {
         assert!(text.contains("command: cargo test --workspace"));
         assert!(text.contains("Yes, proceed (y)"));
         assert!(text.contains("don't ask again for shell: cargo * (a)"));
-        assert!(text.contains("No, and tell Tippletree what to do differently"));
+        assert!(text.contains("No, and tell Tipple what to do differently"));
         assert!(text.contains("never defaults to allow"));
         state.apply(Event::App(crate::state::AppEvent::PermissionRequested {
             request_id: 2,

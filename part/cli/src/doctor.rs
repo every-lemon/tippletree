@@ -51,7 +51,7 @@ fn ok_line(flag: bool) -> &'static str {
 
 pub fn format_doctor(status: &DoctorStatus) -> String {
     let mut out = String::new();
-    out.push_str(&format!("tippletree doctor ({})\n", status.version));
+    out.push_str(&format!("tipple doctor ({})\n", status.version));
     let config_flag = if status.config_error.is_some() {
         "[fail]"
     } else {
@@ -300,7 +300,7 @@ mod tests {
 
     fn sample_status() -> DoctorStatus {
         DoctorStatus {
-            version: "tippletree 0.0.1".to_string(),
+            version: "tipple 0.0.1".to_string(),
             config_path: "/home/u/.config/tippletree/config.toml".to_string(),
             config_portable: false,
             config_exists: true,
@@ -335,7 +335,7 @@ mod tests {
         let status = sample_status();
         assert!(status.healthy());
         let report = format_doctor(&status);
-        assert!(report.contains("tippletree doctor"));
+        assert!(report.contains("tipple doctor"));
         assert!(report.contains("config: /home/u/.config/tippletree/config.toml"));
         assert!(report.contains("portable: no"));
         assert!(report.contains("[ok] provider anthropic: config"));

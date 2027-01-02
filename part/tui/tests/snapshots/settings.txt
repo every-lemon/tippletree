@@ -1,4 +1,4 @@
- ✻ TippleTree │ ●1 Open the settings overlay.          [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+ ✻ Tipple │ ●1 Open the settings overlay.              [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 › Open the settings overlay.
 
 
@@ -25,6 +25,6 @@
 
 
 
-› Ask Tippletree to do anything
+› Ask Tipple to do anything
   ? for shortcuts                                                                 92% context left
  ○ idle anthropic/claude-sonnet general ask s:new tippletree main ±2       15.2k/200.0k ctx $0.0186

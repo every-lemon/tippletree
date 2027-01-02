@@ -149,14 +149,7 @@ pub fn multi_command(args: MultiArgs) -> Output {
             if outcome.run_exit != 0 {
                 continue;
             }
-            let options = tipple_tools::AutoPrOptions {
-                branch_prefix: "tipple/".to_string(),
-                branch: target.branch.clone(),
-                base: target.base.clone().or_else(|| config_base.clone()),
-                title: Some(pr_title(&prompt)),
-                body: Some(pr_body(&prompt, &[])),
-                ..tipple_tools::AutoPrOptions::default()
-            };
+            let options = pr_options(target, &prompt, config_base.as_deref());
             match tipple_tools::create_auto_pr(&target.path, &options) {
                 Ok(report) => outcome.pr_url = report.url,
                 Err(err) => outcome.error = Some(err),
@@ -266,11 +259,22 @@ fn resolve_targets(
     } else {
         for flag in flags {
             let name = flag.to_string_lossy();
-            match manifest
+            let entry = manifest
                 .repo
                 .iter()
                 .find(|entry| entry.name.eq_ignore_ascii_case(name.trim()))
-            {
+                .or_else(|| {
+                    let candidate = if flag.is_absolute() {
+                        flag.clone()
+                    } else {
+                        cwd.join(flag)
+                    };
+                    manifest.repo.iter().find(|entry| {
+                        let dir = tipple_config::resolve_repo_dir(&path, entry);
+                        dir == candidate || cwd.join(&dir) == candidate
+                    })
+                });
+            match entry {
                 Some(entry) => targets.push(manifest_target(&path, &manifest, entry)),
                 None => unmatched.push(flag.clone()),
             }
@@ -283,12 +287,19 @@ fn resolve_targets(
             });
         }
     }
-    for target in &targets {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut unique: Vec<Target> = Vec::new();
+    for target in targets {
         if !target.path.is_dir() {
             return Err(format!("{} is not a directory", target.path.display()));
         }
+        if seen.contains(&target.path) {
+            continue;
+        }
+        seen.push(target.path.clone());
+        unique.push(target);
     }
-    Ok(targets)
+    Ok(unique)
 }
 
 fn ensure_branch(repo: &Path, branch: &str, base: Option<&str>) -> Result<(), String> {
@@ -302,10 +313,21 @@ fn ensure_branch(repo: &Path, branch: &str, base: Option<&str>) -> Result<(), St
         .output()
         .map(|out| out.status.success())
         .unwrap_or(false);
+    let remote = Command::new("git")
+        .current_dir(repo)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/remotes/origin/{branch}"))
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
     let mut command = Command::new("git");
     command.current_dir(repo);
     if exists {
         command.args(["checkout", branch]);
+    } else if remote {
+        command
+            .args(["checkout", "-b", branch, "--track"])
+            .arg(format!("origin/{branch}"));
     } else {
         command.args(["checkout", "-b", branch]);
         if let Some(base) = base.filter(|value| !value.trim().is_empty()) {
@@ -351,9 +373,10 @@ fn resolve_repos(flags: &[PathBuf], cwd: &Path) -> Result<Vec<PathBuf>, String> 
         if !path.is_dir() {
             return Err(format!("{} is not a directory", path.display()));
         }
-        resolved.push(path);
+        if !resolved.contains(&path) {
+            resolved.push(path);
+        }
     }
-    resolved.dedup();
     Ok(resolved)
 }
 
@@ -407,6 +430,25 @@ fn pr_body(prompt: &str, links: &[(String, String)]) -> String {
     body
 }
 
+fn pr_options(
+    target: &Target,
+    prompt: &str,
+    config_base: Option<&str>,
+) -> tipple_tools::AutoPrOptions {
+    tipple_tools::AutoPrOptions {
+        branch_prefix: "tipple/".to_string(),
+        branch: target.branch.clone(),
+        base: target
+            .base
+            .clone()
+            .or_else(|| config_base.map(str::to_string)),
+        title: Some(pr_title(prompt)),
+        body: Some(pr_body(prompt, &[])),
+        create_branch: true,
+        ..tipple_tools::AutoPrOptions::default()
+    }
+}
+
 fn json_output(outcomes: &[RepoOutcome], report: Option<&Path>) -> Result<String, String> {
     let failed = outcomes
         .iter()
@@ -458,6 +500,10 @@ fn write_report(outcomes: &[RepoOutcome], dir: &Path) -> Result<PathBuf, String>
     Ok(path)
 }
 
+fn table_cell(value: &str) -> String {
+    value.replace(['\n', '\r', '\t'], " ").trim().to_string()
+}
+
 fn summary(outcomes: &[RepoOutcome]) -> String {
     let mut text = String::from(
         "repo	branch	base	commit	state	pull request	error
@@ -472,13 +518,13 @@ fn summary(outcomes: &[RepoOutcome]) -> String {
         text.push_str(&format!(
             "{}	{}	{}	{}	{}	{}	{}
 ",
-            outcome.repo,
-            outcome.branch.as_deref().unwrap_or("-"),
-            outcome.base.as_deref().unwrap_or("-"),
-            outcome.commit.as_deref().unwrap_or("-"),
-            state,
-            outcome.pr_url.as_deref().unwrap_or("-"),
-            outcome.error.as_deref().unwrap_or("-")
+            table_cell(&outcome.repo),
+            table_cell(outcome.branch.as_deref().unwrap_or("-")),
+            table_cell(outcome.base.as_deref().unwrap_or("-")),
+            table_cell(outcome.commit.as_deref().unwrap_or("-")),
+            table_cell(&state),
+            table_cell(outcome.pr_url.as_deref().unwrap_or("-")),
+            table_cell(outcome.error.as_deref().unwrap_or("-"))
         ));
     }
     let urls = outcomes
@@ -599,6 +645,22 @@ mod tests {
         .unwrap();
         assert_eq!(repos.len(), 2);
         assert!(repos[0].is_absolute());
+    }
+
+    #[test]
+    fn resolve_repos_dedups_non_adjacent_repositories() {
+        let root = temp_dir("dedup-non-adjacent");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        let repos = resolve_repos(
+            &[PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("a")],
+            &root,
+        )
+        .unwrap();
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0], root.join("a"));
+        assert_eq!(repos[1], root.join("b"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -748,6 +810,48 @@ mod tests {
     }
 
     #[test]
+    fn ensure_branch_tracks_an_existing_remote_branch() {
+        let root = temp_dir("ensure-remote");
+        let origin = root.join("origin.git");
+        std::fs::create_dir_all(&origin).unwrap();
+        git_in(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        let seed = root.join("seed");
+        std::fs::create_dir_all(&seed).unwrap();
+        git_in(&seed, &["init", "-q", "-b", "main"]);
+        git_in(&seed, &["config", "user.email", "test@example.com"]);
+        git_in(&seed, &["config", "user.name", "Test"]);
+        git_in(&seed, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(seed.join("README.md"), "fixture\n").unwrap();
+        git_in(&seed, &["add", "-A"]);
+        git_in(&seed, &["commit", "-q", "-m", "Added for fixture"]);
+        git_in(
+            &seed,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        git_in(&seed, &["push", "-q", "origin", "main"]);
+        git_in(&seed, &["checkout", "-q", "-b", "feature/retry"]);
+        std::fs::write(seed.join("branch.txt"), "remote work\n").unwrap();
+        git_in(&seed, &["add", "-A"]);
+        git_in(&seed, &["commit", "-q", "-m", "Added for branch"]);
+        git_in(&seed, &["push", "-q", "origin", "feature/retry"]);
+        let clone = root.join("clone");
+        let cloned = Command::new("git")
+            .args(["clone", "-q"])
+            .arg(&origin)
+            .arg(&clone)
+            .output()
+            .unwrap();
+        assert!(cloned.status.success());
+        ensure_branch(&clone, "feature/retry", Some("main")).unwrap();
+        assert_eq!(
+            tipple_config::current_git_branch(&clone).as_deref(),
+            Some("feature/retry")
+        );
+        assert!(clone.join("branch.txt").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn ensure_branch_reports_a_missing_base() {
         let repo = git_fixture("ensure-missing-base");
         let err = ensure_branch(&repo, "feature/nope", Some("release")).unwrap_err();
@@ -850,5 +954,100 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&ok).unwrap();
         assert_eq!(value["failed"], serde_json::json!(false));
         assert_eq!(value["report"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn resolve_targets_matches_manifest_entries_by_path() {
+        let root = temp_dir("targets-by-path");
+        let api = root.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        let manifest_path = root.join("repos.toml");
+        let manifest = tipple_config::parse_manifest(
+            "[workspace]\nbase = \"main\"\nbranch = \"feature/retry\"\n\n[[repo]]\nname = \"api\"\npath = \"api\"\n",
+            manifest_path.to_str().unwrap_or("repos.toml"),
+        )
+        .unwrap();
+        let picked = resolve_targets(
+            &[PathBuf::from("api")],
+            &root,
+            Some((manifest_path, manifest)),
+        )
+        .unwrap();
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].path, api);
+        assert_eq!(picked[0].branch.as_deref(), Some("feature/retry"));
+        assert_eq!(picked[0].base.as_deref(), Some("main"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_targets_runs_each_repository_once() {
+        let root = temp_dir("targets-once");
+        let api = root.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        let manifest_path = root.join("repos.toml");
+        let manifest = tipple_config::parse_manifest(
+            "[[repo]]\nname = \"api\"\npath = \"api\"\n\n[[repo]]\nname = \"api-alias\"\npath = \"api\"\n",
+            manifest_path.to_str().unwrap_or("repos.toml"),
+        )
+        .unwrap();
+        let all =
+            resolve_targets(&[], &root, Some((manifest_path.clone(), manifest.clone()))).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].path, api);
+        let named = resolve_targets(
+            &[
+                PathBuf::from("api"),
+                PathBuf::from("api"),
+                PathBuf::from("api-alias"),
+            ],
+            &root,
+            Some((manifest_path, manifest)),
+        )
+        .unwrap();
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].path, api);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pr_options_allow_creating_a_branch() {
+        let target = Target {
+            path: PathBuf::from("/repos/a"),
+            branch: Some("feature/retry".to_string()),
+            base: Some("main".to_string()),
+        };
+        let options = pr_options(&target, "rename the flag", Some("develop"));
+        assert!(options.create_branch);
+        assert_eq!(options.branch.as_deref(), Some("feature/retry"));
+        assert_eq!(options.base.as_deref(), Some("main"));
+        assert_eq!(options.title.as_deref(), Some("rename the flag"));
+        let plain = Target {
+            path: PathBuf::from("/repos/b"),
+            branch: None,
+            base: None,
+        };
+        let options = pr_options(&plain, "rename the flag", Some("develop"));
+        assert!(options.create_branch);
+        assert!(options.branch.is_none());
+        assert_eq!(options.base.as_deref(), Some("develop"));
+    }
+
+    #[test]
+    fn summary_keeps_multi_line_errors_on_one_row() {
+        let outcomes = vec![RepoOutcome {
+            repo: "/repos/a".to_string(),
+            branch: None,
+            base: None,
+            commit: None,
+            run_exit: 1,
+            pr_url: None,
+            error: Some("fatal: bad revision\nhint: check the branch\tname".to_string()),
+        }];
+        let text = summary(&outcomes);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].ends_with("fatal: bad revision hint: check the branch name"));
+        assert_eq!(lines[1].matches('\t').count(), 6);
     }
 }

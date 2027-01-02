@@ -478,7 +478,7 @@ Slash commands:
 | --- | --- |
 | `/model <name>` | switch model (`/model` shows the current one) |
 | `/agent <name>` | switch agent (`general`, `plan`, `explore`, `testgen`, or custom) |
-| `/compact [preview]` | compact the conversation history, or preview the summary without applying it |
+| `/compact [preview | <summary text>]` | compact the conversation history, preview the summary without applying it, or pin your own edited summary text instead of the model's |
 | `/git <action>` | interactive Git actions on the workspace (`status`, `stage`, `unstage`, `discard --yes`, `commit`, `branch`, `stash`, `fetch`, `pull`, `push`, `pr`, `log`, `blame`, `conflicts`, `resolve`) |
 | `/pr [title]` | commit, push, and open a pull request for workspace changes |
 | `/pr narrative [--issue ref] [--base ref]` | generate a PR narrative from the diff |
@@ -1567,14 +1567,16 @@ tipple sessions import anthropic.json --format anthropic
 
 ### `tipple sessions fork <id>`
 
-Copy a session into an independent fork up to a chosen user turn (the whole
-transcript by default), keeping the cwd, model, and agent mode. The fork gets
-its own id and label and records its origin; the parent transcript gets a
-`fork` custom event naming the child, turn, and label.
+Copy a session into an independent fork up to a chosen user turn or message
+(the whole transcript by default), keeping the cwd, model, and agent mode. The
+fork gets its own id and label and records its origin; the parent transcript
+gets a `fork` custom event naming the child, turn, message index (for
+`--at-message`), and label.
 
 | Flag | Meaning |
 | --- | --- |
 | `--at-turn <n>` | keep only the first `n` user turns (default: all turns) |
+| `--at-message <n>` | fork after message `n` (1-based) to branch from any point in the transcript; conflicts with `--at-turn` |
 | `--name <label>` | label for the fork (alias `--label`; default `fork-<n>`) |
 
 ### `tipple sessions forks <id>`
@@ -1589,6 +1591,7 @@ id, label, last assistant answer, files changed, token usage, and cost.
 
 ```sh
 tipple sessions fork 1a2cd91e9c3f34405 --at-turn 2 --name plan-b
+tipple sessions fork 1a2cd91e9c3f34405 --at-message 5 --name try-other-patch
 tipple sessions forks 1a2cd91e9c3f34405
 tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
 ```
@@ -1778,7 +1781,7 @@ the pull requests linked to one another.
 | `--no-pr` | run the prompt without opening pull requests |
 | `--json` | emit one object: `failed` (true when any repository run or pull request failed), `report`, and `repos` with `repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error` |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
-| `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
+| `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory up to the filesystem root) |
 
 ```sh
 tipple multi "rename the retry flag to attempts" --repo ../api --repo ../web
@@ -1794,9 +1797,9 @@ exits non-zero is reported and skipped for pull request creation.
 
 When a workspace manifest is present it drives the run: `tipple multi` without
 `--repo` targets every manifest repository, and `--repo <name>` picks entries
-by name. Before the prompt runs, each repository checks out its manifest
-branch (creating it from `workspace.base` when it does not exist yet), and the
-pull request targets that branch on top of `workspace.base`. A repository
+by name or by its directory (a directory that matches a manifest entry uses that entry's branch and base); a repository listed twice, by repeated flag, by two manifest names on one path, or by a path that repeats later in the flag list, runs once. Before the prompt runs, each repository checks out its manifest
+branch (tracking `origin/<branch>` when that exists, otherwise creating it from `workspace.base`), and the
+pull request targets that branch on top of `workspace.base`. A repository with no manifest branch gets a fresh `tipple/<title>` branch for its pull request. A repository
 whose branch cannot be checked out is reported and skipped.
 
 The command exits non-zero when any repository run or pull request failed, while still printing and writing the full report. After the run tipple multi prints one combined report table: repository,
@@ -1839,7 +1842,7 @@ branch = "feature/web-retry"
 
 `tipple multi --list` resolves each entry and prints the repository name,
 directory, the configured branch, the branch the checkout is actually on (read
-from `.git/HEAD`), and `(missing)` for a path that is not a directory;
+from `.git/HEAD`, following a worktree pointer file), and `(missing)` for a path that is not a directory;
 `--json` emits the same fields as an array (`name`, `path`, `branch`,
 `current_branch`, `exists`, `role`).
 ## `tipple tools`
@@ -2571,6 +2574,10 @@ system refuses (Windows locks the running `.exe`) is retried by moving the
 running binary to `tipple.old` beside the target first, clearing any leftover
 `tipple.old` from an earlier update before the swap and after a healthy
 verification, and restoring the previous binary if the install fails.
+
+The verification run is bounded: if the new binary does not finish within 60
+seconds it is killed, the backup is restored, and the update reports that the
+new binary did not verify in time.
 
 On the next start after an update that never finished, `tipple` looks for a
 `<binary>.backup` beside itself: a binary that answers `--version` drops the

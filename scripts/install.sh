@@ -45,8 +45,6 @@ is_musl() {
   ls /lib/ld-musl-*.so.1 >/dev/null 2>&1
 }
 
-ARCHIVE="${TIPPLETREE_ARCHIVE:-$(detect_archive)}"
-
 usage() {
   cat <<'EOF'
 Install Tipple from GitHub releases.
@@ -97,6 +95,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+ARCHIVE="${TIPPLETREE_ARCHIVE:-$(detect_archive)}"
+
 if [ "$PREFIX" != "/" ]; then
   PREFIX="${PREFIX%/}"
 fi
@@ -128,6 +128,14 @@ if [ -z "$VERSION" ]; then
   VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
     | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
     | head -n 1)"
+  if [ -z "$VERSION" ]; then
+    VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+      | head -n 1)"
+    if [ -n "$VERSION" ]; then
+      echo "No stable release published yet; installing ${VERSION}, the newest prerelease." >&2
+    fi
+  fi
   if [ -z "$VERSION" ]; then
     echo "install.sh: could not determine the latest release" >&2
     exit 1

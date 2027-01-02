@@ -768,6 +768,7 @@ The client answers once with per-item decisions (missing items default to deny):
 JSON-RPC error objects use standard codes:
 
 - `-32700` parse error
+- `-32600` invalid request (a JSON value that is not a request object with a `method`, and not a response)
 - `-32601` method not found
 - `-32602` invalid params
 - `-32000` server/turn error

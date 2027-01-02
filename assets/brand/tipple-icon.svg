@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Tipple app icon">
+  <title>Tipple app icon</title>
+  <rect width="256" height="256" rx="58" fill="#14523B"/>
+  <g id="mark" transform="translate(0 0)">
+    <path d="M 128 34 C 128 34 164 82 164 104 A 36 36 0 1 1 92 104 C 92 82 128 34 128 34 Z" fill="#EAF4EE"/>
+    <path d="M 74 160 A 54 22 0 0 0 182 160" fill="none" stroke="#EAF4EE" stroke-width="14" stroke-linecap="round"/>
+    <path d="M 32 160 A 96 50 0 0 0 224 160" fill="none" stroke="#EAF4EE" stroke-width="14" stroke-linecap="round"/>
+  </g>
+</svg>

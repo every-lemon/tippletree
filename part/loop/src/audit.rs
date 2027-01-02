@@ -1,5 +1,5 @@
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -112,13 +112,26 @@ fn scrub_assignment(line: &str) -> String {
         Some(rest) => ("export ", rest),
         None => ("", trimmed),
     };
-    let Some((key, value)) = candidate.split_once('=') else {
+    let Some((key, raw_value)) = candidate.split_once('=') else {
         return line.to_string();
     };
     let key = key.trim();
+    let trimmed_value = raw_value.trim_start();
+    let (has_value, tail) = match trimmed_value.chars().next() {
+        Some(quote @ ('"' | '\'' | '`')) => match trimmed_value[1..].find(quote) {
+            Some(close) => (true, &trimmed_value[close + 2..]),
+            None => (false, ""),
+        },
+        Some(_) => {
+            let end = trimmed_value
+                .find(char::is_whitespace)
+                .unwrap_or(trimmed_value.len());
+            (end > 0, &trimmed_value[end..])
+        }
+        None => (false, ""),
+    };
     if key.is_empty()
-        || value.is_empty()
-        || value.contains(char::is_whitespace)
+        || !has_value
         || !key
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
@@ -126,7 +139,7 @@ fn scrub_assignment(line: &str) -> String {
     {
         return line.to_string();
     }
-    format!("{}{export}{key}={REDACTED}", &line[..indent_len])
+    format!("{}{export}{key}={REDACTED}{tail}", &line[..indent_len])
 }
 
 fn scrub_bearer(line: &str) -> String {
@@ -244,17 +257,35 @@ pub fn read_entries(path: &Path) -> Vec<AuditEntry> {
     verify(path).entries
 }
 
-fn tail_hash(path: &Path) -> String {
-    let Ok(bytes) = std::fs::read(path) else {
-        return String::new();
-    };
+const TAIL_WINDOW_BYTES: u64 = 64 * 1024;
+
+fn last_hash_in(bytes: &[u8]) -> Option<String> {
     bytes
         .split(|byte| *byte == b'\n')
         .rev()
         .filter_map(|line| serde_json::from_slice::<AuditEntry>(line).ok())
         .map(|entry| entry.hash)
         .find(|hash| !hash.is_empty())
-        .unwrap_or_default()
+}
+
+fn tail_hash(path: &Path) -> String {
+    if let Ok(mut file) = std::fs::File::open(path) {
+        if let Ok(metadata) = file.metadata() {
+            let start = metadata.len().saturating_sub(TAIL_WINDOW_BYTES);
+            if start == 0 || file.seek(SeekFrom::Start(start)).is_ok() {
+                let mut bytes = Vec::new();
+                if file.read_to_end(&mut bytes).is_ok() {
+                    if let Some(hash) = last_hash_in(&bytes) {
+                        return hash;
+                    }
+                }
+            }
+        }
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return String::new();
+    };
+    last_hash_in(&bytes).unwrap_or_default()
 }
 
 fn hash_field(hasher: &mut Sha256, value: &str) {
@@ -379,6 +410,13 @@ mod tests {
 
         let plain = summarize_args(&serde_json::json!({"command": "cargo test --workspace"}));
         assert_eq!(plain, "{\"command\":\"cargo test --workspace\"}");
+
+        let quoted = summarize_args(&serde_json::json!({
+            "command": "PASSWORD='correct horse battery staple'\nOPENAI_API_KEY=\"sk-proj-abc123\""
+        }));
+        assert!(!quoted.contains("correct horse battery staple"), "{quoted}");
+        assert!(!quoted.contains("sk-proj-abc123"), "{quoted}");
+        assert!(quoted.contains("[redacted]"), "{quoted}");
     }
 
     #[test]
@@ -486,6 +524,32 @@ mod tests {
         assert!(report.entries[0].prev_hash.is_empty());
         assert_eq!(report.entries[1].prev_hash, report.entries[0].hash);
         assert!(!report.entries[0].hash.is_empty());
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn chains_past_a_large_log_without_reading_the_whole_file() {
+        let path = chain_path("large");
+        let filler = "x".repeat(MAX_ARGS_CHARS);
+        for index in 0..400 {
+            let mut entry = entry("shell", "allow");
+            entry.args = format!("{{\"index\":{index},\"filler\":\"{filler}\"}}");
+            record(&path, &entry);
+        }
+        let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        assert!(
+            size > TAIL_WINDOW_BYTES,
+            "log should exceed the tail window, was {size}"
+        );
+        record(&path, &entry("write", "deny"));
+        let report = verify(&path);
+        assert!(report.intact(), "{:?}", report.problems);
+        assert_eq!(report.entries.len(), 401);
+        let last = report.entries.last().unwrap();
+        let previous = report.entries.get(399).unwrap();
+        assert_eq!(last.prev_hash, previous.hash);
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir_all(parent);
         }

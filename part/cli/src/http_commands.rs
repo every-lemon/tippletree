@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use tipple_sandbox::WebPolicy;
 use tipple_tools::http_client::{
-    format_response, is_sensitive_header, parse_param_overrides, resolve_saved_request, send,
-    SavedRequest, SavedRequestLoader, SavedRequestReport,
+    format_response, is_sensitive_header, parse_param_overrides, resolve_saved_request,
+    send_with_policy, SavedRequest, SavedRequestLoader, SavedRequestReport,
 };
 use tipple_tools::http_mock::{MockRouteTable, MockServer};
 
@@ -161,7 +161,7 @@ pub fn http_command(args: HttpArgs) -> Output {
                 Ok(config) => config,
                 Err(output) => return output,
             };
-            if config.general.offline {
+            if tipple_config::offline_mode(&config) {
                 return Output::error(
                     "tipple: http: offline mode: network access is disabled".to_string(),
                 );
@@ -173,7 +173,7 @@ pub fn http_command(args: HttpArgs) -> Output {
                 ));
             }
             crate::with_runtime(async move {
-                match send(&spec, &config).await {
+                match send_with_policy(&spec, &config, &policy).await {
                     Ok(response) => Output::ok(format_response(&response)),
                     Err(message) => Output::error(format!("tipple: http: {message}")),
                 }

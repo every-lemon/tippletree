@@ -131,7 +131,7 @@ fn script(tool_results: usize, scenario: Scenario) -> Vec<Result<StreamEvent, Pr
                 "write",
                 serde_json::json!({
                     "path": DEMO_FILE,
-                    "content": "# TippleTree demo\n\nThis file was written by the offline demo provider.\n"
+                    "content": "# Tipple demo\n\nThis file was written by the offline demo provider.\n"
                 }),
             ));
             events.push(Ok(usage(64, 24)));

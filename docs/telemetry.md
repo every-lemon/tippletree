@@ -17,7 +17,8 @@ Each event records a Unix timestamp, a kind, a name, and optional fields:
 CLI commands record a `command` event. Recording only happens while
 `[telemetry] enabled` is true (the default); set it to false with
 `tipple config set telemetry.enabled false` or `[telemetry] enabled = false`.
-The file is trimmed to the most recent events when it grows past 10,000 lines.
+The file is trimmed to the most recent 5,000 events once it passes 10,000 lines
+(or 2 MB, whichever comes first).
 
 ## CLI
 
@@ -32,7 +33,7 @@ tipple telemetry clear
   event count, and the top event names.
 - `summary` groups events by kind and name, with the time span; `--json` emits
   the same summary as JSON.
-- `clear` deletes the event file.
+- `clear` deletes the event file and prints `cleared <path>`, or `no telemetry events at <path>` when there is nothing to delete.
 
 ## Bug bundles
 

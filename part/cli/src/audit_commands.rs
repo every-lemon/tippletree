@@ -40,7 +40,8 @@ pub fn audit_command(args: AuditLogArgs) -> Output {
         .map(str::trim)
         .filter(|target| !target.is_empty())
     {
-        return export_entries(&report.entries, target);
+        let entries = select_entries(report.entries, tool.as_deref(), 0);
+        return export_entries(&entries, target);
     }
     if verify {
         return verify_output(&report, json);

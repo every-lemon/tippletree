@@ -885,6 +885,13 @@ pub enum SessionsAction {
         tags: Vec<String>,
         #[arg(long, help = "Only show sessions in this folder")]
         folder: Option<String>,
+        #[arg(long, help = "Only show sessions that have no folder")]
+        unfiled: bool,
+        #[arg(
+            long,
+            help = "Only show sessions whose id, title, label, model, cwd, folder, or tags contain this text"
+        )]
+        search: Option<String>,
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
@@ -955,6 +962,13 @@ pub enum SessionsAction {
             help = "Fork after this user turn (defaults to the current end)"
         )]
         at_turn: Option<usize>,
+        #[arg(
+            long,
+            value_name = "N",
+            conflicts_with = "at_turn",
+            help = "Fork after this message index, counted from 1"
+        )]
+        at_message: Option<usize>,
         #[arg(
             long = "name",
             alias = "label",
@@ -1092,6 +1106,8 @@ pub struct SessionsArgs {
     pub tags: Vec<String>,
     #[arg(long, help = "Only show sessions in this folder")]
     pub folder: Option<String>,
+    #[arg(long, help = "Only show sessions that have no folder")]
+    pub unfiled: bool,
     #[arg(long, help = "Only show pinned sessions")]
     pub pinned: bool,
 }
@@ -6254,10 +6270,30 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
     out
 }
 
+fn session_matches_text(summary: &tipple_session::SessionSummary, needle: &str) -> bool {
+    let contains = |value: &str| value.to_ascii_lowercase().contains(needle);
+    if [
+        summary.id.as_str(),
+        summary.model.as_str(),
+        summary.cwd.as_str(),
+        summary.title.as_deref().unwrap_or(""),
+        summary.label.as_deref().unwrap_or(""),
+        summary.folder.as_deref().unwrap_or(""),
+    ]
+    .iter()
+    .any(|value| contains(value))
+    {
+        return true;
+    }
+    summary.tags.iter().any(|tag| contains(tag.as_str()))
+}
+
 fn filter_sessions(
     summaries: Vec<tipple_session::SessionSummary>,
     tags: &[String],
     folder: Option<&str>,
+    unfiled: bool,
+    search: Option<&str>,
     pinned: bool,
 ) -> Vec<tipple_session::SessionSummary> {
     let wanted_tags: Vec<String> = tags
@@ -6266,10 +6302,16 @@ fn filter_sessions(
         .filter(|tag| !tag.is_empty())
         .collect();
     let wanted_folder = folder.map(str::trim).filter(|value| !value.is_empty());
+    let needle = search
+        .map(|text| text.trim().to_ascii_lowercase())
+        .filter(|text| !text.is_empty());
     summaries
         .into_iter()
         .filter(|summary| {
             if pinned && !summary.pinned {
+                return false;
+            }
+            if unfiled && summary.folder.is_some() {
                 return false;
             }
             if let Some(folder) = wanted_folder {
@@ -6279,6 +6321,11 @@ fn filter_sessions(
                     .map(|value| value.eq_ignore_ascii_case(folder))
                     .unwrap_or(false);
                 if !matches {
+                    return false;
+                }
+            }
+            if let Some(needle) = &needle {
+                if !session_matches_text(summary, needle) {
                     return false;
                 }
             }
@@ -6632,6 +6679,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 live,
                 tags,
                 folder,
+                unfiled,
+                search,
                 pinned,
             } => {
                 if live {
@@ -6643,6 +6692,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                                 summaries,
                                 &tags,
                                 folder.as_deref(),
+                                unfiled,
+                                search.as_deref(),
                                 pinned,
                             )));
                             output.stderr = skipped_session_warnings(&skipped);
@@ -6835,8 +6886,17 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     Err(err) => sessions_error(err),
                 };
             }
-            SessionsAction::Fork { id, at_turn, name } => {
-                match store.fork_session(&id, at_turn, name.as_deref()) {
+            SessionsAction::Fork {
+                id,
+                at_turn,
+                at_message,
+                name,
+            } => {
+                let forked = match at_message {
+                    Some(index) => store.fork_session_at_message(&id, index, name.as_deref()),
+                    None => store.fork_session(&id, at_turn, name.as_deref()),
+                };
+                match forked {
                     Ok(fork) => Output::ok(format!(
                         "forked session {id} -> {} ({}, turn {}, {} message{})\n",
                         fork.session.id(),
@@ -6948,6 +7008,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             summaries,
             &args.tags,
             args.folder.as_deref(),
+            args.unfiled,
+            None,
             args.pinned,
         ))),
         Err(err) => sessions_error(err),
@@ -8934,6 +8996,8 @@ fn usage_totals_json(totals: &tipple_tui::usage::UsageTotalsView) -> serde_json:
         "cost_usd": totals.cost_micros as f64 / 1_000_000.0,
         "input_tokens": totals.input_tokens,
         "output_tokens": totals.output_tokens,
+        "cache_creation_input_tokens": totals.cache_creation_input_tokens,
+        "cache_read_input_tokens": totals.cache_read_input_tokens,
         "requests": totals.requests,
     })
 }
@@ -8958,6 +9022,8 @@ pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde
                 "cost_usd": day.totals.cost_micros as f64 / 1_000_000.0,
                 "input_tokens": day.totals.input_tokens,
                 "output_tokens": day.totals.output_tokens,
+                "cache_creation_input_tokens": day.totals.cache_creation_input_tokens,
+                "cache_read_input_tokens": day.totals.cache_read_input_tokens,
                 "requests": day.totals.requests,
             })
         })
@@ -9020,6 +9086,17 @@ fn worklog_filter(
     }
 }
 
+fn worklog_output(stdout: String, skipped: usize) -> Output {
+    let mut output = Output::ok(stdout);
+    if skipped > 0 {
+        output.stderr = format!(
+            "warning: skipped {skipped} unreadable worklog line{} in entries.jsonl\n",
+            if skipped == 1 { "" } else { "s" }
+        );
+    }
+    output
+}
+
 fn worklog_command(args: WorklogArgs) -> Output {
     let store = tipple_session::WorklogStore::default_store();
     match args.action {
@@ -9069,12 +9146,14 @@ fn worklog_command(args: WorklogArgs) -> Output {
             json,
         }) => {
             let filter = worklog_filter(session, task, since);
-            match store.filter(&filter) {
-                Ok(entries) if json => match serde_json::to_string_pretty(&entries) {
-                    Ok(json) => Output::ok(format!("{json}\n")),
+            match store.filter_with_skipped(&filter) {
+                Ok((entries, skipped)) if json => match serde_json::to_string_pretty(&entries) {
+                    Ok(json) => worklog_output(format!("{json}\n"), skipped),
                     Err(err) => Output::error(format!("tipple worklog: {err}")),
                 },
-                Ok(entries) => Output::ok(tipple_session::format_entries(&entries)),
+                Ok((entries, skipped)) => {
+                    worklog_output(tipple_session::format_entries(&entries), skipped)
+                }
                 Err(err) => Output::error(format!("tipple worklog: {err}")),
             }
         }
@@ -9085,16 +9164,16 @@ fn worklog_command(args: WorklogArgs) -> Output {
             json,
         }) => {
             let filter = worklog_filter(session, task, since);
-            match store.filter(&filter) {
-                Ok(entries) => {
+            match store.filter_with_skipped(&filter) {
+                Ok((entries, skipped)) => {
                     let summary = store.summary(&entries);
                     if json {
                         match serde_json::to_string_pretty(&summary) {
-                            Ok(json) => Output::ok(format!("{json}\n")),
+                            Ok(json) => worklog_output(format!("{json}\n"), skipped),
                             Err(err) => Output::error(format!("tipple worklog: {err}")),
                         }
                     } else {
-                        Output::ok(tipple_session::format_summary(&summary))
+                        worklog_output(tipple_session::format_summary(&summary), skipped)
                     }
                 }
                 Err(err) => Output::error(format!("tipple worklog: {err}")),
@@ -10500,7 +10579,7 @@ mod tests {
         assert_eq!(output.code, 0);
         assert_eq!(
             output.stdout,
-            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+            format!("tipple {}", env!("CARGO_PKG_VERSION"))
         );
     }
 
@@ -10508,7 +10587,7 @@ mod tests {
     fn short_version_flag_matches_long() {
         assert_eq!(
             run(["tipple", "-V"]).stdout,
-            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+            format!("tipple {}", env!("CARGO_PKG_VERSION"))
         );
     }
 
@@ -10518,7 +10597,7 @@ mod tests {
         assert_eq!(output.code, 0);
         assert_eq!(
             output.stdout,
-            format!("tippletree {}", env!("CARGO_PKG_VERSION"))
+            format!("tipple {}", env!("CARGO_PKG_VERSION"))
         );
     }
 
@@ -11068,7 +11147,7 @@ mod tests {
     #[test]
     fn doctor_command_runs_and_reports() {
         let output = run(["tipple", "doctor"]);
-        assert!(output.stdout.contains("tippletree doctor"));
+        assert!(output.stdout.contains("tipple doctor"));
         assert!(output.stdout.contains("state dir"));
         assert!(output.code == 0 || output.code == 1);
     }
@@ -11195,14 +11274,32 @@ mod tests {
         assert!(text.contains("* Fix compile  aaa"));
         assert!(text.contains("[release]"));
         assert!(text.contains("#bug #ui"));
-        let pinned = filter_sessions(summaries.clone(), &[], None, true);
+        let pinned = filter_sessions(summaries.clone(), &[], None, false, None, true);
         assert_eq!(pinned.len(), 1);
         assert_eq!(pinned[0].id, "aaa");
-        let tagged = filter_sessions(summaries.clone(), &["#bug".to_string()], None, false);
+        let tagged = filter_sessions(
+            summaries.clone(),
+            &["#bug".to_string()],
+            None,
+            false,
+            None,
+            false,
+        );
         assert_eq!(tagged.len(), 1);
-        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false);
+        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false, None, false);
         assert_eq!(foldered.len(), 1);
-        let ui = filter_sessions(summaries, &["ui".to_string()], None, false);
+        let unfiled = filter_sessions(summaries.clone(), &[], None, true, None, false);
+        assert_eq!(unfiled.len(), 1);
+        assert_eq!(unfiled[0].id, "bbb");
+        let by_title = filter_sessions(summaries.clone(), &[], None, false, Some("COMPILE"), false);
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].id, "aaa");
+        let by_tag = filter_sessions(summaries.clone(), &[], None, false, Some("ui"), false);
+        assert_eq!(by_tag.len(), 2);
+        let by_id = filter_sessions(summaries.clone(), &[], None, false, Some("bbb"), false);
+        assert_eq!(by_id.len(), 1);
+        assert_eq!(by_id[0].id, "bbb");
+        let ui = filter_sessions(summaries, &["ui".to_string()], None, false, None, false);
         assert_eq!(ui.len(), 2);
     }
 
@@ -11944,6 +12041,50 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn sessions_fork_accepts_an_at_message_index() {
+        match Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "fork",
+            "abc",
+            "--at-message",
+            "5",
+            "--name",
+            "mid",
+        ])
+        .expect("parse fork")
+        .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Fork {
+                    id,
+                    at_turn,
+                    at_message,
+                    name,
+                }) => {
+                    assert_eq!(id, "abc");
+                    assert_eq!(at_turn, None);
+                    assert_eq!(at_message, Some(5));
+                    assert_eq!(name.as_deref(), Some("mid"));
+                }
+                _ => panic!("expected fork"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        assert!(Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "fork",
+            "abc",
+            "--at-turn",
+            "1",
+            "--at-message",
+            "2",
+        ])
+        .is_err());
+    }
+
     fn sessions_diff_subcommand_parses_and_formats() {
         match Cli::try_parse_from([
             "tipple",
@@ -12290,6 +12431,8 @@ mod tests {
             cost_micros: 1_250_000,
             input_tokens: 100,
             output_tokens: 50,
+            cache_creation_input_tokens: 30,
+            cache_read_input_tokens: 60,
             requests: 3,
         };
         let view = UsageView {
@@ -12298,6 +12441,8 @@ mod tests {
                 cost_micros: 1_000_000,
                 input_tokens: 80,
                 output_tokens: 40,
+                cache_creation_input_tokens: 20,
+                cache_read_input_tokens: 40,
                 requests: 2,
             },
             last_days: vec![UsageDayView {
@@ -12306,6 +12451,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 20,
+                    cache_read_input_tokens: 40,
                     requests: 2,
                 },
             }],
@@ -12317,6 +12464,8 @@ mod tests {
                     cost_micros: 1_000_000,
                     input_tokens: 80,
                     output_tokens: 40,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 2,
                 },
                 turns: vec![tipple_tui::usage::UsageTurnView {
@@ -12343,11 +12492,38 @@ mod tests {
         assert_eq!(json["today"]["requests"], 2);
         assert_eq!(json["last_days"][0]["day"], "2027-01-01");
         assert_eq!(json["by_model"]["demo-model"]["input_tokens"], 100);
+        assert_eq!(json["total"]["cache_creation_input_tokens"], 30);
+        assert_eq!(json["total"]["cache_read_input_tokens"], 60);
+        assert_eq!(json["today"]["cache_creation_input_tokens"], 20);
+        assert_eq!(json["last_days"][0]["cache_read_input_tokens"], 40);
+        assert_eq!(
+            json["by_model"]["demo-model"]["cache_read_input_tokens"],
+            60
+        );
         assert_eq!(json["by_provider"]["demo"]["requests"], 3);
         assert_eq!(json["session"]["session"], "s-1");
         assert_eq!(json["session"]["cost_usd"], 1.0);
         assert_eq!(json["session"]["turns"][0]["turn"], 1);
         assert_eq!(json["session"]["turns"][0]["tokens"], 120);
+    }
+
+    #[test]
+    fn worklog_output_warns_about_skipped_lines() {
+        let clean = worklog_output("ok\n".to_string(), 0);
+        assert_eq!(clean.code, 0);
+        assert!(clean.stderr.is_empty());
+        let warned = worklog_output("ok\n".to_string(), 1);
+        assert_eq!(warned.code, 0);
+        assert_eq!(warned.stdout, "ok\n");
+        assert!(
+            warned
+                .stderr
+                .contains("warning: skipped 1 unreadable worklog line in entries.jsonl"),
+            "{}",
+            warned.stderr
+        );
+        let plural = worklog_output(String::new(), 3);
+        assert!(plural.stderr.contains("skipped 3 unreadable worklog lines"));
     }
 
     #[test]

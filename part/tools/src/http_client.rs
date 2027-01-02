@@ -698,7 +698,12 @@ fn substitute_json(
         ),
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(key, item)| (key.clone(), substitute_json(item, params, missing)))
+                .map(|(key, item)| {
+                    (
+                        substitute_params(key, params, missing),
+                        substitute_json(item, params, missing),
+                    )
+                })
                 .collect(),
         ),
         other => other.clone(),
@@ -1620,13 +1625,27 @@ mod tests {
 
         let json_spec = HttpRequestSpec {
             url: "https://api.example.test".to_string(),
-            json: Some(serde_json::json!({"text": "{{name}}", "count": 2})),
+            json: Some(serde_json::json!({"text": "{{name}}", "{{field}}": "value"})),
             ..HttpRequestSpec::default()
         };
+        let params = BTreeMap::from([
+            ("name".to_string(), "Ada".to_string()),
+            ("field".to_string(), "email".to_string()),
+        ]);
         let expanded = expand_spec(&json_spec, &params).unwrap();
         assert_eq!(
             expanded.json,
-            Some(serde_json::json!({"text": "Ada", "count": 2}))
+            Some(serde_json::json!({"text": "Ada", "email": "value"}))
+        );
+
+        let missing_key = HttpRequestSpec {
+            url: "https://api.example.test".to_string(),
+            json: Some(serde_json::json!({"{{field}}": "value"})),
+            ..HttpRequestSpec::default()
+        };
+        assert_eq!(
+            expand_spec(&missing_key, &BTreeMap::new()).unwrap_err(),
+            "missing parameter: field"
         );
     }
 

@@ -19,10 +19,10 @@ const CATALOG: [(&str, [&str; 4]); 48] = [
     (
         "composer.placeholder",
         [
-            "Ask Tippletree to do anything",
-            "Pídele a Tippletree lo que sea",
-            "Frag Tippletree nach allem",
-            "Demandez à Tippletree n'importe quoi",
+            "Ask Tipple to do anything",
+            "Pídele a Tipple lo que sea",
+            "Frag Tipple nach allem",
+            "Demandez à Tipple n'importe quoi",
         ],
     ),
     (
@@ -121,7 +121,7 @@ const CATALOG: [(&str, [&str; 4]); 48] = [
         ],
     ),
     ("overlay.approval", ["Permission required", "Permiso requerido", "Berechtigung erforderlich", "Autorisation requise"]),
-    ("overlay.onboarding", ["Welcome to TippleTree", "Bienvenido a TippleTree", "Willkommen bei TippleTree", "Bienvenue sur TippleTree"]),
+    ("overlay.onboarding", ["Welcome to Tipple", "Bienvenido a Tipple", "Willkommen bei Tipple", "Bienvenue sur Tipple"]),
     ("overlay.rewind", ["Rewind to a user message", "Rebobinar a un mensaje", "Zu einer Nachricht zurücksetzen", "Revenir à un message"]),
     ("overlay.rewind_confirm", ["Rewind conversation", "Rebobinar conversación", "Unterhaltung zurücksetzen", "Revenir la conversation"]),
     ("overlay.search", ["Search workspace", "Buscar en el espacio", "Arbeitsbereich durchsuchen", "Rechercher dans l'espace"]),
@@ -158,12 +158,17 @@ impl Language {
     }
 
     pub fn detect_with<F: Fn(&str) -> Option<String>>(env: F) -> Self {
-        let raw = env("TIPPLE_TREE_LANG")
-            .or_else(|| env("TIPPLETREE_LANG"))
-            .or_else(|| env("LC_ALL"))
-            .or_else(|| env("LC_MESSAGES"))
-            .or_else(|| env("LANG"))
-            .unwrap_or_default();
+        let raw = [
+            "TIPPLE_TREE_LANG",
+            "TIPPLETREE_LANG",
+            "LC_ALL",
+            "LC_MESSAGES",
+            "LANG",
+        ]
+        .into_iter()
+        .filter_map(|key| env(key))
+        .find(|value| !value.trim().is_empty())
+        .unwrap_or_default();
         Self::from_code(&raw).unwrap_or(Language::En)
     }
 
@@ -254,6 +259,13 @@ mod tests {
             Language::detect_with(env(vec![
                 ("LANG", "es_ES.UTF-8"),
                 ("TIPPLE_TREE_LANG", "de")
+            ])),
+            Language::De
+        );
+        assert_eq!(
+            Language::detect_with(env(vec![
+                ("TIPPLE_TREE_LANG", "  "),
+                ("LANG", "de_DE.UTF-8")
             ])),
             Language::De
         );
