@@ -3313,7 +3313,6 @@ impl TuiState {
                     _ => message.parts.push(Part::Text(text)),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::ReasoningDelta(text) => {
                 let message = self.current_message();
@@ -3322,7 +3321,6 @@ impl TuiState {
                     _ => message.parts.push(Part::Reasoning(text)),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::StreamReset => {
                 if let Some(message) = self.messages.last_mut() {
@@ -3357,7 +3355,6 @@ impl TuiState {
                     checkpoint_id: None,
                 }));
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::ToolCallProgress(text) => {
                 let message = self.current_message();
@@ -3402,7 +3399,6 @@ impl TuiState {
                     })),
                 }
                 self.status = Status::Streaming;
-                self.scroll_from_bottom = 0;
             }
             AppEvent::Compacted { saved_tokens } => {
                 self.messages.push(Message::new(
@@ -3692,6 +3688,14 @@ impl TuiState {
             }
             AppEvent::SkillsLoaded(skills) => {
                 self.skills = skills;
+                if self.skills.is_empty() {
+                    self.skill_picker = None;
+                } else {
+                    let max = self.filtered_skills().len().saturating_sub(1);
+                    if let Some(picker) = self.skill_picker.as_mut() {
+                        picker.selected = picker.selected.min(max);
+                    }
+                }
             }
             AppEvent::SessionSearchResults(results) => {
                 self.session_search_results = results;
@@ -7543,6 +7547,34 @@ mod tests {
     }
 
     #[test]
+    fn streaming_events_keep_the_scrolled_transcript_position() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first".to_string())));
+        assert_eq!(state.scroll_from_bottom, 0);
+        state.scroll_from_bottom = 12;
+        state.apply(Event::App(AppEvent::Delta(" more".to_string())));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::ReasoningDelta("think".to_string())));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read".to_string(),
+            summary: "{\"path\":\"src/lib.rs\"}".to_string(),
+        }));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.apply(Event::App(AppEvent::SubagentEvent {
+            subagent_id: "sub-1".to_string(),
+            text: "working".to_string(),
+        }));
+        assert_eq!(state.scroll_from_bottom, 12);
+        state.focus = Focus::Transcript;
+        state.apply(key(KeyCode::Char('G')));
+        assert_eq!(state.scroll_from_bottom, 0);
+        state.apply(Event::App(AppEvent::Delta(" tail".to_string())));
+        assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
     fn transcript_toggles_expand_reasoning_tools_subagents_and_tabs() {
         let mut state = TuiState::new();
         state.apply(key(KeyCode::Tab));
@@ -8386,10 +8418,10 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::SaveTheme {
-                theme: "sunset".to_string()
+                theme: "dark".to_string()
             }]
         );
-        assert_eq!(state.theme.name, "sunset");
+        assert_eq!(state.theme.name, "dark");
         state.apply(key(KeyCode::Down));
         state.apply(key(KeyCode::Enter));
         assert!(!state.mouse_enabled);
@@ -9739,6 +9771,25 @@ mod tests {
                 model: "one".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn skill_picker_closes_when_skills_disappear() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![
+            ("reviewer".to_string(), "Review a diff".to_string()),
+            ("deploy".to_string(), "Ship a release".to_string()),
+        ])));
+        typed(&mut state, "/skill");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.skill_picker.is_some());
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![(
+            "reviewer".to_string(),
+            "Review a diff".to_string(),
+        )])));
+        assert_eq!(state.skill_picker.as_ref().unwrap().selected, 0);
+        state.apply(Event::App(AppEvent::SkillsLoaded(Vec::new())));
+        assert!(state.skill_picker.is_none());
     }
 
     #[test]

@@ -10,7 +10,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a command or
 | `--agent <AGENT>` | Agent to run as: general, plan, explore, testgen, or a custom agent name |  |
 | `--demo` | Use the offline scripted provider (same as TIPPLETREE_DEMO=1) |  |
 | `--safe` | Safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace |  |
-| `--theme <THEME>` | Colour theme for the TUI: tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list` |  |
+| `--theme <THEME>` | Colour theme for the TUI: mono, tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list` |  |
 | `--cwd <CWD>` | Working directory for the TUI workspace |  |
 | `-i, --interactive` | Start the line-based interactive chat |  |
 | `--log-level <LEVEL>` | File logging level: error, warn, info, debug, or off (default off) |  |

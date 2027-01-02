@@ -58,6 +58,12 @@ fn archive_is_gzipped(name: &str) -> bool {
 async fn resolve_artifact(entry: &MarketplaceEntry) -> Result<Artifact, String> {
     let source = entry.source.trim();
     if tipple_config::is_remote_source(source) {
+        if tipple_config::is_plain_http_source(source) {
+            return Err(format!(
+                "marketplace artifact {source} for `{}` is served over plain http; use an https:// URL (http is only allowed for localhost)",
+                entry.name
+            ));
+        }
         let bytes = tipple_tools::fetch_bytes(source, 30).await?;
         return Ok(Artifact::Archive {
             gzipped: archive_is_gzipped(source),

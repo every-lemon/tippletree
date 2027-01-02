@@ -243,16 +243,20 @@ fn panic_hook_does_not_abort_when_stderr_is_closed() {
         .env("HOME", &root)
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_STATE_HOME", root.join("state"))
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn crash worker");
     drop(child.stderr.take());
-    let status = child.wait().expect("wait for worker");
+    let output = child.wait_with_output().expect("wait for worker");
     assert_eq!(
-        status.code(),
+        output.status.code(),
         Some(101),
         "the hook must not turn a panic into an abort when stderr is closed"
     );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("crash_worker"), "stdout: {stdout}");
+    assert!(stdout.contains("test result: FAILED"), "stdout: {stdout}");
     assert_eq!(crash_files(&logs).len(), 1);
     let _ = fs::remove_dir_all(&root);
 }

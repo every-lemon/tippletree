@@ -2543,6 +2543,12 @@ running binary to `tipple.old` beside the target first, clearing any leftover
 `tipple.old` from an earlier update before the swap and after a healthy
 verification, and restoring the previous binary if the install fails.
 
+On the next start after an update that never finished, `tipple` looks for a
+`<binary>.backup` beside itself: a binary that answers `--version` drops the
+leftover backup (`interrupted update cleaned up`), and one that fails the
+check has the previous binary restored over it and asks you to rerun the
+command.
+
 `--check` (and the legacy `--check-only` alias) reports the current and latest
 versions plus the release asset without downloading anything. Already-latest,
 no-release, and offline outcomes are reported cleanly without crashing.

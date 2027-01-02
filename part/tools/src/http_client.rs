@@ -265,6 +265,9 @@ fn validate_spec(spec: &HttpRequestSpec) -> Result<String, String> {
     if bodies > 1 {
         return Err("send only one of json, form, or body".to_string());
     }
+    if spec.timeout_secs == Some(0) {
+        return Err("timeout_secs must be at least 1 second".to_string());
+    }
     let method = if spec.method.trim().is_empty() {
         "GET".to_string()
     } else {
@@ -1017,6 +1020,36 @@ mod tests {
         assert!(response.truncated);
         assert_eq!(response.body.len(), 255);
         assert!(response.body.chars().all(|c| c == 'a'));
+    }
+
+    #[tokio::test]
+    async fn zero_timeout_is_rejected_instead_of_becoming_one_second() {
+        let spec = HttpRequestSpec {
+            url: "http://127.0.0.1:1/never".to_string(),
+            timeout_secs: Some(0),
+            ..Default::default()
+        };
+        let err = send(&spec, &Config::default()).await.unwrap_err();
+        assert_eq!(err, "timeout_secs must be at least 1 second");
+    }
+
+    #[test]
+    fn timeout_bounds_accept_one_second_and_reject_zero() {
+        let one_second = HttpRequestSpec {
+            url: "http://127.0.0.1:1/never".to_string(),
+            timeout_secs: Some(1),
+            ..Default::default()
+        };
+        assert!(validate_spec(&one_second).is_ok());
+        let zero = HttpRequestSpec {
+            url: "http://127.0.0.1:1/never".to_string(),
+            timeout_secs: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(
+            validate_spec(&zero).unwrap_err(),
+            "timeout_secs must be at least 1 second"
+        );
     }
 
     #[test]
