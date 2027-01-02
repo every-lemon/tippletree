@@ -467,11 +467,38 @@ impl AgentLoop {
             .await
     }
 
+    pub async fn compact_now_with_summary(
+        &self,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+        summary: &str,
+    ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
+        let trimmed = summary.trim();
+        if trimmed.is_empty() {
+            return Err(ProviderError::Parse(
+                "compaction summary cannot be empty".to_string(),
+            ));
+        }
+        self.compact_now_for_model_with_summary(messages, sink, &self.config.model, Some(trimmed))
+            .await
+    }
+
     async fn compact_now_for_model(
         &self,
         messages: &mut Vec<Message>,
         sink: &EventSink,
         model: &str,
+    ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
+        self.compact_now_for_model_with_summary(messages, sink, model, None)
+            .await
+    }
+
+    async fn compact_now_for_model_with_summary(
+        &self,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+        model: &str,
+        summary_override: Option<&str>,
     ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
         let window = self.effective_context_window_for(model);
         let Some(plan) = compaction::plan_budgeted_compaction(
@@ -489,9 +516,13 @@ impl AgentLoop {
         };
         let keep_start = plan.keep_start;
         let old_messages = messages[..keep_start].to_vec();
-        let summary = self
-            .summarize_with_role(&old_messages, window, sink)
-            .await?;
+        let summary = match summary_override {
+            Some(text) => text.to_string(),
+            None => {
+                self.summarize_with_role(&old_messages, window, sink)
+                    .await?
+            }
+        };
         let before_tokens = plan.before_tokens;
         let system_tokens = self
             .config
@@ -3912,6 +3943,43 @@ mod tests {
                 window_tokens
             } if *used_tokens > 0 && *window_tokens == compaction::DEFAULT_CONTEXT_WINDOW
         )));
+    }
+
+    #[tokio::test]
+    async fn manual_compaction_pins_the_edited_summary() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![]));
+        let config = LoopConfig::new("custom-model").with_keep_recent_turns(1);
+        let agent = AgentLoop::new(provider.clone(), Arc::new(ToolRegistry::new()), config, ".");
+        let (sink, mut rx) = mpsc::unbounded_channel();
+        let mut messages = vec![
+            Message::user("a".repeat(1000)),
+            Message::assistant("b".repeat(1000)),
+            Message::user("last question"),
+        ];
+        let outcome = agent
+            .compact_now_with_summary(&mut messages, &sink, "  edited summary text  ")
+            .await
+            .unwrap();
+        assert!(outcome.compacted);
+        assert!(messages[0].text().contains("edited summary text"));
+        assert_eq!(messages[1].text(), "last question");
+        assert!(provider.requests().is_empty());
+        let events = drain(&mut rx);
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Compacted { .. })));
+
+        let mut fresh = vec![
+            Message::user("c".repeat(1000)),
+            Message::assistant("d".repeat(1000)),
+            Message::user("another question"),
+        ];
+        let error = agent
+            .compact_now_with_summary(&mut fresh, &sink, "   ")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot be empty"), "{error}");
+        assert_eq!(fresh.len(), 3);
     }
 
     #[tokio::test]

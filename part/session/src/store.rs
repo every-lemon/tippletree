@@ -503,6 +503,39 @@ impl SessionStore {
                 }
             }
         }
+        self.fork_with_cutoff(id, &state, cutoff, keep_turns, None, label)
+    }
+
+    pub fn fork_session_at_message(
+        &self,
+        id: &str,
+        at_message: usize,
+        label: Option<&str>,
+    ) -> Result<SessionFork, SessionError> {
+        validate_id(id)?;
+        let state = self.load(id)?;
+        let total = state.messages.len();
+        if at_message == 0 || at_message > total {
+            return Err(SessionError::InvalidFork(format!(
+                "cannot fork at message {at_message}: session has {total} message(s)"
+            )));
+        }
+        let keep_turns = state.messages[..at_message]
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .count();
+        self.fork_with_cutoff(id, &state, at_message, keep_turns, Some(at_message), label)
+    }
+
+    fn fork_with_cutoff(
+        &self,
+        id: &str,
+        state: &SessionState,
+        cutoff: usize,
+        keep_turns: usize,
+        at_message: Option<usize>,
+        label: Option<&str>,
+    ) -> Result<SessionFork, SessionError> {
         let kept = state.messages[..cutoff].to_vec();
         let fork_id = next_id();
         validate_id(&fork_id)?;
@@ -561,14 +594,15 @@ impl SessionStore {
             fork.set_agent_mode(mode)?;
         }
         let parent = self.open(id)?;
-        parent.append_event(&SessionEvent::custom(
-            "fork",
-            serde_json::json!({
-                "child_id": fork_id,
-                "at_turn": keep_turns,
-                "label": label_text
-            }),
-        ))?;
+        let mut payload = serde_json::json!({
+            "child_id": fork_id,
+            "at_turn": keep_turns,
+            "label": label_text
+        });
+        if let Some(at_message) = at_message {
+            payload["at_message"] = serde_json::json!(at_message);
+        }
+        parent.append_event(&SessionEvent::custom("fork", payload))?;
         Ok(SessionFork {
             session: fork,
             origin_id: id.to_string(),
@@ -3463,5 +3497,55 @@ mod fork_tests {
         store.delete(session.id()).unwrap();
         assert!(!path.exists());
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn fork_from_any_message_copies_the_prefix() {
+        let dir = TestDir::new("fork-message");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/tmp/project", "model-x").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        session
+            .append_message(&Message::assistant("answer one"))
+            .unwrap();
+        session.append_message(&Message::user("second")).unwrap();
+        session
+            .append_message(&Message::assistant("answer two"))
+            .unwrap();
+
+        let fork = store
+            .fork_session_at_message(session.id(), 3, Some("mid"))
+            .unwrap();
+        assert_eq!(fork.kept_messages, 3);
+        assert_eq!(fork.at_turn, 2);
+        assert_eq!(fork.label, "mid");
+        let state = fork.session.state().unwrap();
+        assert_eq!(state.messages.len(), 3);
+        assert_eq!(state.messages[2].text(), "second");
+        assert_eq!(state.origin_id.as_deref(), Some(session.id()));
+        assert_eq!(state.cwd, "/tmp/project");
+        assert_eq!(state.model, "model-x");
+
+        fork.session
+            .append_message(&Message::assistant("forked answer"))
+            .unwrap();
+        let parent_state = store.load(session.id()).unwrap();
+        assert_eq!(parent_state.messages.len(), 4);
+        assert_eq!(parent_state.messages[3].text(), "answer two");
+
+        let whole = store
+            .fork_session_at_message(session.id(), 4, None)
+            .unwrap();
+        assert_eq!(whole.kept_messages, 4);
+        assert_eq!(whole.label, "fork-2");
+
+        let zero = store
+            .fork_session_at_message(session.id(), 0, None)
+            .unwrap_err();
+        assert!(zero.to_string().contains("cannot fork at message 0"));
+        let past = store
+            .fork_session_at_message(session.id(), 9, None)
+            .unwrap_err();
+        assert!(past.to_string().contains("cannot fork at message 9"));
     }
 }

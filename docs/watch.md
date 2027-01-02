@@ -25,7 +25,7 @@ log is read back, so a chatty command cannot grow memory without bound.
 Watch stops early in three cases: a fix command that fails, unchanged failure
 output after a fix (no progress), and the attempt cap. It exits non-zero
 whenever the command is not green at the end, and its transcript lists each
-attempt, the exit code, and the fix step.
+attempt, the exit code, the last lines of the failing output, and the fix step.
 
 ## Flags
 

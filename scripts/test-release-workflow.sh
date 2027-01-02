@@ -99,6 +99,18 @@ names = re.findall(r'--target "([^"]+)"', release) + re.findall(
 for name in names:
     if "~" in name or "pkg_version" in name:
         raise SystemExit(f"FAIL: a package file name uses the nfpm version: {name}")
+
+# The release carries the Homebrew formula and Scoop manifest the publish job
+# generates from the uploaded checksums; both must be rebuilt and uploaded.
+for generator in ("scripts/homebrew-formula.sh", "scripts/scoop-manifest.sh"):
+    if generator not in release:
+        raise SystemExit(f"FAIL: the release workflow does not run {generator}")
+upload = re.search(r"gh release upload[^\n]*", release)
+if upload is None:
+    raise SystemExit("FAIL: the release workflow has no upload step")
+for entry in ("package-managers/tipple.rb", "package-managers/tipple.json"):
+    if entry not in upload.group(0):
+        raise SystemExit(f"FAIL: the release upload omits {entry}")
 marker = "      - name: Publish GitHub release"
 index = release.find(marker)
 if index < 0:

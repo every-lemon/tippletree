@@ -503,6 +503,9 @@ theme persists the name in `[general] theme`.
 
 ### Theme editor
 
+`/theme picker` (or the "Browse themes" command-palette entry) opens a list of every
+built-in and custom theme that previews each one live as you move with
+up/down: Enter applies and saves the choice, Esc restores the previous theme.
 `/theme editor` (or the "Edit theme" command-palette entry) opens an
 interactive overlay over the 16 colour tokens with live preview. `↑`/`↓`
 select a token, `←`/`→` darken or lighten it, `Enter` applies an exact
