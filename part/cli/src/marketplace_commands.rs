@@ -108,7 +108,8 @@ pub async fn marketplace_verify(
         Ok(Some(key)) => key,
         Ok(None) => {
             return Output::error(
-                "tipple plugins: no marketplace public key configured; set [marketplace] public_key in config.toml or pass --public-key",
+                "tipple plugins: no marketplace public key configured; set [marketplace] public_key in config.toml or pass --public-key"
+                    .to_string(),
             )
         }
         Err(err) => return Output::error(format!("tipple plugins: {err}")),
