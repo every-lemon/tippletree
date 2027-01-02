@@ -12,6 +12,8 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 pub const MAX_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_BODY_BYTES: usize = 16_384;
 pub const MAX_MAX_BODY_BYTES: usize = 200_000;
+pub const MAX_RESPONSE_HEADERS: usize = 64;
+pub const MAX_RESPONSE_HEADER_BYTES: usize = 8_192;
 pub const MAX_REDIRECTS: usize = 5;
 const REDACTED: &str = "***";
 const SENSITIVE_HEADERS: [&str; 6] = [
@@ -55,6 +57,7 @@ pub struct HttpResponse {
     pub headers: BTreeMap<String, String>,
     pub body: String,
     pub truncated: bool,
+    pub headers_truncated: bool,
     pub redacted_headers: Vec<String>,
 }
 
@@ -421,15 +424,28 @@ pub async fn send_with_policy(
     let final_url = response.url().to_string();
     let mut response_headers = BTreeMap::new();
     let mut redacted_headers = Vec::new();
+    let mut headers_truncated = false;
+    let mut header_bytes = 0usize;
     for (name, value) in response.headers() {
+        if response_headers.len() >= MAX_RESPONSE_HEADERS {
+            headers_truncated = true;
+            break;
+        }
         let key = name.as_str().to_string();
         let text = value.to_str().unwrap_or("").to_string();
-        if is_sensitive_header(&key) {
+        let shown = if is_sensitive_header(&key) {
             redacted_headers.push(key.clone());
-            response_headers.insert(key, REDACTED.to_string());
+            REDACTED.to_string()
         } else {
-            response_headers.insert(key, redact_secrets(&text, &secrets));
+            redact_secrets(&text, &secrets)
+        };
+        let size = key.len() + shown.len();
+        if !response_headers.is_empty() && header_bytes + size > MAX_RESPONSE_HEADER_BYTES {
+            headers_truncated = true;
+            break;
         }
+        header_bytes += size;
+        response_headers.insert(key, shown);
     }
     let mut bytes: Vec<u8> = Vec::new();
     let mut truncated = false;
@@ -456,6 +472,7 @@ pub async fn send_with_policy(
         headers: response_headers,
         body,
         truncated,
+        headers_truncated,
         redacted_headers,
     })
 }
@@ -470,7 +487,14 @@ pub fn pretty_body(response: &HttpResponse) -> String {
 pub fn format_response(response: &HttpResponse) -> String {
     let mut out = format!("HTTP {}\nurl: {}\n", response.status, response.url);
     if !response.headers.is_empty() {
-        out.push_str("headers:\n");
+        if response.headers_truncated {
+            out.push_str(&format!(
+                "headers (first {} shown, the rest omitted):\n",
+                response.headers.len()
+            ));
+        } else {
+            out.push_str("headers:\n");
+        }
         for (name, value) in &response.headers {
             out.push_str(&format!("  {name}: {value}\n"));
         }
@@ -494,6 +518,7 @@ pub fn response_json(response: &HttpResponse) -> Value {
         "headers": response.headers,
         "body": response.body,
         "truncated": response.truncated,
+        "headers_truncated": response.headers_truncated,
         "redacted_headers": response.redacted_headers,
     })
 }
@@ -1050,6 +1075,60 @@ mod tests {
             validate_spec(&zero).unwrap_err(),
             "timeout_secs must be at least 1 second"
         );
+    }
+
+    fn serve_many_headers(extra: Vec<(&'static str, &'static str)>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let mut response = String::from("HTTP/1.1 200 OK\r\n");
+                for (name, value) in extra {
+                    response.push_str(&format!("{name}: {value}\r\n"));
+                }
+                response.push_str("Content-Length: 2\r\nConnection: close\r\n\r\nok");
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn response_headers_are_capped_by_count() {
+        let names: Vec<&'static str> = (0..80)
+            .map(|index| Box::leak(format!("X-Extra-{index:03}").into_boxed_str()) as &'static str)
+            .collect();
+        let pairs: Vec<(&'static str, &'static str)> =
+            names.into_iter().map(|name| (name, "value")).collect();
+        let port = serve_many_headers(pairs);
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/many"),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert_eq!(response.status, 200);
+        assert!(response.headers_truncated);
+        assert_eq!(response.headers.len(), MAX_RESPONSE_HEADERS);
+        assert!(format_response(&response).contains("headers (first 64 shown"));
+    }
+
+    #[tokio::test]
+    async fn response_headers_are_capped_by_size() {
+        let big = "x".repeat(6_000);
+        let leaked: &'static str = Box::leak(big.into_boxed_str());
+        let port = serve_many_headers(vec![("X-One", leaked), ("X-Two", leaked)]);
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/big"),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        assert!(response.headers_truncated);
+        assert_eq!(response.headers.len(), 1);
+        assert!(format_response(&response).contains("headers (first 1 shown"));
+        assert_eq!(response_json(&response)["headers_truncated"], true);
     }
 
     #[test]
