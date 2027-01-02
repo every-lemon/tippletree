@@ -587,9 +587,14 @@ pub fn apply_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleaseOutc
     if options.commit {
         let mut add_args = vec!["add"];
         for file in &files_written {
+            if !is_inside_repo(dir, &resolve_path(dir, file)) {
+                continue;
+            }
             add_args.push(file.as_str());
         }
-        git_ops::run_git(dir, &add_args)?;
+        if add_args.len() > 1 {
+            git_ops::run_git(dir, &add_args)?;
+        }
         let message = options.commit_message.replace("{tag}", &plan.tag);
         git_ops::run_git(dir, &["commit", "-m", &message])?;
         let sha = git_ops::run_git(dir, &["rev-parse", "HEAD"])?;
@@ -608,6 +613,13 @@ pub fn apply_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleaseOutc
         commit,
         notes_path,
     })
+}
+
+fn is_inside_repo(dir: &Path, path: &Path) -> bool {
+    match (dir.canonicalize(), path.canonicalize()) {
+        (Ok(dir), Ok(path)) => path.starts_with(dir),
+        _ => !path.is_absolute(),
+    }
 }
 
 fn resolve_path(dir: &Path, value: &str) -> PathBuf {
@@ -829,6 +841,42 @@ mod tests {
         assert_eq!(log.trim(), "Release v0.0.2");
         let status = git_ops::run_git(&dir, &["status", "--porcelain"]).unwrap();
         assert!(status.trim().is_empty());
+    }
+
+    #[test]
+    fn applies_release_with_a_notes_file_outside_the_repo() {
+        let dir = temp_dir("release-notes-outside");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST).unwrap();
+        std::fs::write(
+            dir.join("CHANGELOG.md"),
+            "# Changelog\n\n## 0.0.1\n\nFirst release.\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.1"]);
+        commit(&dir, "a.txt", "Added for changelog generation (#150)");
+
+        let outside =
+            std::env::temp_dir().join(format!("tipple-release-notes-{}.md", std::process::id()));
+        let options = ReleaseOptions {
+            bump: Some(VersionBump::Patch),
+            date: Some("2027-01-01".into()),
+            from: Some("v0.0.1".into()),
+            notes_file: Some(outside.to_string_lossy().into_owned()),
+            ..ReleaseOptions::default()
+        };
+        let outcome = apply_release(&dir, &options).unwrap();
+        assert!(outcome.tag_created);
+        assert!(outcome.commit.is_some());
+        let notes = std::fs::read_to_string(&outside).unwrap();
+        assert!(notes.contains("Tipple 0.0.2"));
+        let _ = std::fs::remove_file(&outside);
+        let status = git_ops::run_git(&dir, &["status", "--porcelain"]).unwrap();
+        assert!(status.trim().is_empty(), "{status}");
+        let tags = git_ops::run_git(&dir, &["tag", "--list"]).unwrap();
+        assert!(tags.contains("v0.0.2"));
     }
 
     #[test]
