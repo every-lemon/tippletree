@@ -154,6 +154,12 @@ pub struct RunArgs {
     pub model: Option<String>,
     #[arg(long, help = "Provider to use")]
     pub provider: Option<String>,
+    #[arg(
+        long = "fallback-model",
+        value_name = "MODEL",
+        help = "Model to try after the primary model fails or is rate limited (repeatable)"
+    )]
+    pub fallback_models: Vec<String>,
     #[arg(long, help = "Working directory for tools")]
     pub cwd: Option<PathBuf>,
     #[arg(long, help = "Maximum agent turns")]
@@ -5744,10 +5750,22 @@ fn gh_stdout(args: &[&str]) -> Result<String, String> {
 }
 
 async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output {
-    let config = match load_config() {
+    let mut config = match load_config() {
         Ok(config) => config,
         Err(output) => return output,
     };
+    for model in &args.fallback_models {
+        let model = model.trim();
+        if !model.is_empty()
+            && !config
+                .general
+                .fallback_models
+                .iter()
+                .any(|existing| existing == model)
+        {
+            config.general.fallback_models.push(model.to_string());
+        }
+    }
     let cwd = args
         .cwd
         .clone()

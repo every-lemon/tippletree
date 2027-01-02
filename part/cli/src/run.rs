@@ -1028,6 +1028,36 @@ mod tests {
     }
 
     #[test]
+    fn run_args_parse_repeated_fallback_models() {
+        use clap::Parser;
+        let cli = crate::Cli::try_parse_from([
+            "tipple",
+            "run",
+            "hello",
+            "--model",
+            "primary",
+            "--fallback-model",
+            "openai/gpt-5-mini",
+            "--fallback-model",
+            "anthropic/claude-haiku",
+        ])
+        .unwrap();
+        let Some(crate::Command::Run(RunArgs {
+            fallback_models, ..
+        })) = cli.command
+        else {
+            panic!("expected run command");
+        };
+        assert_eq!(
+            fallback_models,
+            vec![
+                "openai/gpt-5-mini".to_string(),
+                "anthropic/claude-haiku".to_string()
+            ]
+        );
+    }
+
+    #[test]
     fn run_args_parse_flags() {
         use clap::Parser;
         let cli = crate::Cli::try_parse_from([
