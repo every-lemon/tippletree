@@ -8,11 +8,21 @@ First release of TippleTree, a terminal coding agent.
   surveyed: a failing `tipple --help`, an empty command listing, or every
   command being skipped now exits 2 instead of `checked 0 commands, 0
   mismatches`, and a fixture test covers those paths in CI.
+- Tool-call audit records are written under a process-wide lock, so
+  concurrent agents sharing one audit log no longer read the same tail hash
+  and append two records claiming the same predecessor, which made
+  `tipple audit-log --verify` report a broken chain.
 `tipple policy explain "<command>"` shows which policy rule or shell allowlist
 entry matches a shell command line, or that it would ask; `--json` emits the
 same report as JSON.
 
+- `apply_patch` and `patch` reject a patch that touches the same file twice: two `---`/`+++` sections for one path now fail with `patch touches <path> more than once; split it into separate patches` instead of the second write silently discarding the first hunk.
 ### CLI and commands
+Hook stdout and stderr are now cleaned of terminal control sequences before
+they become a block reason, warning, or injected context, so a hook that
+prints ANSI colour codes, cursor moves, or OSC titles can no longer corrupt
+the TUI render or the CLI report.
+
 The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
 `documented_allowlist_guarantees_hold` test pins every documented guarantee.
@@ -963,4 +973,5 @@ legacy records.
 - `tipple serve --web` throttles `POST /api/login`: after five failed attempts inside a minute the endpoint answers `429` with `Retry-After` and stops comparing tokens for 30 seconds, and a successful login clears the failure count.
 - README command table now lists `tipple crash-report` and `tipple mock`, and a test checks every top-level command is named in the README.
 - Composer drafts are now preserved per session, so half-typed input returns when switching back to a session.
+- tipple multi --json emits one object with a top-level failed flag, the report path, and the per-repository outcomes under repos.
 - `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tippletree process.

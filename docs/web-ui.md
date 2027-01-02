@@ -118,7 +118,9 @@ callers without a browser. Tasks run FIFO with one concurrent worker: each
 creates a fresh session and sends its `prompt` through the app-server, updating
 the record from `queued` to `running` to `completed`, `failed`, or `canceled`.
 Prompts over 64 KiB are rejected with `413`, and up to 32 tasks may wait in the
-queue before `POST /tasks` returns `429`. An optional `cwd` must resolve to an
+queue before `POST /tasks` returns `429` with `{"code":"task_queue_full","maxQueued":32,...}`.
+A slot frees as soon as a waiting task starts, completes, fails, or is
+canceled. An optional `cwd` must resolve to an
 existing directory inside the server's working directory; paths outside the
 workspace are rejected with `400`. The same confinement applies to any `cwd`
 parameter sent through `POST /api/rpc` (for example `session/new`,

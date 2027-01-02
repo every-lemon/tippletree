@@ -356,7 +356,7 @@ impl SecretStore for KeychainStore {
     fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
         let output = match self.program {
             KeychainProgram::SecretTool => {
-                let label = format!("TippleTree API key ({account})");
+                let label = format!("Tipple API key ({account})");
                 self.run(
                     &[
                         "store", "--label", &label, "service", SERVICE, "account", account,
