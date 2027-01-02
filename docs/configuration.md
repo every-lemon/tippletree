@@ -124,7 +124,7 @@ validates the value before saving:
 | `issues.repo`, `issues.linear_team_id` | repository `owner/name` or Linear team id (`none` clears) |
 | `issues.github_token`, `issues.linear_api_key` | token/key (`none` clears; stored value is redacted in output) |
 | `issues.labels` | comma-separated default labels (`none` clears) |
-| `issues.triage` | table: `rules`, `assignees`, `duplicate_threshold`, `comment`, `limit` (see [docs/triage.md](triage.md)) |
+| `issues.triage.assignees`, `issues.triage.duplicate_threshold`, `issues.triage.comment`, `issues.triage.limit` | triage scalars: comma-separated assignees (`none` clears), 0–1 number, `true`/`false`, integer (`rules` is a table in `config.toml`; see [docs/triage.md](triage.md)) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
