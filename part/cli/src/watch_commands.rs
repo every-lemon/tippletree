@@ -155,7 +155,11 @@ fn failure_excerpt(output: &str) -> String {
 fn run_fix_command(cwd: &Path, fix: &str, timeout_secs: u64) -> Result<String, String> {
     let outcome = run_shell(cwd, fix, timeout_secs);
     if outcome.success {
-        return Ok(format!("fix command `{fix}` succeeded"));
+        let output = failure_excerpt(&outcome.output);
+        if output.trim().is_empty() {
+            return Ok(format!("fix command `{fix}` succeeded"));
+        }
+        return Ok(format!("fix command `{fix}` succeeded\n{output}"));
     }
     let detail = outcome
         .output

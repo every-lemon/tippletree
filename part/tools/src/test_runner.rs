@@ -534,7 +534,7 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
             });
             continue;
         }
-        if trimmed.contains('=') && contains_summary(trimmed) {
+        if looks_like_summary_line(trimmed) && contains_summary(trimmed) {
             let mut counts_here = false;
             for captures in count_re.captures_iter(trimmed) {
                 let count = captures
@@ -571,6 +571,10 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
         ignored: Some(ignored),
         failures,
     }
+}
+
+fn looks_like_summary_line(line: &str) -> bool {
+    line.starts_with('=') || line.starts_with(|ch: char| ch.is_ascii_digit())
 }
 
 fn contains_summary(line: &str) -> bool {
@@ -896,6 +900,28 @@ mod tests {
             Some("tests/test_math.py")
         );
         assert!(parsed.failures[0].message.contains("assert 1 == 2"));
+    }
+
+    #[test]
+    fn parses_quiet_pytest_summary_without_equals_rules() {
+        let output = "....F                                         [100%]
+=================================== FAILURES ===================================
+FAILED tests/test_math.py::test_add - AssertionError: assert 1 == 2
+1 failed, 4 passed, 1 skipped in 0.12s
+";
+        let parsed = parse_pytest(output);
+        assert_eq!(parsed.passed, Some(4));
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.ignored, Some(1));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "test_add");
+
+        let green = parse_pytest(
+            ".....                                        [100%]\n5 passed in 0.31s\n",
+        );
+        assert_eq!(green.passed, Some(5));
+        assert_eq!(green.failed, 0);
+        assert!(green.failures.is_empty());
     }
 
     #[test]

@@ -114,7 +114,7 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     let project = root.join("project");
     fs::write(
         project.join("main.rs"),
-        "fn main() {\n    todo!();\n    std::todo!();\n}\n",
+        "fn main() {\n    todo!();\n    std::todo!();\n    let _ = vec![todo!(); 2];\n}\n",
     )
     .unwrap();
     let output = run_tipple(
@@ -133,7 +133,7 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(
         fs::read_to_string(project.join("main.rs")).unwrap(),
-        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n}\n"
+        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n    let _ = vec![unimplemented!(); 2];\n}\n"
     );
 
     let root = temp_root("methods");
