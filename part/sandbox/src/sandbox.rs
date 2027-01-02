@@ -568,10 +568,12 @@ impl Sandbox {
         } else {
             trimmed.to_string()
         };
-        if !expanded.starts_with('/') {
-            return None;
-        }
-        let normalized = normalize_lexical(Path::new(&expanded));
+        let candidate = if expanded.starts_with('/') {
+            PathBuf::from(&expanded)
+        } else {
+            self.workspace_root.join(&expanded)
+        };
+        let normalized = normalize_lexical(&candidate);
         if normalized.starts_with(&self.workspace_root) {
             None
         } else {
@@ -1367,6 +1369,9 @@ mod tests {
             "rm -rf /usr/local/bin",
             "tee /var/log/app.log",
             "echo hi > ~/.bashrc",
+            "echo hi > ../outside.txt",
+            "echo hi > sub/../../outside.txt",
+            "cp file ../escaped.txt",
             "dd if=/dev/zero of=/dev/sda",
         ] {
             assert_eq!(

@@ -5,6 +5,12 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI and commands
+Shell allowlist mode now asks for commands that use variable expansion
+(`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
+the entries matched, and it looks through `busybox` applet prefixes.
+`tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
+sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
+`[REDACTED]`, matching what the bundle's own README promises.
 
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output, streaming text, tool activity, and per-run token usage.
 - Interactive `tipple` TUI, `tipple chat`/`tipple -i` REPL, and `tipple models`, `tipple auth`, `tipple config`, `tipple doctor`, `tipple update`, `tipple completions`, `tipple themes`, and `tipple keys` commands.

@@ -128,6 +128,9 @@ impl ShellAllowlist {
         if tokens.is_empty() {
             return None;
         }
+        if tokens.iter().any(|token| has_parent_component(token)) {
+            return None;
+        }
         let joined = tokens.join(" ");
         for entry in &self.entries {
             if contains_glob(entry) {
@@ -193,7 +196,7 @@ fn unwrap_wrapper(tokens: &[String]) -> Wrapper {
     }
     if !matches!(
         program,
-        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "time" | "command" | "exec"
+        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "time" | "command" | "exec" | "busybox"
     ) {
         return Wrapper::NotWrapper;
     }
@@ -287,6 +290,9 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                 if character == '`' || (character == '$' && chars.peek() == Some(&'(')) {
                     return Err("command substitution requires approval".to_string());
                 }
+                if character == '$' {
+                    return Err("variable expansion requires approval".to_string());
+                }
                 current.push(character);
                 continue;
             }
@@ -302,8 +308,11 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                 current.push(character);
             }
             '`' => return Err("backtick command substitution requires approval".to_string()),
-            '$' if chars.peek() == Some(&'(') => {
-                return Err("command substitution requires approval".to_string())
+            '$' => {
+                if chars.peek() == Some(&'(') {
+                    return Err("command substitution requires approval".to_string());
+                }
+                return Err("variable expansion requires approval".to_string());
             }
             '(' | ')' => return Err("subshell syntax requires approval".to_string()),
             '>' | '<' => {
@@ -424,6 +433,12 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
     Ok(segments)
 }
 
+fn has_parent_component(token: &str) -> bool {
+    token
+        .split(['/', '\\'])
+        .any(|component| component.trim() == "..")
+}
+
 fn tokenize(segment: &str) -> Option<Vec<String>> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -498,6 +513,33 @@ mod tests {
 
     fn decision(allowlist: &ShellAllowlist, command: &str) -> Option<PolicyDecision> {
         allowlist.evaluate(command).decision
+    }
+
+    #[test]
+    fn prefix_entries_ask_when_an_argument_traverses_parents() {
+        let list = allowlist(&["cat logs", "cargo *"]);
+        assert_eq!(
+            decision(&list, "cat logs/../../etc/passwd"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cat logs/../secrets"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "cat .. "), Some(PolicyDecision::Ask));
+        assert_eq!(
+            decision(&list, "cargo test ../other"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "cat logs"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "cat logs extra"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo build a..b"),
+            Some(PolicyDecision::Allow)
+        );
     }
 
     #[test]
@@ -683,6 +725,35 @@ mod tests {
             Some(PolicyDecision::Allow)
         );
         assert_eq!(decision(&scoped, "env rm -rf /"), Some(PolicyDecision::Ask));
+    }
+
+    #[test]
+    fn variable_expansion_and_busybox_ask() {
+        let list = allowlist(&["cargo test", "echo", "busybox", "cat logs"]);
+        for command in [
+            "cargo test $HOME",
+            "cargo test ${HOME}",
+            "cargo test --target $TARGET",
+            "echo $PATH",
+            "echo \"$PATH\"",
+            "cat logs/$FILE",
+            "busybox rm -rf /",
+            "busybox sh -c 'rm -rf /'",
+        ] {
+            assert_eq!(
+                decision(&list, command),
+                Some(PolicyDecision::Ask),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            decision(&list, "echo 'literal $PATH'"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test --all"),
+            Some(PolicyDecision::Allow)
+        );
     }
 
     #[test]

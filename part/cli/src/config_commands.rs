@@ -859,6 +859,9 @@ pub fn redacted_config(config: &Config) -> Config {
     if redacted.issues.linear_api_key.is_some() {
         redacted.issues.linear_api_key = Some("<redacted>".to_string());
     }
+    if redacted.sync_server.token.is_some() {
+        redacted.sync_server.token = Some("<redacted>".to_string());
+    }
     for database in redacted.databases.values_mut() {
         database.url = tipple_tools::db::redact_url(&database.url);
     }
@@ -2561,6 +2564,7 @@ mod tests {
             },
         );
         config.tools.web_search.api_key = Some("search-secret".to_string());
+        config.sync_server.token = Some("hub-token-secret".to_string());
         config.mcp.servers.insert(
             "docs".to_string(),
             McpServerConfig {
@@ -2587,6 +2591,7 @@ mod tests {
         for secret in [
             "sk-super-secret",
             "search-secret",
+            "hub-token-secret",
             "bearer-secret",
             "header-secret",
             "env-secret",
@@ -2601,6 +2606,7 @@ mod tests {
                 .and_then(|p| p.api_key.as_deref()),
             Some("<redacted>")
         );
+        assert_eq!(parsed.sync_server.token.as_deref(), Some("<redacted>"));
     }
 
     #[test]
