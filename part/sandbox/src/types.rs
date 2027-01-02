@@ -140,6 +140,7 @@ impl WebPolicy {
             host_port.split(':').next().unwrap_or("")
         };
         let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = canonical_web_host(&host);
         if host.is_empty() {
             return Err(crate::error::SandboxError::Network(
                 "missing host".to_string(),
@@ -164,6 +165,71 @@ impl WebPolicy {
         }
         Ok(())
     }
+}
+
+fn canonical_web_host(host: &str) -> String {
+    match parse_web_ipv4(host) {
+        Some(ipv4) => ipv4.to_string(),
+        None => host.to_string(),
+    }
+}
+
+fn parse_web_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last().is_some_and(|part| part.is_empty()) {
+        if parts.len() == 1 {
+            return None;
+        }
+        parts.pop();
+    }
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut numbers = Vec::with_capacity(parts.len());
+    for part in &parts {
+        numbers.push(parse_web_ipv4_part(part)?);
+    }
+    let count = numbers.len();
+    let last = numbers.pop()?;
+    if last >= 256u64.pow(5 - count as u32) {
+        return None;
+    }
+    let mut combined = last;
+    for (index, number) in numbers.iter().enumerate() {
+        if *number > 255 {
+            return None;
+        }
+        combined += number * 256u64.pow(3 - index as u32);
+    }
+    u32::try_from(combined).ok().map(std::net::Ipv4Addr::from)
+}
+
+fn parse_web_ipv4_part(part: &str) -> Option<u64> {
+    if part.is_empty() {
+        return None;
+    }
+    if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        if hex.is_empty() {
+            return Some(0);
+        }
+        if !hex.chars().all(|character| character.is_ascii_hexdigit()) {
+            return None;
+        }
+        return u64::from_str_radix(hex, 16).ok();
+    }
+    if part.len() > 1 && part.starts_with('0') {
+        if !part
+            .chars()
+            .all(|character| ('0'..='7').contains(&character))
+        {
+            return None;
+        }
+        return u64::from_str_radix(part, 8).ok();
+    }
+    if !part.chars().all(|character| character.is_ascii_digit()) {
+        return None;
+    }
+    part.parse::<u64>().ok()
 }
 
 fn is_private_ipv4(ipv4: std::net::Ipv4Addr) -> bool {
@@ -301,6 +367,42 @@ mod tests {
         assert!(permissive.check_url("http://localhost").is_ok());
         assert!(permissive.check_url("http://127.0.0.1").is_ok());
         assert!(permissive.check_url("http://192.168.1.10").is_ok());
+    }
+
+    #[test]
+    fn web_policy_blocks_non_dotted_ipv4_host_forms() {
+        let policy = WebPolicy::new();
+        for url in [
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://0x7f.0.0.1/",
+            "http://0177.0.0.1/",
+            "http://127.1/",
+            "http://127.0.1/",
+            "http://0/",
+            "http://2852039166/latest/meta-data/",
+            "http://0xa9fea9fe/",
+            "http://3232235521/",
+        ] {
+            assert!(
+                matches!(policy.check_url(url), Err(SandboxError::Network(_))),
+                "{url}"
+            );
+        }
+        let denied = WebPolicy::new().deny_host("127.0.0.1");
+        assert!(matches!(
+            denied.check_url("http://2130706433/"),
+            Err(SandboxError::Network(_))
+        ));
+        let permissive = WebPolicy::new().allow_private(true);
+        assert!(permissive.check_url("http://2130706433/").is_ok());
+        assert!(WebPolicy::new().check_url("http://93.184.216.34/").is_ok());
+        assert!(WebPolicy::new().check_url("http://0xdead.beef/").is_ok());
+        assert_eq!(canonical_web_host("2130706433"), "127.0.0.1");
+        assert_eq!(canonical_web_host("0x7f.1"), "127.0.0.1");
+        assert_eq!(canonical_web_host("0177.0.0.1"), "127.0.0.1");
+        assert_eq!(canonical_web_host("example.com"), "example.com");
+        assert_eq!(canonical_web_host("1.2.3.4.5"), "1.2.3.4.5");
     }
 
     #[test]
