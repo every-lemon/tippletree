@@ -539,25 +539,46 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
     let mut ignored = 0usize;
     for line in output.lines() {
         let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("ERROR collecting ") {
+            let path = rest.trim();
+            if !path.is_empty() && failures.iter().all(|item| item.name != path) {
+                failures.push(TestFailure {
+                    name: path.to_string(),
+                    file: Some(path.to_string()),
+                    line: None,
+                    message: "collection error".to_string(),
+                });
+            }
+            continue;
+        }
         if let Some(captures) = failure_re.captures(trimmed) {
             let node = captures.get(2).map(|value| value.as_str()).unwrap_or("");
+            if node == "collecting" {
+                continue;
+            }
             let (file, rest) = match node.split_once("::") {
                 Some((file, rest)) => (Some(file.to_string()), rest.to_string()),
+                None if node.contains('/') || node.ends_with(".py") => {
+                    (Some(node.to_string()), node.to_string())
+                }
                 None => (None, node.to_string()),
             };
-            failures.push(TestFailure {
-                name: if rest.is_empty() {
-                    node.to_string()
-                } else {
-                    rest
-                },
-                file,
-                line: None,
-                message: captures
-                    .get(3)
-                    .map(|value| clip(value.as_str().trim(), 600))
-                    .unwrap_or_else(|| "test failed".to_string()),
-            });
+            let name = if rest.is_empty() {
+                node.to_string()
+            } else {
+                rest
+            };
+            if failures.iter().all(|item| item.name != name) {
+                failures.push(TestFailure {
+                    name,
+                    file,
+                    line: None,
+                    message: captures
+                        .get(3)
+                        .map(|value| clip(value.as_str().trim(), 600))
+                        .unwrap_or_else(|| "test failed".to_string()),
+                });
+            }
             continue;
         }
         if looks_like_summary_line(trimmed) && contains_summary(trimmed) {
@@ -601,7 +622,7 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
     }
     ParsedTests {
         passed: Some(passed.unwrap_or(0)),
-        failed,
+        failed: failed.max(failures.len()),
         ignored: Some(ignored),
         failures,
     }
@@ -1410,6 +1431,30 @@ mod tests {
         assert_eq!(skipped.ignored, Some(1));
         assert_eq!(skipped.failed, 1);
         assert!(parse_node_tap("random output\nnot ok 1 - nope\n").is_none());
+    }
+
+    #[test]
+    fn reports_named_pytest_collection_errors() {
+        let output = "==================================== ERRORS ====================================\n________________ ERROR collecting tests/test_x.py ________________\nImportError while importing test module '/work/tests/test_x.py'.\n=========================== short test summary info ============================\nERROR tests/test_x.py - ImportError: cannot import name 'app'\nERROR collecting tests/test_x.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.12s ===============================\n";
+        let parsed = parse_pytest(output);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "tests/test_x.py");
+        assert_eq!(parsed.failures[0].file.as_deref(), Some("tests/test_x.py"));
+        assert!(parsed.failures[0].message.contains("cannot import name"));
+
+        let without_summary = "ERROR collecting tests/test_y.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n";
+        let parsed = parse_pytest(without_summary);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "tests/test_y.py");
+        assert_eq!(parsed.failures[0].message, "collection error");
+
+        let green = "....                                        [100%]\n4 passed in 0.21s\n";
+        let parsed = parse_pytest(green);
+        assert_eq!(parsed.failed, 0);
+        assert_eq!(parsed.passed, Some(4));
+        assert!(parsed.failures.is_empty());
     }
 
     #[test]
