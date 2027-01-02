@@ -624,7 +624,7 @@ fn pytest_collection_failure(output: &str) -> Option<TestFailure> {
                 }
                 break;
             }
-            if following.starts_with("ImportError") || following.starts_with("ERROR") {
+            if following.starts_with("ImportError") {
                 break;
             }
         }
