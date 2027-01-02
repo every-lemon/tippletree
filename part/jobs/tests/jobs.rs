@@ -118,6 +118,22 @@ fn unknown_and_invalid_ids_report_clean_errors() {
 }
 
 #[test]
+fn tail_rejects_ids_that_escape_the_jobs_directory() {
+    let root = temp_root("escape");
+    let registry = JobRegistry::new(root.join("jobs"));
+    std::fs::write(root.join("victim.log"), "top secret\n").unwrap();
+    assert_eq!(
+        registry.tail("../victim", 1024).unwrap_err(),
+        JobError::InvalidId("../victim".to_string())
+    );
+    assert_eq!(
+        registry.tail_after("../victim", 0, 1024).unwrap_err(),
+        JobError::InvalidId("../victim".to_string())
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn clear_finished_keeps_running_jobs() {
     let root = temp_root("clear");
     let registry = JobRegistry::new(&root);
