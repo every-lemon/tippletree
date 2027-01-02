@@ -59,6 +59,8 @@ jobs:
         run: bash scripts/test-exit-codes.sh
       - name: Package version fixture test
         run: bash scripts/test-package-version.sh
+      - name: Package manager entries fixture test
+        run: bash scripts/test-package-managers.sh
       - name: Compatibility matrix check
         run: python3 scripts/test-compatibility.py
       - name: Install docs asset check
