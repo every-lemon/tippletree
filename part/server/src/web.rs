@@ -1644,6 +1644,13 @@ fn event_session_id(record: &EventRecord) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+fn task_is_terminal(task: &TaskRecord) -> bool {
+    matches!(
+        task.status,
+        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Canceled
+    )
+}
+
 async fn stream_task_sse(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     bridge: &Bridge,
@@ -1657,9 +1664,10 @@ async fn stream_task_sse(
         .await?;
     writer.flush().await?;
     let mut rx = bridge.numbered_events.subscribe();
-    let mut last_sent = last_event_id.unwrap_or(0);
+    let last_event_id = last_event_id.unwrap_or(0);
+    let mut last_sent = last_event_id;
     let session_id = bridge.task(task_id).and_then(|task| task.session_id);
-    if let (Some(last_event_id), Some(session_id)) = (last_event_id, session_id) {
+    if let Some(session_id) = session_id {
         let replay: Vec<EventRecord> = bridge
             .event_history
             .lock()
@@ -1677,8 +1685,16 @@ async fn stream_task_sse(
             last_sent = record.id;
         }
     }
+    if bridge
+        .task(task_id)
+        .is_none_or(|task| task_is_terminal(&task))
+    {
+        return Ok(());
+    }
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
     ping.tick().await;
+    let mut status_check = tokio::time::interval(std::time::Duration::from_millis(100));
+    status_check.tick().await;
     loop {
         tokio::select! {
             event = rx.recv() => {
@@ -1687,7 +1703,10 @@ async fn stream_task_sse(
                         if record.id <= last_sent {
                             continue;
                         }
-                        let Some(session_id) = bridge.task(task_id).and_then(|task| task.session_id) else {
+                        let Some(task) = bridge.task(task_id) else {
+                            break;
+                        };
+                        let Some(session_id) = task.session_id else {
                             continue;
                         };
                         if event_session_id(&record) != Some(session_id.as_str()) {
@@ -1697,6 +1716,9 @@ async fn stream_task_sse(
                             break;
                         }
                         last_sent = record.id;
+                        if task_is_terminal(&task) {
+                            break;
+                        }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -1707,6 +1729,11 @@ async fn stream_task_sse(
                     break;
                 }
                 if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+            _ = status_check.tick() => {
+                if bridge.task(task_id).is_none_or(|task| task_is_terminal(&task)) {
                     break;
                 }
             }
@@ -3024,6 +3051,70 @@ mod tests {
         );
         assert_eq!(store.next_id, 7);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn completed_task_sse_replays_full_history_and_closes() {
+        let (handle, dir) = start_test_server().await;
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"hello replay"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let created: Value = serde_json::from_str(&body).unwrap();
+        let task_id = created["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &task_id, "completed").await;
+
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /tasks/{task_id}/events HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer test-token\r\n\r\n",
+                    handle.addr
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await.unwrap();
+        assert!(status_line.contains("200"), "{status_line}");
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let ready = read_sse_until(&mut reader, |value| value.get("ok").is_some()).await;
+        assert_eq!(ready.len(), 1);
+        let events = read_sse_until(&mut reader, |value| {
+            value.get("method").and_then(Value::as_str) == Some("turn/complete")
+        })
+        .await;
+        assert!(events.iter().any(|event| {
+            event.get("method").and_then(Value::as_str) == Some("message/delta")
+                && event["params"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("web hello")
+        }));
+        let mut trailing = String::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            reader.read_line(&mut trailing),
+        )
+        .await
+        .expect("task SSE did not close after terminal event")
+        .unwrap();
+        assert_eq!(read, 0, "unexpected trailing SSE data: {trailing}");
+        handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
