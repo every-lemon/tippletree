@@ -307,6 +307,11 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<Planned
         }
         (Some(old_path), None) => {
             let resolved = ctx.check_path(old_path, PathMode::Write)?;
+            if is_symlink_at(ctx, old_path) {
+                return Err(ToolError::InvalidArgs(format!(
+                    "refusing to delete symlink: {old_path}"
+                )));
+            }
             let original = tipple_sandbox::read_to_string_no_follow(&resolved).map_err(|err| {
                 if err.kind() == std::io::ErrorKind::NotFound {
                     ToolError::NotFound(format!("file not found: {old_path}"))
@@ -359,6 +364,20 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<Planned
             "patch file section has no paths".to_string(),
         )),
     }
+}
+
+fn is_symlink_at(ctx: &ToolContext, raw: &str) -> bool {
+    let path = Path::new(raw);
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(sandbox) = &ctx.sandbox {
+        sandbox.workspace_root().join(path)
+    } else {
+        ctx.cwd.join(path)
+    };
+    fs::symlink_metadata(candidate)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 fn create_parent_directory(parent: Option<&Path>) -> Result<(), ToolError> {
@@ -583,6 +602,28 @@ mod tests {
         let output = tool.execute(json!({"patch": delete}), &ctx).await.unwrap();
         assert!(output.content.contains("deleted new.txt"));
         assert!(!dir.join("new.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refuses_to_delete_a_symlink() {
+        let dir = temp_dir("symlink-delete");
+        let target = dir.join("real.txt");
+        fs::write(&target, "keep\n").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("link.txt")).unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch = "--- a/link.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-keep\n";
+        let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("refusing to delete symlink"),
+            "{}",
+            output.content
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
+        assert!(dir.join("link.txt").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
