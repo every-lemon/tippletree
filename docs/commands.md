@@ -59,6 +59,8 @@ see [docs/migrate.md](migrate.md).
 tipple migrate
 tipple migrate --apply
 tipple migrate --global --apply
+```
+
 ## `tipple conventions`
 
 Scan the repository for build, test, lint, format, and commit conventions and
@@ -1140,6 +1142,8 @@ tipple explain
 tipple explain --json
 tipple explain ./path/to/repo
 tipple explain --ask "how do I run the tests and where is the CLI wired?"
+```
+
 ## `tipple testgen`
 
 Write tests for the least-covered code. The command runs the project coverage
@@ -1693,6 +1697,8 @@ per-model and per-provider shares over a rolling window.
 ```sh
 tipple stats
 tipple stats --days 14 --json
+```
+
 ## `tipple worklog`
 
 Track time per session and task; entries are stored under the state
