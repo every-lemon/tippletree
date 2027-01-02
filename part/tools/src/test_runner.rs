@@ -557,7 +557,7 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
             });
             continue;
         }
-        if trimmed.contains('=') && contains_summary(trimmed) {
+        if looks_like_summary_line(trimmed) && contains_summary(trimmed) {
             let mut counts_here = false;
             for captures in count_re.captures_iter(trimmed) {
                 let count = captures
@@ -586,7 +586,15 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
         }
     }
     if passed.is_none() && failures.is_empty() && failed == 0 {
-        return ParsedTests::default();
+        return match pytest_collection_failure(output) {
+            Some(failure) => ParsedTests {
+                passed: Some(0),
+                failed: 1,
+                ignored: Some(0),
+                failures: vec![failure],
+            },
+            None => ParsedTests::default(),
+        };
     }
     ParsedTests {
         passed: Some(passed.unwrap_or(0)),
@@ -594,6 +602,44 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
         ignored: Some(ignored),
         failures,
     }
+}
+
+fn pytest_collection_failure(output: &str) -> Option<TestFailure> {
+    let mut lines = output.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        let header = line.starts_with("ImportError while loading conftest")
+            || line.starts_with("ImportError while importing test module")
+            || line.starts_with("ERROR collecting ")
+            || line.starts_with("ERROR: ");
+        if !header {
+            continue;
+        }
+        let mut message = line.to_string();
+        for following in lines.by_ref() {
+            if following.starts_with("E ") || following.starts_with("E   ") {
+                let detail = following.trim_start_matches('E').trim();
+                if !detail.is_empty() {
+                    message.push_str(": ");
+                    message.push_str(detail);
+                }
+                break;
+            }
+            if following.starts_with("ImportError") || following.starts_with("ERROR") {
+                break;
+            }
+        }
+        return Some(TestFailure {
+            name: "collection error".to_string(),
+            file: None,
+            line: None,
+            message: clip(&message, 600),
+        });
+    }
+    None
+}
+
+fn looks_like_summary_line(line: &str) -> bool {
+    line.starts_with('=') || line.starts_with(|ch: char| ch.is_ascii_digit())
 }
 
 fn contains_summary(line: &str) -> bool {
@@ -995,6 +1041,49 @@ mod tests {
             Some("tests/test_math.py")
         );
         assert!(parsed.failures[0].message.contains("assert 1 == 2"));
+    }
+
+    #[test]
+    fn parses_quiet_pytest_summary_without_equals_rules() {
+        let output = "....F                                         [100%]\n=================================== FAILURES ===================================\nFAILED tests/test_math.py::test_add - AssertionError: assert 1 == 2\n1 failed, 4 passed, 1 skipped in 0.12s\n";
+        let parsed = parse_pytest(output);
+        assert_eq!(parsed.passed, Some(4));
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.ignored, Some(1));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "test_add");
+
+        let green = parse_pytest(
+            ".....                                        [100%]\n5 passed in 0.31s\n",
+        );
+        assert_eq!(green.passed, Some(5));
+        assert_eq!(green.failed, 0);
+        assert!(green.failures.is_empty());
+    }
+
+    #[test]
+    fn parses_pytest_collection_errors_without_a_summary() {
+        let conftest = "ImportError while loading conftest '/work/tests/conftest.py'.\ntests/conftest.py:2: in <module>\n    import nope\nE   ModuleNotFoundError: No module named 'nope'\n";
+        let parsed = parse_pytest(conftest);
+        assert_eq!(parsed.failed, 1);
+        assert_eq!(parsed.passed, Some(0));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].name, "collection error");
+        assert!(parsed.failures[0].message.contains("conftest.py"));
+        assert!(parsed.failures[0]
+            .message
+            .contains("ModuleNotFoundError: No module named 'nope'"));
+
+        let import_error = "ImportError while importing test module '/work/tests/test_app.py'.\nERROR: found no collectors\nE   ImportError: cannot import name 'app'\n";
+        let parsed = parse_pytest(import_error);
+        assert_eq!(parsed.failed, 1);
+        assert!(parsed.failures[0].message.contains("cannot import name"));
+
+        let green = "5 passed in 0.31s\n";
+        let parsed = parse_pytest(green);
+        assert_eq!(parsed.failed, 0);
+        assert_eq!(parsed.passed, Some(5));
+        assert!(parsed.failures.is_empty());
     }
 
     #[test]
