@@ -333,7 +333,8 @@ tipple --log-level debug doctor
 If `tipple` panics, a report with the message, location, version, platform, a
 backtrace, and the recent log tail is written to
 `<state dir>/logs/crash-<timestamp>.log` and the path is printed. The report
-is redacted before writing: known provider keys and `Bearer` tokens, token
+is redacted before writing: known provider keys, values of environment
+variables with a KEY/TOKEN/SECRET/PASSWORD/AUTH-style name, and `Bearer` tokens, token
 shapes (`ghp_`, `sk-`, `AKIA`, `xoxb-`), `NAME=value` environment assignments,
 and absolute paths outside the workspace are replaced with `[REDACTED]` or
 `[path]`.
