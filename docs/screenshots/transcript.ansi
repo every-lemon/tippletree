@@ -1,4 +1,4 @@
-[0m[1;38;2;31;122;76m ✻ TippleTree [0m[38;2;62;143;108m│ [0m[1;38;2;234;244;238;48;2;31;122;76m●1 Add an asciinema v2 export to `… [0m  [0m[38;2;62;143;108m [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar [0m
+[0m[1;38;2;31;122;76m ✻ Tipple [0m[38;2;62;143;108m│ [0m[1;38;2;234;244;238;48;2;31;122;76m●1 Add an asciinema v2 export to `… [0m  [0m[38;2;62;143;108m [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar [0m
 [0m[1;38;2;111;207;151m› [0mAdd an asciinema v2 export to [0m[38;2;158;216;184;48;2;16;44;36mtipple sessions export[0m, and document the flag.[0m
 [0m[3;38;2;62;143;108mthinking:[0m
 [0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mThe exporter already walks the transcript; the cast writer needs a header line and one event per[0m
@@ -25,6 +25,6 @@
 
 
 
-[0m[38;2;234;244;238m› [0m[38;2;62;143;108mAsk Tippletree to do anything[0m
+[0m[38;2;234;244;238m› [0m[38;2;62;143;108mAsk Tipple to do anything[0m
 [0m[38;2;62;143;108m  ? for shortcuts[0m                                                                 [0m[38;2;62;143;108m92% context left  [0m
 [0m[1;38;2;234;244;238m ○ idle [0m[38;2;234;244;238manthropic/claude-sonnet [0m[1;38;2;234;244;238mgeneral [0m[38;2;62;143;108mauto s:new tippletree [0m[38;2;234;244;238mmain ±2 [0m[38;2;234;244;238;48;2;13;31;26m     [0m[38;2;62;143;108m15.2k/200.0k ctx $0.0186 [0m

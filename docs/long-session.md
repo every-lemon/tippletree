@@ -1,6 +1,6 @@
 # Long Session mode
 
-Long Session mode is a bounded autonomous run: TippleTree keeps ticking on a
+Long Session mode is a bounded autonomous run: Tipple keeps ticking on a
 goal until it is met, the time window closes, no progress is made, errors
 repeat, or a budget cap is reached. Each tick runs an agent turn, persists a
 JSONL log entry, and emits a progress update.
@@ -48,7 +48,7 @@ Long session files live under `$XDG_STATE_HOME/tippletree/long/`:
 - `<id>.log.jsonl` — tick, check-in, waiting, and finish entries
 - `<id>-report.md` — final markdown report
 
-The session itself is a normal TippleTree session, so `tipple sessions long
+The session itself is a normal Tipple session, so `tipple sessions long
 <id>` reloads its history and continues after an interruption. A completed
 long session can be resumed too; the state is updated in place.
 

@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-TippleTree vendors the following upstream projects under `source/` for
+Tipple vendors the following upstream projects under `source/` for
 read-only reference. Each tree retains its own license file(s) and copyright
 notices as published upstream.
 

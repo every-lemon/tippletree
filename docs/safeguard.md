@@ -1,4 +1,4 @@
-# TippleTree Safeguard
+# Tipple Safeguard
 
 Safeguard is a built-in safety layer that prevents the agent from doing
 offensive security work: hacking or attacking systems, password and hash

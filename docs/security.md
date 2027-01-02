@@ -1,6 +1,6 @@
 # Security
 
-TippleTree treats the model and every tool it can call as untrusted input. The
+Tipple treats the model and every tool it can call as untrusted input. The
 harness constrains what an adversarial model can do without relying on the
 model behaving well.
 
@@ -27,7 +27,7 @@ model behaving well.
 - **Filesystem confinement.** `read`, `write`, `edit`, `glob`, and `grep`
   resolve paths (including existing symlink ancestors) and reject anything
   outside the workspace unless explicitly listed with `allow_path`. Writes to
-  `~/.ssh`, `~/.git-credentials`, `~/.netrc`, and the TippleTree config file
+  `~/.ssh`, `~/.git-credentials`, `~/.netrc`, and the Tipple config file
   are blocked.
 - **Shell confinement.** The shell tool pins its working directory, clears the
   environment and re-adds only variables that do not look like secrets
@@ -77,7 +77,7 @@ See [safe-mode.md](safe-mode.md).
 
 - The shell tool is policy-configured, not kernel-jailed: once a shell command
   is allowed it runs as the user and can read files the user can read. Use
-  `deny` rules, tight allow patterns, or run TippleTree under an OS sandbox
+  `deny` rules, tight allow patterns, or run Tipple under an OS sandbox
   (Landlock/seccomp/container) for stronger isolation.
 - The dangerous-command blocklist is a heuristic; obfuscated commands (encoded
   payloads, unusual interpreters) can evade it. It is a backstop, not a
