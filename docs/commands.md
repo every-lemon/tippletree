@@ -1775,7 +1775,7 @@ the pull requests linked to one another.
 | --- | --- |
 | `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
-| `--json` | emit per-repository outcomes (`repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error`) |
+| `--json` | emit one object: `failed` (true when any repository run or pull request failed), `report`, and `repos` with `repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error` |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
 | `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
 
@@ -1803,8 +1803,8 @@ manifest branch, base branch, the short commit each repository ended on,
 the run state, the pull request URL, and any error. The same table is written
 to the state dir at multi/multi-report.md (usually
 ~/.local/state/tippletree/multi/multi-report.md), and the printed output ends
-with a report: line naming that file; --json keeps the per-repository array
-with the same fields.
+with a report: line naming that file; --json emits the same per-repository fields
+under repos together with a top-level failed flag and the report path.
 
 ### Workspace manifest
 
