@@ -183,7 +183,10 @@ mod tests {
         let first = output.content.lines().next().unwrap();
         assert!(first.chars().count() < 2100);
         let preview = output.display.preview.clone().unwrap_or_default();
-        assert!(preview.chars().count() <= 201);
+        for line in preview.lines() {
+            assert!(line.chars().count() <= 201);
+        }
+        assert!(preview.lines().next().unwrap().ends_with('…'));
         let _ = fs::remove_dir_all(&dir);
     }
 
