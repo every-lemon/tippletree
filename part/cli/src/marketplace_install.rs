@@ -96,12 +96,19 @@ pub fn verify_artifact(bytes: &[u8], expected_sha256: &str, label: &str) -> Resu
     Ok(actual)
 }
 
-fn safe_archive_path(path: &Path) -> bool {
-    if path.as_os_str().is_empty() {
-        return false;
+fn clean_archive_path(path: &Path) -> Option<PathBuf> {
+    let mut cleaned = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => cleaned.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
     }
-    path.components()
-        .all(|component| matches!(component, Component::Normal(_)))
+    if cleaned.as_os_str().is_empty() {
+        return None;
+    }
+    Some(cleaned)
 }
 
 const MAX_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
@@ -120,16 +127,16 @@ pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), St
     let mut total: u64 = 0;
     for entry in entries {
         let mut entry = entry.map_err(|err| format!("cannot read marketplace archive: {err}"))?;
-        let path = entry
+        let raw_path = entry
             .path()
             .map_err(|err| format!("cannot read marketplace archive path: {err}"))?
             .to_path_buf();
-        if !safe_archive_path(&path) {
+        let Some(path) = clean_archive_path(&raw_path) else {
             return Err(format!(
                 "marketplace archive contains an unsafe path `{}`",
-                path.display()
+                raw_path.display()
             ));
-        }
+        };
         let target = dest.join(&path);
         let entry_type = entry.header().entry_type();
         if entry_type.is_dir() {
@@ -645,13 +652,47 @@ mod tests {
     }
 
     #[test]
+    fn unpack_archive_accepts_dot_slash_entry_paths() {
+        let root = temp_root("dotslash");
+        let dest = root.join("out");
+        let manifest = manifest_text("dotted", "1.0.0");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        {
+            let name = b"./dotted/.tipple-plugin.toml";
+            let gnu = header.as_gnu_mut().unwrap();
+            gnu.name[..name.len()].copy_from_slice(name);
+        }
+        header.set_size(manifest.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append(&header, manifest.as_bytes()).unwrap();
+        let archive = builder.into_inner().unwrap();
+
+        unpack_archive(&archive, &dest, false).unwrap();
+        assert_eq!(
+            fs::read_to_string(dest.join("dotted").join(MANIFEST_FILE)).unwrap(),
+            manifest
+        );
+        assert_eq!(locate_plugin_root(&dest).unwrap(), dest.join("dotted"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn rejects_unsafe_archive_paths_and_finds_the_plugin_root() {
-        assert!(safe_archive_path(Path::new(
-            "rust-review/.tipple-plugin.toml"
-        )));
-        assert!(!safe_archive_path(Path::new("../escape.txt")));
-        assert!(!safe_archive_path(Path::new("/etc/passwd")));
-        assert!(!safe_archive_path(Path::new("")));
+        assert_eq!(
+            clean_archive_path(Path::new("rust-review/.tipple-plugin.toml")),
+            Some(PathBuf::from("rust-review/.tipple-plugin.toml"))
+        );
+        assert_eq!(
+            clean_archive_path(Path::new("./rust-review/.tipple-plugin.toml")),
+            Some(PathBuf::from("rust-review/.tipple-plugin.toml"))
+        );
+        assert!(clean_archive_path(Path::new("../escape.txt")).is_none());
+        assert!(clean_archive_path(Path::new("rust-review/../escape.txt")).is_none());
+        assert!(clean_archive_path(Path::new("/etc/passwd")).is_none());
+        assert!(clean_archive_path(Path::new("./")).is_none());
+        assert!(clean_archive_path(Path::new("")).is_none());
 
         let root = temp_root("locate");
         let nested = root.join("nested");
