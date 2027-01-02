@@ -4,7 +4,8 @@
 
 First release of TippleTree, a terminal coding agent.
 
-- Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+- `tipple serve --web` only answers loopback `Host` headers when it is bound to a loopback address: a request whose `Host` names another host, or whose `Origin` is not the same loopback origin, is refused with `403`, so a page from another site cannot drive the local API through the browser.
+Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
 - A model-supplied `command` override passed to `lint`, `coverage`,
   `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell

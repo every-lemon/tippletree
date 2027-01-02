@@ -96,6 +96,13 @@ Tokens are accepted from `Authorization: Bearer <token>`,
 output, tool output, paths, and diffs are written with DOM text nodes; the
 client never injects model output through `innerHTML`.
 
+When the server is bound to a loopback address, a request must arrive with a
+loopback `Host` for the server's port (`127.0.0.1`, `localhost`, or `[::1]`)
+and, if it carries an `Origin` header, that origin must be the same loopback
+origin; anything else is refused with `403` `host not allowed` or
+`origin not allowed`, so a page served from another site cannot drive the API
+even though it can reach the local port.
+
 ### Headless tasks
 
 `POST /tasks` turns `tipple serve --web` into a small HTTP job service for
