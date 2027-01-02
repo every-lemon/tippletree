@@ -306,7 +306,7 @@ mod tests {
                     json: false,
                 }),
             },
-            Some(dir),
+            Some(dir.clone()),
         );
         assert_eq!(filtered.code, 0, "{}", filtered.stderr);
         assert_eq!(filtered.stdout, "no conflicted files\n");
