@@ -1820,6 +1820,14 @@ impl Session {
     }
 
     pub fn add_bookmark(&self, message_index: usize, label: &str) -> Result<(), SessionError> {
+        let state = self.state()?;
+        if message_index >= state.messages.len() {
+            return Err(SessionError::InvalidBookmark(format!(
+                "message index {message_index} is out of range for session {} ({} message(s))",
+                self.meta.id,
+                state.messages.len()
+            )));
+        }
         self.append_event(&SessionEvent::custom(
             "bookmark",
             serde_json::json!({"message_index": message_index, "label": label.trim()}),
@@ -3192,5 +3200,28 @@ mod fork_tests {
         let state = store.load(id).unwrap();
         assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION + 1);
         assert_eq!(state.messages.len(), 1);
+    }
+
+    #[test]
+    fn add_bookmark_rejects_an_index_past_the_transcript() {
+        let dir = TestDir::new("bookmark-range");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "model-a").unwrap();
+        session
+            .append_message(&Message::user("only prompt"))
+            .unwrap();
+        let error = session.add_bookmark(3, "late").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("message index 3 is out of range"),
+            "{error}"
+        );
+        assert!(session.state().unwrap().bookmarks.is_empty());
+        session.add_bookmark(0, "first").unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(state.bookmarks.len(), 1);
+        assert_eq!(state.bookmarks[0].message_index, 0);
+        assert_eq!(state.bookmarks[0].label, "first");
     }
 }
