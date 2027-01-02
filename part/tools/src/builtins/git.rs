@@ -238,7 +238,7 @@ impl Tool for GitDiffTool {
     }
 
     fn description(&self) -> &str {
-        "Show a size-capped unified git diff, optionally scoped to a path or staged changes"
+        "Show a size-capped unified git diff, optionally scoped to a path or staged changes; structured returns files, hunks, and line counts as JSON"
     }
 
     fn input_schema(&self) -> Value {
@@ -246,7 +246,8 @@ impl Tool for GitDiffTool {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Optional relative path to diff"},
-                "staged": {"type": "boolean", "description": "Show staged changes instead of working tree"}
+                "staged": {"type": "boolean", "description": "Show staged changes instead of working tree"},
+                "structured": {"type": "boolean", "description": "Return parsed files, hunks, and line counts as JSON"}
             }
         })
     }
@@ -258,6 +259,10 @@ impl Tool for GitDiffTool {
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let staged = input
             .get("staged")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let structured = input
+            .get("structured")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let mut args = vec!["diff".to_string(), "--no-color".to_string()];
@@ -275,6 +280,25 @@ impl Tool for GitDiffTool {
                 return Ok(ToolOutput::error(ToolKind::Other, "git_diff", message));
             }
         };
+        if structured {
+            let (text, cut) = cap_diff(&output, MAX_DIFF_CHARS);
+            let mut payload = parse_unified_diff(&text);
+            if cut {
+                payload["truncated"] = json!(true);
+            }
+            let preview = format!(
+                "{} file(s), +{} -{}",
+                payload["stats"]["files"],
+                payload["stats"]["additions"],
+                payload["stats"]["deletions"]
+            );
+            let content =
+                serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+            return Ok(ToolOutput::new(
+                content,
+                ToolDisplay::new(ToolKind::Other, "git diff").with_preview(preview),
+            ));
+        }
         let truncated = truncate_output(&output, MAX_DIFF_CHARS);
         let mut display = ToolDisplay::new(
             ToolKind::Other,
@@ -306,7 +330,7 @@ impl Tool for GitLogTool {
     }
 
     fn description(&self) -> &str {
-        "Show the most recent git commits with hash, author, date, and subject"
+        "Show the most recent git commits with hash, author, email, date, subject, body, and optional changed files"
     }
 
     fn input_schema(&self) -> Value {
@@ -314,7 +338,10 @@ impl Tool for GitLogTool {
             "type": "object",
             "properties": {
                 "n": {"type": "integer", "description": "Number of commits (default 10, max 100)"},
-                "skip": {"type": "integer", "description": "Skip this many commits for paging"}
+                "skip": {"type": "integer", "description": "Skip this many commits for paging"},
+                "path": {"type": "string", "description": "Only commits that touch this path"},
+                "author": {"type": "string", "description": "Only commits by this author"},
+                "files": {"type": "boolean", "description": "Include the changed file names for each commit"}
             }
         })
     }
@@ -330,12 +357,30 @@ impl Tool for GitLogTool {
             .unwrap_or(10)
             .clamp(1, 100);
         let skip = input.get("skip").and_then(Value::as_u64).unwrap_or(0);
-        let args = vec![
+        let include_files = input.get("files").and_then(Value::as_bool).unwrap_or(false);
+        let mut args = vec![
             "log".to_string(),
             format!("-{n}"),
             format!("--skip={skip}"),
-            "--pretty=format:%H%x1f%an%x1f%aI%x1f%s".to_string(),
+            "--pretty=format:%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b".to_string(),
         ];
+        if include_files {
+            args.push("--name-only".to_string());
+        }
+        if let Some(author) = input.get("author").and_then(Value::as_str) {
+            let author = author.trim();
+            if !author.is_empty() {
+                if author.starts_with('-') {
+                    return Err(ToolError::InvalidArgs("invalid author".to_string()));
+                }
+                args.push(format!("--author={author}"));
+            }
+        }
+        if let Some(path) = input.get("path").and_then(Value::as_str) {
+            let (path, _) = validate_path_arg(ctx, path)?;
+            args.push("--".to_string());
+            args.push(path);
+        }
         let output = match run_git(ctx, &args).await {
             Ok(output) => output,
             Err(message) => {
@@ -343,17 +388,38 @@ impl Tool for GitLogTool {
             }
         };
         let mut commits = Vec::new();
-        for line in output.lines() {
-            let fields: Vec<&str> = line.split('\u{1f}').collect();
-            if fields.len() < 4 {
+        for record in output.split('\u{1e}') {
+            if record.trim().is_empty() {
                 continue;
             }
-            commits.push(json!({
+            let (header, rest) = match record.split_once('\n') {
+                Some((header, rest)) => (header, rest),
+                None => (record, ""),
+            };
+            let fields: Vec<&str> = header.splitn(6, '\u{1f}').collect();
+            if fields.len() < 5 {
+                continue;
+            }
+            let mut commit = json!({
                 "hash": fields[0],
                 "author": fields[1],
-                "date": fields[2],
-                "subject": fields[3],
-            }));
+                "email": fields[2],
+                "date": fields[3],
+                "subject": fields[4],
+            });
+            let body = fields.get(5).copied().unwrap_or("").trim();
+            if !body.is_empty() {
+                commit["body"] = json!(body);
+            }
+            if include_files {
+                let files: Vec<&str> = rest
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                commit["files"] = json!(files);
+            }
+            commits.push(commit);
         }
         let payload = json!({"count": commits.len(), "commits": commits});
         let content = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
@@ -367,6 +433,255 @@ impl Tool for GitLogTool {
             ToolDisplay::new(ToolKind::Other, "git log").with_preview(preview),
         ))
     }
+}
+
+fn cap_diff(text: &str, max_chars: usize) -> (String, bool) {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return (text.to_string(), false);
+    }
+    let mut kept = String::new();
+    let mut used = 0usize;
+    for line in text.lines() {
+        let length = line.chars().count() + 1;
+        if used + length > max_chars {
+            break;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+        used += length;
+    }
+    (kept, true)
+}
+
+#[derive(Default)]
+struct DiffFileBuilder {
+    old: Option<String>,
+    new: Option<String>,
+    deleted: bool,
+    renamed: bool,
+    binary: bool,
+    additions: usize,
+    deletions: usize,
+    hunks: Vec<Value>,
+}
+
+struct HunkBuilder {
+    header: String,
+    old_start: usize,
+    old_lines: usize,
+    new_start: usize,
+    new_lines: usize,
+    remaining: usize,
+    lines: Vec<String>,
+}
+
+impl HunkBuilder {
+    fn new(
+        line: &str,
+        old_start: usize,
+        old_lines: usize,
+        new_start: usize,
+        new_lines: usize,
+    ) -> Self {
+        Self {
+            header: line.to_string(),
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+            remaining: old_lines + new_lines,
+            lines: Vec::new(),
+        }
+    }
+
+    fn into_value(self) -> Value {
+        json!({
+            "header": self.header,
+            "old_start": self.old_start,
+            "old_lines": self.old_lines,
+            "new_start": self.new_start,
+            "new_lines": self.new_lines,
+            "lines": self.lines,
+        })
+    }
+}
+
+fn clean_diff_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed == "/dev/null" {
+        return None;
+    }
+    let trimmed = trimmed.trim_matches('"');
+    let stripped = trimmed
+        .strip_prefix("a/")
+        .or_else(|| trimmed.strip_prefix("b/"))
+        .unwrap_or(trimmed);
+    Some(stripped.to_string())
+}
+
+fn parse_hunk_header(line: &str) -> Option<(usize, usize, usize, usize)> {
+    let rest = line.strip_prefix("@@ -")?;
+    let end = rest.find(" @@")?;
+    let (old, new) = rest[..end].split_once(" +")?;
+    let range = |text: &str| -> Option<(usize, usize)> {
+        match text.split_once(',') {
+            Some((start, length)) => Some((start.parse().ok()?, length.parse().ok()?)),
+            None => Some((text.parse().ok()?, 1)),
+        }
+    };
+    let (old_start, old_lines) = range(old)?;
+    let (new_start, new_lines) = range(new)?;
+    Some((old_start, old_lines, new_start, new_lines))
+}
+
+fn split_git_header(line: &str) -> (Option<String>, Option<String>) {
+    let rest = line.strip_prefix("diff --git ").unwrap_or("");
+    match rest.rfind(" b/") {
+        Some(index) => (
+            clean_diff_path(&rest[..index]),
+            Some(rest[index + 3..].to_string()),
+        ),
+        None => (None, None),
+    }
+}
+
+fn finish_diff_file(file: DiffFileBuilder) -> Value {
+    let path = file
+        .new
+        .clone()
+        .or_else(|| file.old.clone())
+        .unwrap_or_default();
+    let status = if file.deleted || file.new.is_none() {
+        "deleted"
+    } else if file.old.is_none() {
+        "added"
+    } else if file.renamed || file.old != file.new {
+        "renamed"
+    } else {
+        "modified"
+    };
+    let mut value = json!({
+        "path": path,
+        "status": status,
+        "additions": file.additions,
+        "deletions": file.deletions,
+        "hunks": file.hunks,
+    });
+    if let Some(old) = &file.old {
+        if *old != path {
+            value["old_path"] = json!(old);
+        }
+    }
+    if file.binary {
+        value["binary"] = json!(true);
+    }
+    value
+}
+
+fn parse_unified_diff(text: &str) -> Value {
+    let mut files: Vec<Value> = Vec::new();
+    let mut current: Option<DiffFileBuilder> = None;
+    let mut hunk: Option<HunkBuilder> = None;
+    for line in text.lines() {
+        if line.starts_with("diff --git ") {
+            if let Some(mut file) = current.take() {
+                if let Some(open) = hunk.take() {
+                    file.hunks.push(open.into_value());
+                }
+                files.push(finish_diff_file(file));
+            }
+            let (old, new) = split_git_header(line);
+            current = Some(DiffFileBuilder {
+                old,
+                new,
+                ..Default::default()
+            });
+            continue;
+        }
+        let Some(file) = current.as_mut() else {
+            continue;
+        };
+        if let Some(active) = hunk.as_mut() {
+            if active.remaining > 0 {
+                if line.starts_with('\\') {
+                    active.lines.push(line.to_string());
+                    continue;
+                }
+                match line.chars().next() {
+                    Some('+') => file.additions += 1,
+                    Some('-') => file.deletions += 1,
+                    _ => {}
+                }
+                active.lines.push(line.to_string());
+                active.remaining -= 1;
+                continue;
+            }
+            if let Some(done) = hunk.take() {
+                file.hunks.push(done.into_value());
+            }
+        }
+        if line.starts_with("@@") {
+            if let Some((old_start, old_lines, new_start, new_lines)) = parse_hunk_header(line) {
+                hunk = Some(HunkBuilder::new(
+                    line, old_start, old_lines, new_start, new_lines,
+                ));
+            }
+            continue;
+        }
+        if line.starts_with("new file mode") {
+            file.old = None;
+            continue;
+        }
+        if line.starts_with("deleted file mode") {
+            file.deleted = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("rename from ") {
+            file.old = Some(rest.trim().to_string());
+            file.renamed = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("rename to ") {
+            file.new = Some(rest.trim().to_string());
+            file.renamed = true;
+            continue;
+        }
+        if line.starts_with("Binary files ") && line.ends_with(" differ") {
+            file.binary = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("--- ") {
+            file.old = clean_diff_path(rest);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("+++ ") {
+            file.new = clean_diff_path(rest);
+            continue;
+        }
+    }
+    if let Some(mut file) = current.take() {
+        if let Some(open) = hunk.take() {
+            file.hunks.push(open.into_value());
+        }
+        files.push(finish_diff_file(file));
+    }
+    let additions: usize = files
+        .iter()
+        .map(|file| file["additions"].as_u64().unwrap_or(0) as usize)
+        .sum();
+    let deletions: usize = files
+        .iter()
+        .map(|file| file["deletions"].as_u64().unwrap_or(0) as usize)
+        .sum();
+    json!({
+        "files": files,
+        "stats": {
+            "files": files.len(),
+            "additions": additions,
+            "deletions": deletions,
+        }
+    })
 }
 
 fn workspace_root(ctx: &ToolContext) -> &Path {
@@ -1497,6 +1812,79 @@ mod tests {
         git(&dir, &["add", "file.txt"]);
         git(&dir, &["commit", "-q", "-m", "Initial commit"]);
         dir
+    }
+
+    #[tokio::test]
+    async fn structured_diff_reports_files_hunks_and_counts() {
+        let dir = temp_repo("structured-diff");
+        fs::write(dir.join("file.txt"), "first\nsecond\n").unwrap();
+        fs::write(dir.join("added.txt"), "new file\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        let ctx = ToolContext::new(&dir);
+        let output = GitDiffTool
+            .execute(json!({"structured": true, "staged": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        let payload: Value = serde_json::from_str(&output.content).unwrap();
+        assert_eq!(payload["stats"]["files"], 2);
+        let files = payload["files"].as_array().unwrap();
+        let changed = files
+            .iter()
+            .find(|file| file["path"] == "file.txt")
+            .expect("file.txt in diff");
+        assert_eq!(changed["status"], "modified");
+        assert_eq!(changed["additions"], 1);
+        assert_eq!(changed["deletions"], 1);
+        let hunk = &changed["hunks"][0];
+        assert_eq!(hunk["old_start"], 1);
+        assert_eq!(hunk["new_start"], 1);
+        let lines = hunk["lines"].as_array().unwrap();
+        assert!(lines.iter().any(|line| line == "+second"));
+        assert!(lines.iter().any(|line| line == "-first"));
+        let added = files
+            .iter()
+            .find(|file| file["path"] == "added.txt")
+            .expect("added.txt in diff");
+        assert_eq!(added["status"], "added");
+        assert_eq!(added["additions"], 1);
+        assert_eq!(payload["stats"]["additions"], 2);
+        assert_eq!(payload["stats"]["deletions"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn git_log_reports_email_body_and_changed_files() {
+        let dir = temp_repo("log-files");
+        fs::write(dir.join("file.txt"), "second\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        git(
+            &dir,
+            &["commit", "-q", "-m", "Second commit", "-m", "Body line"],
+        );
+        let ctx = ToolContext::new(&dir);
+        let output = GitLogTool
+            .execute(json!({"n": 5, "files": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        let payload: Value = serde_json::from_str(&output.content).unwrap();
+        let commits = payload["commits"].as_array().unwrap();
+        assert_eq!(commits.len(), 2);
+        let latest = &commits[0];
+        assert_eq!(latest["subject"], "Second commit");
+        assert_eq!(latest["author"], "Test User");
+        assert_eq!(latest["email"], "test@example.com");
+        assert_eq!(latest["body"], "Body line");
+        let files = latest["files"].as_array().unwrap();
+        assert!(files.iter().any(|file| file == "file.txt"));
+        let filtered = GitLogTool
+            .execute(json!({"n": 5, "author": "nobody"}), &ctx)
+            .await
+            .unwrap();
+        let filtered: Value = serde_json::from_str(&filtered.content).unwrap();
+        assert_eq!(filtered["count"], 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
