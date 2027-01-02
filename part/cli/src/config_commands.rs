@@ -954,6 +954,72 @@ pub fn format_config_list(config: &Config) -> String {
     out
 }
 
+pub fn format_config_list_json(config: &Config) -> String {
+    let value = match toml::Value::try_from(config) {
+        Ok(value) => value,
+        Err(err) => {
+            return format!(
+                "{{\"error\": \"{}\"}}\n",
+                err.to_string().replace('"', "\\\"")
+            )
+        }
+    };
+    let mut entries = Vec::new();
+    flatten_config_value(&value, &mut Vec::new(), &mut entries);
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut map = serde_json::Map::new();
+    for (key, value) in entries {
+        let value = if key_is_secret(&key) && !value.is_empty() {
+            "<redacted>".to_string()
+        } else {
+            value
+        };
+        map.insert(key, serde_json::Value::String(value));
+    }
+    let mut out = serde_json::to_string_pretty(&serde_json::Value::Object(map))
+        .unwrap_or_else(|_| "{}".to_string());
+    out.push('\n');
+    out
+}
+
+pub fn format_validation_json(
+    path: &Path,
+    exists: bool,
+    config: &Config,
+    issues: &[ConfigIssue],
+) -> String {
+    let errors = issues
+        .iter()
+        .filter(|issue| issue.severity == Severity::Error)
+        .count();
+    let warnings = issues.len() - errors;
+    let issues_json: Vec<serde_json::Value> = issues
+        .iter()
+        .map(|issue| {
+            serde_json::json!({
+                "severity": match issue.severity {
+                    Severity::Error => "error",
+                    Severity::Warning => "warning",
+                },
+                "key": issue.key,
+                "message": issue.message,
+            })
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "config": path.display().to_string(),
+        "exists": exists,
+        "version": config.config_version,
+        "valid": errors == 0,
+        "errors": errors,
+        "warnings": warnings,
+        "issues": issues_json,
+    });
+    let mut out = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+    out.push('\n');
+    out
+}
+
 pub fn config_value_for_key(config: &Config, key: &str) -> Result<String, String> {
     let value = toml::Value::try_from(config).map_err(|err| err.to_string())?;
     let mut current = &value;
@@ -2851,6 +2917,29 @@ mod tests {
         );
         assert!(clean.contains("config is valid"));
         assert!(!has_errors(&[]));
+    }
+
+    #[test]
+    fn list_and_validation_json_are_machine_readable_and_masked() {
+        let mut config = Config::default();
+        config
+            .providers
+            .entry("openai".to_string())
+            .or_default()
+            .api_key = Some("sk-json-secret".to_string());
+        let listed = format_config_list_json(&config);
+        let parsed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+        assert_eq!(parsed["providers.openai.api_key"], "<redacted>");
+        assert!(!listed.contains("sk-json-secret"));
+
+        let issues = vec![ConfigIssue::error("general.theme", "unknown theme")];
+        let validated =
+            format_validation_json(Path::new("/tmp/config.toml"), true, &config, &issues);
+        let parsed: serde_json::Value = serde_json::from_str(&validated).unwrap();
+        assert_eq!(parsed["valid"], false);
+        assert_eq!(parsed["errors"], 1);
+        assert_eq!(parsed["issues"][0]["severity"], "error");
+        assert_eq!(parsed["issues"][0]["key"], "general.theme");
     }
 
     #[test]

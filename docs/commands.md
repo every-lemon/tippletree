@@ -2413,10 +2413,10 @@ defaults (theme, default provider/model, tool permissions, providers).
 | Subcommand | What it does |
 | --- | --- |
 | `tipple config` | print config path, existence, and effective defaults |
-| `tipple config list` | list effective config keys with token/secret values masked |
+| `tipple config list [--json]` | list effective config keys with token/secret values masked, optionally as JSON |
 | `tipple config get <key>` | print one effective config value, including secrets |
 | `tipple config show` | print effective config as TOML with secrets redacted |
-| `tipple config validate` | validate values and print issues with key paths; exits non-zero on errors |
+| `tipple config validate [--json]` | validate values and print issues with key paths, optionally as JSON; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
 | `tipple config set <key> <value>` | validate and set a common scalar key (e.g. `general.model`, `general.theme`, `general.default_provider`, `budget.daily_usd`, `tui.theme`, `keys.quit`) |
 | `tipple config profile list\|show <name>` | list saved profiles (marking the active one) or print a profile overlay |
