@@ -347,8 +347,10 @@ automatically. Idle frames render statically with no continuous redraw cost.
   tool card with args and output; streaming shows a caret; a vertical
   scrollbar tracks the visible window; `G` jumps to the newest output; copy
   is available via `Ctrl+Shift+Y`, `/copy`, and visual mode. In visual mode
-  `f` forks the highlighted message into a new tab, keeping the transcript up
-  to that message. Press
+  `f` forks into a new tab from the turn holding the highlighted message: a
+  highlighted prompt keeps the transcript up to that prompt, and a highlighted
+  reply or tool row keeps the whole turn, so the fork never splits a tool call
+  from its result. Press
   `Ctrl+Shift+E` (or `/explain [text]`, or `e` in visual mode) to send the
   selected transcript blocks, composer draft, or last tool command to the
   agent with an "Explain this" prompt; while a turn streams the prompt is
