@@ -356,3 +356,101 @@ fn list_command(json: bool) -> Output {
     }
     Output::ok(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tipple_tools::perf::{ComparisonRow, Delta, PerfComparison};
+
+    fn comparison(threshold_pct: f64, rows: Vec<ComparisonRow>) -> PerfComparison {
+        let regressions = rows
+            .iter()
+            .filter(|row| row.status == Delta::Regressed)
+            .count();
+        let improvements = rows
+            .iter()
+            .filter(|row| row.status == Delta::Improved)
+            .count();
+        PerfComparison {
+            baseline_label: "main".into(),
+            current_label: "current".into(),
+            threshold_pct,
+            rows,
+            regressions,
+            improvements,
+        }
+    }
+
+    fn row(name: &str, status: Delta) -> ComparisonRow {
+        ComparisonRow {
+            name: name.into(),
+            baseline_ns_per_iter: Some(100.0),
+            current_ns_per_iter: Some(120.0),
+            delta_pct: Some(20.0),
+            status,
+        }
+    }
+
+    #[test]
+    fn first_line_skips_blanks_trims_and_truncates() {
+        assert_eq!(
+            first_line(b"  \n\n  hello world  \nsecond\n"),
+            "hello world"
+        );
+        assert_eq!(first_line(b""), "");
+        assert_eq!(first_line(b"   \n\t\n"), "");
+        assert_eq!(first_line(b"caf\xe9 ok"), "caf\u{fffd} ok");
+        let long = format!("  {}  \n", "x".repeat(200));
+        assert_eq!(first_line(long.as_bytes()).chars().count(), 160);
+    }
+
+    #[test]
+    fn regression_message_is_empty_without_a_comparison() {
+        assert_eq!(regression_message(&None), "");
+    }
+
+    #[test]
+    fn regression_message_names_every_regressed_workload() {
+        let comparison = Some(comparison(
+            5.0,
+            vec![
+                row("select", Delta::Regressed),
+                row("write", Delta::Improved),
+                row("render", Delta::Regressed),
+            ],
+        ));
+        assert_eq!(
+            regression_message(&comparison),
+            "tipple perf: 2 regression(s) above 5%: select, render\n"
+        );
+    }
+
+    #[test]
+    fn run_command_rejects_a_negative_or_non_finite_threshold() {
+        for threshold in [-1.0, f64::NAN, f64::INFINITY] {
+            let output = run_command(1, None, "main", None, threshold, false);
+            assert_ne!(output.code, 0);
+            assert!(
+                output
+                    .stderr
+                    .contains("--threshold must be a non-negative number"),
+                "unexpected stderr: {}",
+                output.stderr
+            );
+            assert!(output.stdout.is_empty());
+        }
+    }
+
+    #[test]
+    fn run_command_reports_a_filter_that_matches_no_workload() {
+        let output = run_command(1, Some("no-such-workload"), "main", None, 5.0, true);
+        assert_ne!(output.code, 0);
+        assert!(
+            output
+                .stderr
+                .contains("no workload matches `no-such-workload`"),
+            "unexpected stderr: {}",
+            output.stderr
+        );
+    }
+}
