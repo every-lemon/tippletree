@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -491,6 +492,16 @@ jobs:
           ( cd dist && sha256sum -c SHA256SUMS >/dev/null )
           cat dist/SHA256SUMS
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.4.1'
+
+      - name: Sign checksums with Sigstore
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore dist/SHA256SUMS
+
       - name: Collect changelog notes
         run: |
           set -euo pipefail
@@ -518,4 +529,4 @@ jobs:
             gh release view "$TAG" >/dev/null 2>&1 || \
               gh release create "$TAG" --title "Tipple ${TAG}" --generate-notes "${FLAGS[@]}"
           fi
-          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*-setup.exe dist/*.sha256 dist/SHA256SUMS --clobber
+          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*-setup.exe dist/*.sha256 dist/SHA256SUMS dist/SHA256SUMS.sigstore --clobber
