@@ -9,7 +9,10 @@ pub mod store;
 pub mod worklog;
 
 pub use cast::render_cast;
-pub use diff::{diff_transcripts, DiffEntry, DiffOp, DiffOptions, TranscriptDiff, TranscriptSide};
+pub use diff::{
+    compare_touched_files, compare_turns, diff_transcripts, DiffEntry, DiffOp, DiffOptions,
+    FileComparison, TranscriptDiff, TranscriptSide, TurnComparison, TurnDiff,
+};
 pub use error::SessionError;
 pub use formats::ImportFormat;
 pub use index::{tokenize, IndexStats, SessionIndex};
