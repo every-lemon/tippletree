@@ -3585,6 +3585,7 @@ impl TuiState {
                 }
             }
             AppEvent::SessionChanged { id } => {
+                self.edit_rewind = None;
                 if self.session_id != id {
                     if !self.session_id.is_empty() {
                         self.session_drafts
@@ -3617,6 +3618,7 @@ impl TuiState {
                 tokens,
                 cost_micros,
             } => {
+                self.edit_rewind = None;
                 if self.session_id != id {
                     if !self.session_id.is_empty() {
                         self.session_drafts
@@ -4241,6 +4243,7 @@ impl TuiState {
         };
         self.history_pos = None;
         self.history_draft = None;
+        self.edit_rewind = None;
         self.approval = tab.approval;
         self.approval_queue = tab.approval_queue;
         self.review = tab.review;
@@ -10356,6 +10359,27 @@ mod tests {
             cost_micros: 0,
         }));
         assert_eq!(state.input, "draft beta");
+    }
+
+    #[test]
+    fn session_restore_clears_stale_edit_rewind() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        state.apply(key(KeyCode::Up));
+        assert!(state.edit_rewind.is_some());
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "other".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert!(state.edit_rewind.is_none());
+        typed(&mut state, "fresh");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Rewind { .. })));
     }
 
     #[test]
