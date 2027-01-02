@@ -1838,7 +1838,7 @@ branch = "feature/web-retry"
 
 `tipple multi --list` resolves each entry and prints the repository name,
 directory, the configured branch, the branch the checkout is actually on (read
-from `.git/HEAD`), and `(missing)` for a path that is not a directory;
+from `.git/HEAD`, following a worktree pointer file), and `(missing)` for a path that is not a directory;
 `--json` emits the same fields as an array (`name`, `path`, `branch`,
 `current_branch`, `exists`, `role`).
 ## `tipple tools`

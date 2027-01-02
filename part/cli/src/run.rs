@@ -622,12 +622,7 @@ async fn stream_history_cancel(
         }
         if let AgentEvent::Error { message } = &event {
             let friendly = tipple_tui::errors::classify_error(message, Some(&provider_name));
-            let _ = friendly.class.exit_code();
-            if message.contains("TippleTree Safeguard") {
-                exit_code = 1;
-            } else {
-                exit_code = friendly.class.exit_code();
-            }
+            exit_code = stream_error_exit_code(message, &provider_name);
             if !json {
                 let _ = writeln!(err, "error: {}", friendly.one_line());
                 if verbose && !friendly.raw.trim().is_empty() {
@@ -822,6 +817,15 @@ pub async fn stream_long_session(
         }
     }
     exit_code
+}
+
+fn stream_error_exit_code(message: &str, provider_name: &str) -> i32 {
+    if message.contains("Tipple Safeguard") {
+        return 1;
+    }
+    tipple_tui::errors::classify_error(message, Some(provider_name))
+        .class
+        .exit_code()
 }
 
 #[cfg(test)]
@@ -1216,6 +1220,26 @@ mod tests {
             tipple_sandbox::Decision::Deny
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safeguard_stream_errors_exit_with_one() {
+        assert_eq!(
+            stream_error_exit_code(
+                "Tipple Safeguard blocked tool `shell`: it matches rule `malware.create`",
+                "anthropic"
+            ),
+            1
+        );
+        assert_eq!(
+            stream_error_exit_code("Safeguard block: request matches rule", "anthropic"),
+            tipple_tui::errors::classify_error(
+                "Safeguard block: request matches rule",
+                Some("anthropic")
+            )
+            .class
+            .exit_code()
+        );
     }
 
     #[test]
