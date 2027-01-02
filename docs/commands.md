@@ -957,7 +957,7 @@ requested version is not greater than the current one.
 | `tipple release --json` | emit the plan or outcome as JSON |
 
 ```sh
-tipple release --bump minor --repo-url https://github.com/every-lemon/tippletree
+tipple release --bump minor --repo-url https://github.com/TippleTree/tippleagent
 tipple release --bump minor --apply --notes-file dist/notes.md
 gh release create v0.1.0 --notes-file dist/notes.md dist/*
 ```
