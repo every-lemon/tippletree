@@ -1793,7 +1793,7 @@ exits non-zero is reported and skipped for pull request creation.
 
 When a workspace manifest is present it drives the run: `tipple multi` without
 `--repo` targets every manifest repository, and `--repo <name>` picks entries
-by name; a repository listed twice, by repeated flag or by two manifest names on one path, runs once. Before the prompt runs, each repository checks out its manifest
+by name; a repository listed twice, by repeated flag, by two manifest names on one path, or by a path that repeats later in the flag list, runs once. Before the prompt runs, each repository checks out its manifest
 branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository with no manifest branch gets a fresh `tipple/<title>` branch for its pull request. A repository
 whose branch cannot be checked out is reported and skipped.
