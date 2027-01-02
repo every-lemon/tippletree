@@ -10794,6 +10794,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -10916,6 +10917,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
