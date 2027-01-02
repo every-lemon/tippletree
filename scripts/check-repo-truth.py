@@ -4,7 +4,8 @@
 Fails when a `Command` variant in part/cli/src/lib.rs has no entry in
 docs/reference/cli.md, when docs/ shows a `tipple <subcommand>` example for a
 command the CLI does not have, when a doc page has an unclosed code fence,
-when a Markdown link to a repo path does not resolve, or when a workflow calls
+when a Markdown link to a repo path does not resolve, when a workflow repeats a
+key in the same mapping (the last one silently wins), or when a workflow calls
 a scripts/ path that does not exist.
 """
 import re
@@ -137,6 +138,40 @@ def unbalanced_fences() -> list[str]:
     return unbalanced
 
 
+def duplicate_workflow_keys() -> list[str]:
+    duplicates = []
+    for workflow in sorted(WORKFLOWS.glob("*.yml")):
+        seen: dict[int, set[str]] = {}
+        block_indent: int | None = None
+        for number, line in enumerate(workflow.read_text().splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip())
+            if block_indent is not None:
+                if indent > block_indent:
+                    continue
+                block_indent = None
+            if ":" not in stripped:
+                continue
+            if stripped.startswith("- "):
+                for level in [level for level in seen if level >= indent]:
+                    del seen[level]
+                indent += 2
+            else:
+                for level in [level for level in seen if level > indent]:
+                    del seen[level]
+            key, _, value = stripped.lstrip("- ").partition(":")
+            key = key.strip()
+            keys = seen.setdefault(indent, set())
+            if key in keys:
+                duplicates.append(f"{workflow.relative_to(ROOT)}:{number}: duplicate key `{key}`")
+            keys.add(key)
+            if value.strip().startswith(("|", ">")):
+                block_indent = indent
+    return duplicates
+
+
 def missing_workflow_scripts() -> list[str]:
     missing = []
     for workflow in sorted(WORKFLOWS.glob("*.yml")):
@@ -150,6 +185,7 @@ def main() -> int:
     commands = undocumented_commands()
     invocations = doc_invocations()
     fences = unbalanced_fences()
+    duplicates = duplicate_workflow_keys()
     links = broken_links()
     scripts = missing_workflow_scripts()
     if commands:
@@ -168,11 +204,15 @@ def main() -> int:
         print("Markdown links that do not resolve:", file=sys.stderr)
         for link in links:
             print(f"  {link}", file=sys.stderr)
+    if duplicates:
+        print("workflow mappings with a repeated key:", file=sys.stderr)
+        for duplicate in duplicates:
+            print(f"  {duplicate}", file=sys.stderr)
     if scripts:
         print("workflow steps that call a missing script:", file=sys.stderr)
         for script in scripts:
             print(f"  {script}", file=sys.stderr)
-    if commands or invocations or fences or links or scripts:
+    if commands or invocations or fences or links or duplicates or scripts:
         return 1
     print(
         "repo truth check passed: every command is documented, every doc example runs a real "
