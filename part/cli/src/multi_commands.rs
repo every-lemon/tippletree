@@ -283,12 +283,19 @@ fn resolve_targets(
             });
         }
     }
-    for target in &targets {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut unique: Vec<Target> = Vec::new();
+    for target in targets {
         if !target.path.is_dir() {
             return Err(format!("{} is not a directory", target.path.display()));
         }
+        if seen.contains(&target.path) {
+            continue;
+        }
+        seen.push(target.path.clone());
+        unique.push(target);
     }
-    Ok(targets)
+    Ok(unique)
 }
 
 fn ensure_branch(repo: &Path, branch: &str, base: Option<&str>) -> Result<(), String> {
@@ -850,5 +857,35 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&ok).unwrap();
         assert_eq!(value["failed"], serde_json::json!(false));
         assert_eq!(value["report"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn resolve_targets_runs_each_repository_once() {
+        let root = temp_dir("targets-once");
+        let api = root.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        let manifest_path = root.join("repos.toml");
+        let manifest = tipple_config::parse_manifest(
+            "[[repo]]\nname = \"api\"\npath = \"api\"\n\n[[repo]]\nname = \"api-alias\"\npath = \"api\"\n",
+            manifest_path.to_str().unwrap_or("repos.toml"),
+        )
+        .unwrap();
+        let all =
+            resolve_targets(&[], &root, Some((manifest_path.clone(), manifest.clone()))).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].path, api);
+        let named = resolve_targets(
+            &[
+                PathBuf::from("api"),
+                PathBuf::from("api"),
+                PathBuf::from("api-alias"),
+            ],
+            &root,
+            Some((manifest_path, manifest)),
+        )
+        .unwrap();
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].path, api);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
