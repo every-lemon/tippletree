@@ -70,6 +70,21 @@ containing shell metacharacters is delivered verbatim.
 - Context compaction v2 (budget-aware, pinned facts, `/compact preview`), handoff notes on turn-cap or fallback, interrupted-turn repair, and crash-safe session rewrites.
 
 ### Safety, policy, and secrets
+- `tipple dashboard` and its HTML report now list only sessions whose working
+  directory is inside one of the reported workspaces, so a single-repository
+  dashboard no longer pulls in the newest sessions from unrelated repositories
+  on the machine.
+- Dashboard HTML escapes everything it renders from a report: a dependency
+  lockfile path or a coverage tool name containing `<`, `>` or `&` is written
+  as escaped text instead of markup, so a repository path can no longer inject
+  HTML into `tipple dashboard serve` or `tipple health --html`.
+The tool-call audit log is now hash-chained: each entry carries the previous
+entry's hash and its own SHA-256 over the entry fields, so a rewritten or
+deleted line is detected. `tipple audit-log` reports the first broken line and
+marks the chain broken in its `--json` output; `--verify` checks the chain and
+exits non-zero when it is broken, and `--export <path>` writes the chained log
+as JSONL (`-` for stdout). Entries written before the chain existed are read as
+legacy records.
 
 - TippleTree Safeguard blocks offensive-security work at the prompt and every tool call, with normalization, named-rule explanations, `[safeguard]` config, audit log, and `tipple safeguard status|check|log`.
 - Safeguard network egress checks every shell command, background job, and URL fetch against `[safeguard.egress]`, with allow/deny hosts, secret patterns, payload thresholds, and confirmation prompts.
