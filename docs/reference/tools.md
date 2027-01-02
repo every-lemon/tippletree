@@ -85,7 +85,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `swarm_queue` | from config | FIFO merge queue for parallel agents: enqueue a finished branch, list the queue, read the next queued branch, or mark it merged, failed, or cancelled |
 | `test_impact` | allow | Map changed workspace files to the tests likely to be affected, using test naming conventions and the file dependency graph |
 | `test_run` | allow | Run the project's test runner (cargo test, vitest, jest, npm test, pytest, or go test) and return structured results with pass/fail counts and failing test names, files, lines, and messages |
-| `todo` | allow | Replace the agent's structured task list with items that have id, content, status (pending, in_progress, completed), and optional depends_on ids; items are returned in dependency order with the ready and blocked tasks marked |
+| `todo` | allow | Replace the agent's structured task list with items that have id, content, status (pending, in_progress, completed), and optional blocked_by ids (alias depends_on); items are returned in dependency order with the ready and blocked tasks marked |
 | `tool_output` | allow | Read, search, or list the full text of tool output that was compressed before reaching the model |
 | `toolchain_bootstrap` | ask | Detect missing Rust, Node.js, Python, and Go toolchains and offer to install them with rustup, nvm, uv, or the Go tarball; returns a plan first and only runs installers with confirm: true and an approved permission prompt |
 | `triage_failure` | allow | Classify a command or build failure into a category with likely causes and next steps |

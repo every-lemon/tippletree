@@ -2165,6 +2165,15 @@ Show the repository review checklist from .tipple/review.md
 | `<PATH>` | Repository directory (defaults to the current directory) |  |
 | `--json` | Print the checklist as JSON |  |
 
+## `tipple todo`
+
+Show a session's todo dependency graph with its ready and blocked tasks
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--session <SESSION>` | Session id to read the todo list from (defaults to the most recent session) |  |
+| `--json` | Print the dependency graph as JSON |  |
+
 ## `tipple db`
 
 Inspect databases, run read-only queries, and draft migrations

@@ -208,7 +208,7 @@ impl Tool for TodoTool {
     }
 
     fn description(&self) -> &str {
-        "Replace the agent's structured task list with items that have id, content, status (pending, in_progress, completed), and optional depends_on ids; items are returned in dependency order with the ready and blocked tasks marked"
+        "Replace the agent's structured task list with items that have id, content, status (pending, in_progress, completed), and optional blocked_by ids (alias depends_on); items are returned in dependency order with the ready and blocked tasks marked"
     }
 
     fn input_schema(&self) -> Value {
@@ -230,7 +230,12 @@ impl Tool for TodoTool {
                             "depends_on": {
                                 "type": "array",
                                 "items": {"type": "string"},
-                                "description": "Ids of todos that must be completed first"
+                                "description": "Ids of todos that must be completed first (alias: blocked_by)"
+                            },
+                            "blocked_by": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Ids of todos that block this one; accepted in place of depends_on"
                             }
                         },
                         "required": ["content"]
@@ -277,6 +282,7 @@ impl Tool for TodoTool {
             };
             let depends_on: Vec<String> = raw
                 .get("depends_on")
+                .or_else(|| raw.get("blocked_by"))
                 .and_then(Value::as_array)
                 .map(|values| {
                     values
@@ -382,5 +388,28 @@ mod tests {
         assert!(unknown.is_err());
         assert_eq!(list.items().len(), 2);
         assert_eq!(list.items()[0].id, "tests");
+    }
+
+    #[tokio::test]
+    async fn accepts_blocked_by_edges() {
+        let list = TodoList::new();
+        let tool = TodoTool::new(list.clone());
+        let ctx = ToolContext::new(".");
+        let output = tool
+            .execute(
+                json!({"todos": [
+                    {"id": "tests", "content": "write tests", "blocked_by": ["impl"]},
+                    {"id": "impl", "content": "implement it"}
+                ]}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(output
+            .content
+            .contains("tests [pending] write tests (depends on: impl)"));
+        assert!(output.content.contains("Ready: impl"));
+        assert!(output.content.contains("Blocked: tests (waiting on impl)"));
+        assert_eq!(list.items()[0].depends_on, vec!["impl".to_string()]);
     }
 }
