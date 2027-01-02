@@ -59,7 +59,6 @@ impl Tool for TestRunTool {
             "type": "object",
             "properties": {
                 "filter": {"type": "string", "description": "Optional test name filter passed to the runner"},
-                "command": {"type": "string", "description": "Optional command override for this run"},
                 "path": {"type": "string", "description": "Optional subdirectory relative to the workspace root"},
                 "timeout_ms": {"type": "integer", "description": "Test run timeout in milliseconds"}
             }
@@ -76,9 +75,8 @@ impl Tool for TestRunTool {
             Err(message) => return Ok(ToolOutput::error(ToolKind::Other, "test run", message)),
         };
         let filter = input.get("filter").and_then(Value::as_str);
-        let command = input.get("command").and_then(Value::as_str);
         let timeout_ms = input.get("timeout_ms").and_then(Value::as_u64).unwrap_or(0);
-        match test_runner::run_tests(&cwd, filter, command, timeout_ms).await {
+        match test_runner::run_tests(&cwd, filter, None, timeout_ms).await {
             Ok(report) => {
                 let ok = report.get("ok").and_then(Value::as_bool).unwrap_or(false);
                 let title = report
@@ -207,5 +205,17 @@ mod tests {
         assert!(output.is_error);
         assert!(output.content.contains("inside the workspace"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_commands_cannot_override_test_run() {
+        let schema = TestRunTool.input_schema();
+        assert!(schema["properties"].get("command").is_none());
+        assert!(schema["properties"].get("filter").is_some());
     }
 }
