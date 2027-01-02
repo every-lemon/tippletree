@@ -1,5 +1,5 @@
 #define AppName "Tipple"
-#define AppPublisher "Every Lemon"
+#define AppPublisher "Tipple Labs"
 #define AppExe "tipple.exe"
 
 #ifndef AppVersion
