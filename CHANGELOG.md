@@ -67,6 +67,109 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - Session search index with incremental refresh and `tipple sessions reindex`; `tipple doctor` reports index health.
 
 ### Sync, workspaces, and multi-repo
+- Worklog reads now skip a malformed or torn line in `entries.jsonl` instead
+  of failing the whole read, matching the usage ledger and session store; the
+  active timer still reports a corrupt state.
+- `[[lsp.server]]` config entries are now honoured: the documented alias maps
+  to `lsp.servers` instead of being silently ignored, and examples/config.toml
+  covers every current config section (review_bots, routing, lsp, marketplace,
+  workspace, multi_repo, sync_server) with a test that keeps it complete.
+- Sync hub token check is constant time: the hub compares the bearer token without a short-circuiting string compare, so a wrong token cannot be guessed byte by byte.
+- Policy rules for git tools: git tools now map to policy actions, with
+  `git_sync`/`git_commit`/`git_merge`/`git_rebase`/`git_stash`/`git_tag`/
+  `git_branch`/`git_remote`/`git_worktree`/`git_reset`/`git_stage` checked as
+  their equivalent commands, `git_stage` and `git_reset` paths checked against
+  write rules, and read-only git tools mapped to read rules.
+- Settings sync redacts the hub token: the synced copy of `config.toml` writes `[sync_server] token` as `<redacted>` alongside the provider keys and MCP values, and a pull never overwrites the local hub token with the placeholder.
+- Safe mode end-to-end coverage: a CLI test runs the demo provider in safe mode against a temp repo, asserting network commands, package installs, and out-of-workspace writes are denied while in-workspace write/edit/read succeed; sandbox denials now surface the specific safe-mode reason instead of a generic failure.
+- LSP refactor tools: the `lsp` tool gains `references` (normalized locations), `rename` (workspace edit application with workspace-scope and sandbox write checks, optional `new_name`/`apply`), and `code_action` (list actions at the cursor and apply one by title or index, resolving `codeAction/resolve` when the server defers the edit); documented in docs/lsp.md.
+- Exec allow rules now respect path rules: shell commands whose path arguments match a read or write deny rule are denied, and paths outside the workspace (`$HOME`, `${HOME}`, `~`) or with unresolved variable expansions ask instead of running under an allow rule.
+- Release pre-flight checks: `tipple release` planning now rejects an empty
+  commit range, an existing target tag, and a requested version that is not
+  greater than the current one, before `--apply` writes the manifest,
+  changelog, or a release commit.
+- HTTP client tool: `http_request` builds an API call (method, URL, query,
+  headers, JSON/form/text body, timeout, redirect control) with auth resolved
+  from `env:NAME` or `[secrets] refs` references (bearer, basic, custom header),
+  returning status, headers, and a size-capped body with resolved secrets and
+  sensitive headers redacted to `***`; documented in docs/http-client.md.
+- Saved HTTP requests: `.tippletree/http-requests/*.toml` (and the user-level
+  `~/.config/tippletree/http-requests/`) hold named requests with `{{param}}`
+  placeholders and default values; `http_request` runs one by name through
+  `request` plus `params`, and `tipple http list|show|run` lists, shows, and
+  sends them with `--param name=value` overrides, showing sensitive header
+  values as `***` in `show` output.
+- Local HTTP mock server: `tipple http mock routes.toml [--port N]` serves
+  canned responses from `[[route]]` entries (method, path glob, status,
+  headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
+  the same server available as `tipple_tools::http_mock::MockServer` for tests
+  that record each request they receive.
+- Zero HTTP timeouts are rejected: `timeout_secs = 0` now fails with
+  `timeout_secs must be at least 1 second` instead of being clamped to a
+  one-second timeout.
+- Saved HTTP requests keep run-time overrides: when `http_request` runs a
+  saved request by name, headers, query parameters, timeout, redirect and body
+  fields supplied in the call now override the saved values instead of being
+  ignored, and a run-time header replaces a saved header with the same name in
+  any casing.
+- Non-UTF-8 HTTP response bodies are summarised: a binary body is returned as
+  `[binary body: N bytes; not valid UTF-8]` instead of being decoded into
+  replacement characters in the transcript, while a UTF-8 body truncated in the
+  middle of a character keeps its valid prefix.
+- Sensitive request header values are redacted: a credential sent as
+  `Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or `API-Key`
+  in `headers` is now replaced with `***` in the response headers, body, and
+  final URL, the same way resolved `auth` secrets already were.
+- HTTP header validation: header names with characters outside the HTTP token
+  set and header values carrying control characters, newlines, or non-ASCII
+  text are now rejected up front with the offending header named, instead of
+  failing inside the HTTP client at send time.
+- HTTP auth headers replace case-variant duplicates: when a request sets both a
+  header in `headers` and `auth` for the same name with different casing (for
+  example `authorization` plus bearer auth, or `x-api-key` plus header auth),
+  the auth value replaces the header instead of sending two of them.
+- Saved HTTP requests are found from subdirectories: the project directory
+  `.tippletree/http-requests/` is now located by walking up from the working
+  directory, so `tipple http list|show|run` and the `http_request` tool see
+  requests defined at the repository root from anywhere in the tree.
+- HTTP redirect guard now compares origins, not just host names: a credentialed
+  request refuses redirects to another port or scheme on the same host
+  (default ports normalised, so `https://example.test:443` and
+  `https://example.test` match), and credentials sent as `Authorization`,
+  `Cookie`, `Proxy-Authorization`, `X-API-Key`, or `API-Key` headers are guarded
+  the same way `auth` already was.
+- Mock route validation: `tipple http mock` and `MockRouteTable::parse` now
+  reject an empty route path, a path without a leading `/`, a path containing a
+  query string, or an invalid glob pattern instead of accepting a route that can
+  never match a request.
+
+- Interrupted-update recovery at startup: if `tipple` starts with a `<binary>.backup` still beside it from an update that never finished, it runs its own `--version` check — a healthy binary drops the leftover backup with a note (`interrupted update cleaned up`), and a binary that fails the check has the previous binary restored over it with a message to rerun the command. The check is skipped when there is no backup and inside the spawned version probe.
+- Update rollback after a killed or panicking updater: `tipple update` now restores the installed backup it left beside the binary when the `--apply-update` child exits non-zero (including a signal or a panic, where the child never reaches its own restore step) and says `previous binary restored`; the restore is a no-op when the child already put the old binary back or never replaced it.
+- `tipple doctor` probes the sessions and log directories: both are write-tested like the state directory and an unwritable one is reported `[fail]` with its path, failing the health check instead of only listing the log directory as information.
+- Log scrubbing covers sensitive environment values too: the file logger now uses the same wider secret list as crash reports (values of KEY/TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIAL/AUTH-named environment variables, at least 8 characters) so a bare secret in a log line is redacted before it reaches disk.
+- Crash report secret scrubbing covers sensitive environment values: values of environment variables whose name contains KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or AUTH (at least 8 characters) are redacted wherever they appear in a report or the panic note, not only when prefixed by `NAME=`.
+- Panic hook can no longer abort the process: the hook body runs inside `catch_unwind` and falls back to the previous (default) hook when the crash report cannot be written or anything in the hook fails, and it writes its note with a failure-tolerant `writeln!` so a closed stderr cannot turn a panic into a double-panic abort.
+- Crash report log tail is read bounded: the panic hook seeks to the last 8 KB of the log file instead of reading the whole file into memory, so a large log (for example a `[general] log_file` pointing at a multi-gigabyte file) can no longer stall or exhaust memory while a crash report is being written.
+- Crash report retention: writing a new panic report prunes older `crash-*.log` files so only the newest 20 are kept; `tipple crash-report --list` shows the newest first.
+- `tipple crash-report`: prints the last panic report written under `<state dir>/logs/crash-*.log`, with `--path` for just the file path, `--list [--limit N]` for recent reports newest first, and `--json` for the report with its path and size; it exits 1 with `no crash report found` when there is none.
+- Crash reports carry a redacted backtrace: the panic hook captures a backtrace into the `crash-<timestamp>.log` report, and the report is scrubbed before writing — known provider keys and `Bearer` tokens, `ghp_`/`sk-`/`AKIA`/`xoxb-`-shaped tokens, `NAME=value` environment assignments (value replaced with `[REDACTED]`), and absolute paths outside the current workspace (replaced with `[path]`), including the message printed on stderr.
+- Background job restart recovery: a job record keeps the wrapper's process start time (`/proc/<pid>/stat` on Linux), so after a restart a recycled pid is no longer mistaken for the job — `tipple jobs list` and `get` reconcile it to `lost` instead of reporting it `running` forever; records without the field keep the old pid-only check.
+- Usage ledger appends are crash-safe: `UsageLedger::record` starts the file on a fresh line when a crash left a partial trailing record, so the new usage entry parses instead of being glued to the broken line and dropped, and malformed or partial lines are still skipped when reading.
+- Interrupted-turn repair covers the whole history: `repair_interrupted` fills in an error tool result for every unanswered tool call in the transcript, not only the calls of the last assistant message, so a session crashed twice (or resumed after an earlier interrupted tool call with no result) no longer hands the provider a transcript with unpaired tool calls; partially answered tool turns keep their existing results and gain placeholders for the missing ones.
+- Session rewrites are atomic: `truncate_messages`, `truncate_user_messages`, and `rewind_to_turn` write the new transcript to `<session>.jsonl.tmp`, sync it, and rename it over the session file, so a crash or a failed write mid-rewrite leaves the previous session intact and resumable instead of a half-written file; the partial tail of a crashed append is still skipped on load.
+- Shell allowlist mode for policy rules: `[policy] shell_allowlist_mode = true` with `shell_allowlist` command prefixes or glob patterns lets listed shell commands run without asking while everything else asks, with explicit denies still winning, conservative handling of env assignments, pipelines, subshells, and sudo, and dry-run explanations naming the matched entry.
+- SQL tool `indexes` action: lists each index with its table, name,
+  uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,
+  skipping internal `sqlite_autoindex_*` entries), PostgreSQL (`pg_indexes`),
+  and MySQL (`information_schema.statistics`).
+- Database clients: `tipple db list|introspect|query|migrate` for SQLite and
+  PostgreSQL with named `[databases.<name>]` connections (`url`, `read_only`);
+  introspection covers tables, columns, and indexes, queries run read-only by
+  default with row limits and table/json/csv output, and `migrate --schema`
+  drafts `CREATE TABLE`/`CREATE INDEX`/`ALTER TABLE ADD COLUMN` statements as a
+  dry run with `--apply`; credentials in connection URLs are redacted from
+  every output and error and PostgreSQL passwords are passed through
+  `PGPASSWORD`; documented in docs/data.md and docs/configuration.md.
 
 - Git-remote settings and session sync (`tipple sync`, `pull`, `push`, `status`, `remote`) with redacted config, conflict copies, and per-file hashes.
 - Sync hub (`tipple sync serve|connect|upload|download|records|conflicts`) with constant-time bearer auth, versioned records, `409` conflicts, and `[sync_server]` config.
@@ -152,6 +255,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - Hardening and bounds: bounded web request headers, DAP framing, archive extraction, crash log tails, tool output spool, and explicit allowlist for `scripts/check-core-panics.py` crates.
 - Performance baseline runner with checked-in `perf/budgets.json`, `tipple perf sample` perf/timing wrappers, and faster prompt-injection scanning.
 - Changelog and release note workflow (`tipple changelog`, `tipple release --apply`) with semver-aware updater comparisons.
+- Reloading skills now closes the skill picker if no skills remain and clamps its selection when the list shrinks.
 - The settings shortcut no longer fires while the session picker or slash-command palette is open, as well as the model picker.
 - Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
 - Reloading the model list now clamps the model picker selection when the list shrinks.

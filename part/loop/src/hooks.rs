@@ -92,7 +92,7 @@ impl HookEngine {
     pub fn matching(&self, event: HookEvent, target: &str) -> Vec<&HookEntry> {
         self.entries
             .iter()
-            .filter(|entry| entry.event == event && matcher_matches(&entry.matcher, target))
+            .filter(|entry| entry_applies(entry, event, target))
             .collect()
     }
 
@@ -107,7 +107,7 @@ impl HookEngine {
         let mut outcome = HookOutcome::default();
         let mut current_args = payload.get("tool_args").cloned();
         for entry in &self.entries {
-            if entry.event != event || !matcher_matches(&entry.matcher, target) {
+            if !entry_applies(entry, event, target) {
                 continue;
             }
             let mut request = payload.clone();
@@ -344,6 +344,18 @@ async fn run_hook(
             message: "terminated by signal".to_string(),
             fail_closed: false,
         }),
+    }
+}
+
+fn entry_applies(entry: &HookEntry, event: HookEvent, target: &str) -> bool {
+    if entry.event != event {
+        return false;
+    }
+    match event {
+        HookEvent::PreToolUse | HookEvent::PostToolUse | HookEvent::PermissionDecision => {
+            matcher_matches(&entry.matcher, target)
+        }
+        HookEvent::SessionStart | HookEvent::UserPromptSubmit | HookEvent::AgentStop => true,
     }
 }
 
@@ -893,6 +905,35 @@ mod tests {
         );
         #[cfg(not(target_os = "linux"))]
         let _ = pid;
+    }
+
+    #[tokio::test]
+    async fn lifecycle_events_ignore_tool_matchers() {
+        let dir = TempDir::new("lifecycle-matcher");
+        let sandbox = sandbox(&dir);
+        let engine = HookEngine::new(vec![entry(
+            HookEvent::SessionStart,
+            "shell",
+            "printf 'lifecycle context'",
+            5_000,
+        )]);
+        assert_eq!(
+            engine
+                .matching(HookEvent::SessionStart, "session_start")
+                .len(),
+            1
+        );
+        let outcome = engine
+            .run(
+                HookEvent::SessionStart,
+                None,
+                HookEvent::SessionStart.as_str(),
+                json!({"recent_context": []}),
+                &sandbox,
+            )
+            .await;
+        assert_eq!(outcome.context, vec!["lifecycle context".to_string()]);
+        assert_eq!(outcome.reports.len(), 1);
     }
 
     #[tokio::test]

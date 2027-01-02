@@ -107,6 +107,16 @@ fn is_checksum_name(name: &str) -> bool {
         || name.ends_with(".sig")
 }
 
+fn is_installer_name(name: &str) -> bool {
+    let base = name.strip_suffix(".sha256").unwrap_or(name);
+    base.ends_with(".deb")
+        || base.ends_with(".rpm")
+        || base.ends_with(".msi")
+        || base.ends_with(".pkg")
+        || base.ends_with(".dmg")
+        || base.ends_with("-setup.exe")
+}
+
 pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     let (os, arch) = host_platform();
     select_binary_asset_for(assets, &os, &arch)
@@ -148,6 +158,9 @@ fn pick_binary_asset<'a>(
     for asset in assets {
         let name = asset.name.to_ascii_lowercase();
         if is_checksum_name(&name) {
+            continue;
+        }
+        if is_installer_name(&name) {
             continue;
         }
         if !asset_matches_platform(&name, os, arch) {
@@ -207,6 +220,9 @@ fn pick_checksum_asset<'a>(
         let name = asset.name.to_ascii_lowercase();
         let is_checksum = is_checksum_name(&name) || name.ends_with(".sha256");
         if !is_checksum {
+            continue;
+        }
+        if is_installer_name(&name) {
             continue;
         }
         if let Some(musl) = musl {
@@ -586,6 +602,40 @@ mod tests {
         assert_eq!(
             select_binary_asset(&release.assets).unwrap().name,
             "tipple-linux-x86_64"
+        );
+    }
+
+    #[test]
+    fn ignores_installer_packages_when_picking_the_binary() {
+        let assets = vec![
+            asset("tipple-windows-x86_64-setup.exe"),
+            asset("tipple-windows-x86_64-setup.exe.sha256"),
+            asset("tipple-windows-x86_64.zip"),
+            asset("tipple-windows-x86_64.zip.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-windows-x86_64.zip"
+        );
+        assert_eq!(
+            select_checksum_asset_for(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-windows-x86_64.zip.sha256"
+        );
+        let linux = vec![
+            asset("tipple_0.0.1_amd64.deb"),
+            asset("tipple-0.0.1.x86_64.rpm"),
+            asset("tipple-linux-x86_64.tar.gz"),
+            asset("tipple-linux-x86_64.tar.gz.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for(&linux, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64.tar.gz"
         );
     }
 

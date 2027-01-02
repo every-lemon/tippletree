@@ -8,8 +8,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub use apply::{
-    apply_main, format_apply_args, parse_apply_args, restore_installed_backup, verify_main,
-    ApplyRequest, FileSystem, RealFs, APPLY_FLAG, VERIFY_FLAG,
+    apply_main, format_apply_args, parse_apply_args, recover_interrupted_update,
+    recover_on_startup, restore_installed_backup, verify_main, ApplyRequest, FileSystem, RealFs,
+    APPLY_FLAG, RECOVERY_GUARD_ENV, VERIFY_FLAG,
 };
 pub use release::{
     evaluate_release, host_platform, parse_checksum_file, select_binary_asset,

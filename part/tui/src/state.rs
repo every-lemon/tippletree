@@ -3692,6 +3692,14 @@ impl TuiState {
             }
             AppEvent::SkillsLoaded(skills) => {
                 self.skills = skills;
+                if self.skills.is_empty() {
+                    self.skill_picker = None;
+                } else {
+                    let max = self.filtered_skills().len().saturating_sub(1);
+                    if let Some(picker) = self.skill_picker.as_mut() {
+                        picker.selected = picker.selected.min(max);
+                    }
+                }
             }
             AppEvent::SessionSearchResults(results) => {
                 self.session_search_results = results;
@@ -8386,10 +8394,10 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::SaveTheme {
-                theme: "sunset".to_string()
+                theme: "dark".to_string()
             }]
         );
-        assert_eq!(state.theme.name, "sunset");
+        assert_eq!(state.theme.name, "dark");
         state.apply(key(KeyCode::Down));
         state.apply(key(KeyCode::Enter));
         assert!(!state.mouse_enabled);
@@ -9739,6 +9747,25 @@ mod tests {
                 model: "one".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn skill_picker_closes_when_skills_disappear() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![
+            ("reviewer".to_string(), "Review a diff".to_string()),
+            ("deploy".to_string(), "Ship a release".to_string()),
+        ])));
+        typed(&mut state, "/skill");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.skill_picker.is_some());
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![(
+            "reviewer".to_string(),
+            "Review a diff".to_string(),
+        )])));
+        assert_eq!(state.skill_picker.as_ref().unwrap().selected, 0);
+        state.apply(Event::App(AppEvent::SkillsLoaded(Vec::new())));
+        assert!(state.skill_picker.is_none());
     }
 
     #[test]

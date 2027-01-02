@@ -93,7 +93,7 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Colour theme for the TUI: tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list`"
+        help = "Colour theme for the TUI: mono, tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list`"
     )]
     pub theme: Option<String>,
     #[arg(long, help = "Working directory for the TUI workspace")]
