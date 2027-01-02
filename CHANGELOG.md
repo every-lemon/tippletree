@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Dashboard HTML escapes everything it renders from a report: a dependency
+  lockfile path or a coverage tool name containing `<`, `>` or `&` is written
+  as escaped text instead of markup, so a repository path can no longer inject
+  HTML into `tipple dashboard serve` or `tipple health --html`.
 The tool-call audit log is now hash-chained: each entry carries the previous
 entry's hash and its own SHA-256 over the entry fields, so a rewritten or
 deleted line is detected. `tipple audit-log` reports the first broken line and
