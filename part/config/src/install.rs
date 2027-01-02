@@ -389,18 +389,29 @@ fn update_one_skill(
     let discovered = discover_skills(&clone.path)?;
     let skill = discovered
         .into_iter()
-        .find(|skill| skill.definition.name == name)
+        .find(|skill| skill.definition.name.eq_ignore_ascii_case(name))
         .ok_or_else(|| {
             format!(
                 "repository {} no longer defines skill `{name}`",
                 record.source
             )
         })?;
-    let dest = skills_root(config_dir).join(name);
+    let updated_name = validate_extension_name("skill", &skill.definition.name)?;
+    let dest = skills_root(config_dir).join(&updated_name);
     replace_dir(&skill.root, &dest, "skill-copy")?;
+    if updated_name != name {
+        remove_stale_dir(
+            &format!("skill `{name}`"),
+            &skills_root(config_dir).join(name),
+            &dest,
+        )?;
+    }
     let mut registry = InstallRegistry::load(config_dir);
+    if updated_name != name {
+        registry.skills.remove(name);
+    }
     registry.skills.insert(
-        name.to_string(),
+        updated_name.clone(),
         InstalledSkill {
             source: record.source.clone(),
             commit: commit.clone(),
@@ -409,7 +420,7 @@ fn update_one_skill(
     );
     registry.save(config_dir)?;
     Ok(InstalledSkillOutcome {
-        name: name.to_string(),
+        name: updated_name,
         description: skill.definition.description,
         source: record.source.clone(),
         commit,
