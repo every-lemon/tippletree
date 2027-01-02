@@ -950,6 +950,7 @@ pub fn redacted_config(config: &Config) -> Config {
 }
 
 pub fn format_config_list(config: &Config) -> String {
+    let config = &redacted_config(config);
     let value = match toml::Value::try_from(config) {
         Ok(value) => value,
         Err(err) => return format!("tipple config: {err}\n"),
@@ -969,6 +970,7 @@ pub fn format_config_list(config: &Config) -> String {
 }
 
 pub fn format_config_list_json(config: &Config) -> String {
+    let config = &redacted_config(config);
     let value = match toml::Value::try_from(config) {
         Ok(value) => value,
         Err(err) => {
@@ -3075,6 +3077,45 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn config_list_hides_mcp_env_headers_and_database_passwords() {
+        let mut config = Config::default();
+        let server = config.mcp.servers.entry("docs".to_string()).or_default();
+        server.env.insert(
+            "DATABASE_URL".to_string(),
+            "postgres://u:envpass@host/db".to_string(),
+        );
+        server.headers.insert(
+            "Authorization".to_string(),
+            "Bearer header-secret".to_string(),
+        );
+        config.databases.insert(
+            "prod".to_string(),
+            tipple_config::DatabaseConfig {
+                url: "postgres://user:dbpass@host/app".to_string(),
+                ..tipple_config::DatabaseConfig::default()
+            },
+        );
+
+        let listed = format_config_list(&config);
+        assert!(
+            listed.contains("mcp.docs.env.DATABASE_URL = <redacted>"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("mcp.docs.headers.Authorization = <redacted>"),
+            "{listed}"
+        );
+        assert!(!listed.contains("envpass"), "{listed}");
+        assert!(!listed.contains("header-secret"), "{listed}");
+        assert!(!listed.contains("dbpass"), "{listed}");
+
+        let listed = format_config_list_json(&config);
+        assert!(!listed.contains("envpass"), "{listed}");
+        assert!(!listed.contains("header-secret"), "{listed}");
+        assert!(!listed.contains("dbpass"), "{listed}");
+    }
+
     fn list_and_validation_json_are_machine_readable_and_masked() {
         let mut config = Config::default();
         config
