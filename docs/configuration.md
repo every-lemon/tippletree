@@ -441,7 +441,8 @@ File logging is off unless `--log-level <error|warn|info|debug>` is passed or
 `[general] log_level` is set. Lines are appended to
 `<state dir>/logs/tippletree.log` (or `[general] log_file`) as
 `timestamp LEVEL target: message` records. The log rotates at 5 MB, keeping
-three backups (`tippletree.log.1` … `.3`). Known provider API keys and
+three backups (`tippletree.log.1` … `.3`). Known provider API keys, values
+of environment variables with a KEY/TOKEN/SECRET/PASSWORD/AUTH-style name, and
 `Bearer` tokens are scrubbed from log text before writing, and headers are
 never logged.
 

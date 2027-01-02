@@ -29,7 +29,7 @@ creates one) and attaches to it.
 
 | Action | Parameters | Result |
 | --- | --- | --- |
-| `navigate` | `url` | navigates, waits for `document.readyState === "complete"`, returns the final URL and title |
+| `navigate` | `url` | navigates, waits for the new document to take over and reach `document.readyState === "complete"`, returns the final URL and title |
 | `click` | `selector` | rejects hidden (`display: none`, `visibility: hidden`, zero-size box) and disabled elements, scrolls the element into view, and clicks it |
 | `type` | `selector`, `text` | focuses the element and fills it according to its kind: an `<input>` or `<textarea>` through the native value setter, a `<select>` by option value or label, or a `contenteditable` element through its text; fires `input` and `change` events and errors on other elements |
 | `evaluate` | `script` | evaluates a JavaScript expression with `awaitPromise`, returning the value as text or pretty JSON |

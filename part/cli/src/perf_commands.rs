@@ -454,3 +454,84 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod perf_cli_contract_tests {
+    use super::*;
+
+    #[test]
+    fn list_reports_the_baseline_directory_in_text_and_json() {
+        let text = perf_command(PerfArgs {
+            action: Some(PerfAction::List { json: false }),
+        });
+        assert_eq!(text.code, 0);
+        assert!(text.stderr.is_empty());
+        assert!(
+            text.stdout.contains("baseline")
+                && text.stdout.contains(&perf_dir().display().to_string()),
+            "{}",
+            text.stdout
+        );
+
+        let json = perf_command(PerfArgs {
+            action: Some(PerfAction::List { json: true }),
+        });
+        assert_eq!(json.code, 0);
+        let parsed: serde_json::Value = serde_json::from_str(&json.stdout).expect("baseline list");
+        assert!(parsed.is_array());
+    }
+
+    #[test]
+    fn sample_without_a_command_uses_the_timing_wrapper() {
+        let output = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: false,
+                command: Vec::new(),
+            }),
+        });
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(
+            output
+                .stdout
+                .contains("hottest functions (timing wrapper):"),
+            "{}",
+            output.stdout
+        );
+
+        let json = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: true,
+                command: Vec::new(),
+            }),
+        });
+        assert_eq!(json.code, 0);
+        let parsed: serde_json::Value = serde_json::from_str(&json.stdout).expect("sample JSON");
+        assert_eq!(parsed["mode"], "timing-wrapper");
+        assert!(parsed["hot"].is_array());
+    }
+
+    #[test]
+    fn sample_with_a_missing_command_exits_one() {
+        let output = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: false,
+                command: vec!["tipple-definitely-not-a-binary".to_string()],
+            }),
+        });
+        assert_eq!(output.code, 1);
+        assert!(output.stdout.is_empty());
+        assert!(
+            output
+                .stderr
+                .contains("cannot run `tipple-definitely-not-a-binary`"),
+            "{}",
+            output.stderr
+        );
+    }
+}
