@@ -2881,6 +2881,13 @@ pub struct AuditLogArgs {
     pub json: bool,
     #[arg(long, help = "Only show entries for one tool")]
     pub tool: Option<String>,
+    #[arg(long, help = "Check the hash chain and report broken records")]
+    pub verify: bool,
+    #[arg(
+        long,
+        help = "Write the chained log as JSONL to a file, or - for stdout"
+    )]
+    pub export: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -2926,6 +2933,11 @@ pub struct WatchArgs {
     pub max_runs: usize,
     #[arg(long, help = "Clear the screen before each run")]
     pub clear: bool,
+    #[arg(
+        long,
+        help = "Send a terminal notification when a run or the watch finishes"
+    )]
+    pub notify: bool,
 }
 
 #[derive(Args, Debug)]

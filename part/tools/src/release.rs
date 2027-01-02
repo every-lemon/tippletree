@@ -368,6 +368,7 @@ pub fn apply_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleaseOutc
     if options.write_changelog {
         let changelog_path = resolve_path(dir, &options.changelog_file);
         let existing = std::fs::read_to_string(&changelog_path).unwrap_or_default();
+        let existing = changelog::strip_unreleased(&existing);
         let merged = changelog::insert_section(&existing, &plan.changelog, &plan.next_version);
         if let Some(parent) = changelog_path.parent() {
             std::fs::create_dir_all(parent)
@@ -672,6 +673,36 @@ mod tests {
             ..ReleaseOptions::default()
         };
         assert!(plan_release(&dir, &no_op).is_err());
+    }
+
+    #[test]
+    fn applies_release_clears_the_stale_unreleased_section() {
+        let dir = temp_dir("release-unreleased");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST).unwrap();
+        std::fs::write(
+            dir.join("CHANGELOG.md"),
+            "# Changelog\n\n## Unreleased\n\n### Fixed\n\n- Flaky parser\n\n## 0.0.1\n\nFirst release.\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.1"]);
+        commit(&dir, "a.txt", "Fixed for flaky parser");
+
+        let options = ReleaseOptions {
+            bump: Some(VersionBump::Patch),
+            date: Some("2027-01-01".into()),
+            from: Some("v0.0.1".into()),
+            ..ReleaseOptions::default()
+        };
+        apply_release(&dir, &options).unwrap();
+        let changelog = std::fs::read_to_string(dir.join("CHANGELOG.md")).unwrap();
+        assert!(!changelog.contains("Unreleased"), "{changelog}");
+        assert_eq!(
+            changelog,
+            "# Changelog\n\n## 0.0.2 (2027-01-01)\n\n### Fixed\n\n- Flaky parser\n\n## 0.0.1\n\nFirst release.\n"
+        );
     }
 
     #[test]

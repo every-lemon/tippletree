@@ -1659,6 +1659,8 @@ Read the tool-call audit log
 | `--tail <TAIL>` | Maximum entries to show | `20` |
 | `--json` | Emit raw entries as JSON |  |
 | `--tool <TOOL>` | Only show entries for one tool |  |
+| `--verify` | Check the hash chain and report broken records |  |
+| `--export <EXPORT>` | Write the chained log as JSONL to a file, or - for stdout |  |
 
 ## `tipple watch`
 
@@ -1676,6 +1678,7 @@ Re-run a failing command and auto-fix until it passes
 | `--poll-ms <POLL_MS>` | Filesystem poll interval in milliseconds | `250` |
 | `--max-runs <MAX_RUNS>` | Stop after this many runs (0 = unlimited) | `0` |
 | `--clear` | Clear the screen before each run |  |
+| `--notify` | Send a terminal notification when a run or the watch finishes |  |
 
 ## `tipple swarm`
 

@@ -900,16 +900,29 @@ fn render_markdown(state: &SessionState) -> String {
             Role::System => "System",
             Role::Tool => "Tool",
         };
-        output.push_str(&format!("## {heading}\n\n"));
+        let mut body = String::new();
         for block in &message.content {
             match block {
                 tipple_provider::Content::Text { text } => {
-                    output.push_str(text.trim());
-                    output.push_str("\n\n");
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        body.push_str(trimmed);
+                        body.push_str("\n\n");
+                    }
                 }
-                tipple_provider::Content::Thinking { .. } => {}
+                tipple_provider::Content::Thinking { thinking, .. } => {
+                    let trimmed = thinking.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    body.push_str("> Thinking:\n");
+                    for line in trimmed.lines() {
+                        body.push_str(&format!("> {}\n", line.trim_end()));
+                    }
+                    body.push('\n');
+                }
                 tipple_provider::Content::ToolUse { name, input, .. } => {
-                    output.push_str(&format!(
+                    body.push_str(&format!(
                         "- Tool call `{name}`: {}\n",
                         summarize_input(input, 120)
                     ));
@@ -920,17 +933,21 @@ fn render_markdown(state: &SessionState) -> String {
                     let preview: String = content.lines().take(4).collect::<Vec<_>>().join(" ");
                     let preview: String = preview.chars().take(200).collect();
                     let marker = if *is_error { "error" } else { "result" };
-                    output.push_str(&format!("- Tool {marker}: {preview}\n"));
+                    body.push_str(&format!("- Tool {marker}: {preview}\n"));
                 }
                 tipple_provider::Content::Image(image) => {
-                    output.push_str(&format!("- Image: {}\n", image.media_type));
+                    body.push_str(&format!("- Image: {}\n", image.media_type));
                 }
             }
         }
-        if output.ends_with("\n\n") {
+        if body.is_empty() {
             continue;
         }
-        output.push('\n');
+        output.push_str(&format!("## {heading}\n\n"));
+        output.push_str(&body);
+        if !body.ends_with("\n\n") {
+            output.push('\n');
+        }
     }
     output
 }
@@ -1343,6 +1360,25 @@ fn replace_contents(path: &Path, contents: &str) -> Result<(), SessionError> {
     Ok(())
 }
 
+fn drop_stale_bookmarks(lines: Vec<String>, message_count: usize) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| {
+            let Ok(RawLine::Custom { name, data, .. }) = serde_json::from_str::<RawLine>(line)
+            else {
+                return true;
+            };
+            if name != "bookmark" {
+                return true;
+            }
+            match data.get("message_index").and_then(Value::as_u64) {
+                Some(index) => (index as usize) < message_count,
+                None => true,
+            }
+        })
+        .collect()
+}
+
 fn append_line(path: &Path, value: &impl Serialize) -> Result<(), SessionError> {
     ensure_trailing_newline(path)?;
     let mut line =
@@ -1427,6 +1463,7 @@ impl Session {
         if removed == 0 {
             return Ok(0);
         }
+        let kept_lines = drop_stale_bookmarks(kept_lines, seen_messages - removed);
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
@@ -1467,6 +1504,16 @@ impl Session {
         if removed == 0 {
             return Ok(0);
         }
+        let kept_messages = kept_lines
+            .iter()
+            .filter(|line| {
+                matches!(
+                    serde_json::from_str::<RawLine>(line),
+                    Ok(RawLine::Message { .. })
+                )
+            })
+            .count();
+        let kept_lines = drop_stale_bookmarks(kept_lines, kept_messages);
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
@@ -1544,7 +1591,7 @@ impl Session {
                 cutoff_ts: None,
             });
         }
-        let mut rewritten = kept.join("\n");
+        let mut rewritten = drop_stale_bookmarks(kept, message_index - removed_messages).join("\n");
         rewritten.push('\n');
         replace_contents(&path, &rewritten)?;
         self.append_event(&SessionEvent::custom(
@@ -2062,6 +2109,32 @@ mod tests {
         assert!(std::fs::read_to_string(md_path)
             .unwrap()
             .contains("## User"));
+    }
+
+    #[test]
+    fn markdown_export_keeps_thinking_blocks_and_skips_empty_messages() {
+        let dir = TestDir::new("markdown-thinking");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/project", "model-x").unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![
+                    Content::thinking("checking the tests first\nsecond line"),
+                    Content::text("running the suite"),
+                ],
+            ))
+            .unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![Content::thinking("   ")],
+            ))
+            .unwrap();
+        let markdown = store.export_markdown(session.id()).unwrap();
+        assert!(markdown.contains("> Thinking:\n> checking the tests first\n> second line\n"));
+        assert!(markdown.contains("running the suite"));
+        assert_eq!(markdown.matches("## Assistant").count(), 1, "{markdown}");
     }
 
     #[test]
@@ -2666,6 +2739,39 @@ mod fork_tests {
                 assert!(complete_lines <= message_count + 8);
             }
         }
+    }
+
+    #[test]
+    fn rewind_drops_bookmarks_for_removed_messages() {
+        let dir = TestDir::new("bookmark-rewind");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/a", "model-a").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        session
+            .append_message(&Message::assistant("first reply"))
+            .unwrap();
+        session.append_message(&Message::user("second")).unwrap();
+        session
+            .append_message(&Message::assistant("second reply"))
+            .unwrap();
+        session.add_bookmark(1, "keep").unwrap();
+        session.add_bookmark(3, "drop").unwrap();
+
+        let outcome = session.rewind_to_turn(1).unwrap();
+        assert_eq!(outcome.kept_turns, 1);
+
+        let state = store.load(session.id()).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        let labels: Vec<String> = state
+            .bookmarks
+            .iter()
+            .map(|bookmark| bookmark.label.clone())
+            .collect();
+        assert_eq!(labels, vec!["keep".to_string()]);
+        assert!(state
+            .bookmarks
+            .iter()
+            .all(|bookmark| bookmark.message_index < state.messages.len()));
     }
 
     #[test]

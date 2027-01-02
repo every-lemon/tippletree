@@ -338,7 +338,8 @@ shapes (`ghp_`, `sk-`, `AKIA`, `xoxb-`), `NAME=value` environment assignments,
 and absolute paths outside the workspace are replaced with `[REDACTED]` or
 `[path]`.
 
-`tipple crash-report` prints the last report, `--path` prints only its path,
+Only the newest 20 crash reports are kept; older files are removed when a new
+report is written. `tipple crash-report` prints the last report, `--path` prints only its path,
 `--list` lists recent reports newest first (`--limit N`, default 5), and
 `--json` emits the report with its path and size. `tipple doctor` shows the
 log directory and the last crash file if present.
@@ -908,9 +909,10 @@ GitHub-ready release notes with a compare link when `--repo-url` is known.
 
 Without `--apply` the plan is printed and nothing is written. With `--apply`
 the manifest version is rewritten, the changelog section is inserted under the
-`# Changelog` title, `--notes-file` is written when given, the changed files are
-committed, and the tag is created. Applying refuses to run on a dirty working
-tree unless `--allow-dirty` is passed.
+`# Changelog` title (any stale `## Unreleased` block is dropped, since its
+entries are in the new section), `--notes-file` is written when given, the
+changed files are committed, and the tag is created. Applying refuses to run on
+a dirty working tree unless `--allow-dirty` is passed.
 
 Planning also refuses before anything is written when the commit range since
 the previous tag is empty, when the target tag already exists, or when the
@@ -2000,9 +2002,11 @@ tipple skills remove deploy
 
 ## `tipple mock`
 
-Serve canned HTTP responses from a route table for tests and offline runs. The
-table lives in `.tippletree/mock-routes.toml` unless a path is passed; see
-[http-client.md](http-client.md) for the fields.
+Serve canned HTTP responses from a route table for tests and offline runs. It is
+the same mock server as `tipple http mock`, with defaults for the project table:
+the file lives in `.tippletree/mock-routes.toml` unless a path is passed, and
+both `[[route]]` and `[[routes]]` table names are accepted. See
+[http-client.md](http-client.md) for the fields and matching rules.
 
 | Command | What it does |
 | --- | --- |

@@ -3274,6 +3274,7 @@ impl TuiState {
                 });
                 if role == Role::User {
                     self.info = None;
+                    self.error_card = None;
                 }
                 self.scroll_from_bottom = 0;
             }
@@ -10354,6 +10355,17 @@ mod tests {
         assert!(state.approval.is_none());
         assert!(state.approval_queue.is_empty());
         assert!(!state.is_streaming());
+    }
+
+    #[test]
+    fn starting_a_user_turn_clears_previous_error_card() {
+        let mut state = TuiState::new();
+        state.error_card = Some(crate::errors::classify_error(
+            "provider request failed: unauthorized",
+            Some("anthropic"),
+        ));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
+        assert!(state.error_card.is_none());
     }
 
     #[test]

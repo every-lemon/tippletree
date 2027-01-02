@@ -348,6 +348,9 @@ impl JobRegistry {
     }
 
     pub fn tail(&self, id: &str, max_bytes: usize) -> Result<String, JobError> {
+        if !valid_id(id) {
+            return Err(JobError::InvalidId(id.to_string()));
+        }
         let path = self.log_path(id);
         let mut file = match fs::File::open(&path) {
             Ok(file) => file,
@@ -369,6 +372,9 @@ impl JobRegistry {
         offset: u64,
         max_bytes: usize,
     ) -> Result<(String, u64), JobError> {
+        if !valid_id(id) {
+            return Err(JobError::InvalidId(id.to_string()));
+        }
         let path = self.log_path(id);
         let mut file = match fs::File::open(&path) {
             Ok(file) => file,
