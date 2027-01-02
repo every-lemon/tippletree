@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+`tipple policy explain "<command>"` shows which policy rule or shell allowlist
+entry matches a shell command line, or that it would ask; `--json` emits the
+same report as JSON.
+
 ### CLI and commands
 The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
@@ -36,6 +40,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - `tipple replay <fixture>` and `tipple notify` for offline fixture replay and terminal notifications.
 - `tipple remote run|sync|copy --json` failures emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON shape.
 - Changelog sections group entries by area with a first-release summary in [docs/whats-new.md](docs/whats-new.md).
+- Project home moved to `https://github.com/TippleTree/tippleagent`: install URLs, updater release endpoints, package metadata, release/PR links, and docs examples point at the new organization.
 - Partial text from a provider stream that fails mid-way is no longer left on
   screen next to the retried answer: the agent emits `StreamReset` carrying
   the text already committed by earlier auto-continued requests of the same
@@ -225,6 +230,7 @@ legacy records.
 
 ### Configuration, providers, and local models
 ### CLI
+- `tipple audit-log --verify --json` now emits JSON instead of human text: an intact chain returns `{"intact": true, ...}` and a broken chain returns a single `{"error": "..."}` object with exit 1.
 - README command table now lists `tipple crash-report` and `tipple mock`, and a test checks every top-level command is named in the README.
 - `tipple sessions compact --write` drops bookmarks whose message index falls past the compacted transcript, so a compacted session no longer reports bookmarks pointing at messages the snapshot removed.
 - `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
@@ -941,6 +947,7 @@ legacy records.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - tipple multi exits non-zero when any repository run or pull request failed, instead of reporting success for the whole workspace, and still prints and writes the combined report.
 - The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
+- `tipple themes list` now marks the theme selected by `general.theme` with a leading `*` and accepts `--json`, which reports the active theme and each theme's `name`, `source`, `path`, and `active` fields.
 
 ### Late additions
 
@@ -952,3 +959,4 @@ legacy records.
 - `tipple serve --web` throttles `POST /api/login`: after five failed attempts inside a minute the endpoint answers `429` with `Retry-After` and stops comparing tokens for 30 seconds, and a successful login clears the failure count.
 - README command table now lists `tipple crash-report` and `tipple mock`, and a test checks every top-level command is named in the README.
 - Composer drafts are now preserved per session, so half-typed input returns when switching back to a session.
+- `package_add` and `package_remove` run their package managers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so an install script can no longer read provider keys or tokens from the Tippletree process.
