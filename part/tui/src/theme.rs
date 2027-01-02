@@ -388,12 +388,21 @@ impl ThemeCatalog {
     }
 }
 
+fn base_theme(name: &str) -> Theme {
+    THEMES
+        .iter()
+        .find(|theme| theme.name.eq_ignore_ascii_case(name))
+        .or_else(|| THEMES.iter().find(|theme| theme.name == DEFAULT_THEME))
+        .copied()
+        .unwrap_or(THEMES[0])
+}
+
 fn parse_theme(name: &str, raw: &str) -> Result<Theme, String> {
     let value: toml::Value = toml::from_str(raw).map_err(|err| format!("invalid TOML: {err}"))?;
     let table = value
         .as_table()
         .ok_or_else(|| "theme file must be a table of colour tokens".to_string())?;
-    let mut theme = THEMES[0];
+    let mut theme = base_theme(name);
     theme.name = Box::leak(name.to_string().into_boxed_str());
     let mut seen: HashMap<&str, Color> = HashMap::new();
     for (key, value) in table {
@@ -697,7 +706,8 @@ mod tests {
         let aurora = catalog.by_name("aurora");
         assert_eq!(aurora.accent, Color::Rgb(0x11, 0x22, 0x33));
         assert_eq!(aurora.background, Color::Rgb(0x01, 0x02, 0x03));
-        assert_eq!(aurora.error, THEMES[0].error);
+        assert_eq!(aurora.error, theme_by_name(DEFAULT_THEME).error);
+        assert_ne!(theme_by_name(DEFAULT_THEME).error, THEMES[0].error);
         assert!(catalog.warnings().is_empty());
         let entry = catalog
             .entries()
@@ -754,6 +764,20 @@ mod tests {
     }
 
     #[test]
+    fn partial_custom_theme_inherits_brand_default_tokens() {
+        let (user, project) = temp_dirs();
+        write_theme(&user, "aurora", "#112233");
+        let catalog = ThemeCatalog::load_with_dirs(&user, &project);
+        let aurora = catalog.by_name("aurora");
+        let default = theme_by_name(DEFAULT_THEME);
+        assert_eq!(aurora.accent, Color::Rgb(0x11, 0x22, 0x33));
+        assert_eq!(aurora.error, default.error);
+        assert_eq!(aurora.user, default.user);
+        assert_eq!(aurora.foreground, default.foreground);
+        assert_eq!(catalog.by_name("dark").error, THEMES[0].error);
+    }
+
+    #[test]
     fn three_digit_hex_is_expanded() {
         assert_eq!(parse_hex("#abc"), Some(Color::Rgb(0xaa, 0xbb, 0xcc)));
         assert_eq!(parse_hex("010203"), Some(Color::Rgb(1, 2, 3)));
@@ -767,7 +791,7 @@ mod tests {
         assert!(first.exists());
         assert!(ensure_starter_template(&user).is_none());
         let parsed = parse_theme("template", STARTER_TEMPLATE).unwrap();
-        assert_eq!(parsed.background, THEMES[0].background);
+        assert_eq!(parsed.background, theme_by_name(DEFAULT_THEME).background);
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
         assert_eq!(catalog.len(), 6);
         assert!(catalog.warnings().is_empty());
