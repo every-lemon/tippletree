@@ -128,6 +128,7 @@ fn tool(provider: &str, base: String, api_key: Option<&str>) -> WebSearchTool {
         base_url: Some(base),
         max_results: 3,
         timeout_ms: 2_000,
+        cache_ttl_secs: 0,
     })
 }
 

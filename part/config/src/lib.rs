@@ -262,6 +262,7 @@ pub struct WebSearchConfig {
     pub base_url: Option<String>,
     pub max_results: usize,
     pub timeout_ms: u64,
+    pub cache_ttl_secs: u64,
 }
 
 impl Default for WebSearchConfig {
@@ -272,6 +273,7 @@ impl Default for WebSearchConfig {
             base_url: None,
             max_results: 5,
             timeout_ms: 10_000,
+            cache_ttl_secs: 300,
         }
     }
 }

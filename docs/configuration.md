@@ -334,6 +334,27 @@ providers are registered (`ollama` and providers whose `base_url` host is
 `localhost` or `127.0.0.1`). Remote providers fail with an offline-mode
 message naming the blocked provider.
 
+### `[web_search]`
+
+`web_search` queries a search provider and returns structured results
+(`title`, `url`, `snippet`). Successful results are cached in memory per
+provider, endpoint, query, and result limit so a repeated search is answered
+from the cache without another network call; cached entries keep their original
+titles, URLs, and snippets and are marked `"cached": true` in the tool output.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `web_search.provider` | string | `duckduckgo` | `brave`, `tavily`, `searxng`, or `duckduckgo` |
+| `web_search.api_key` | string | unset | API key for `brave` or `tavily` |
+| `web_search.base_url` | string | unset | provider endpoint override |
+| `web_search.max_results` | integer | `5` | default number of results |
+| `web_search.timeout_ms` | integer | `10000` | per-request timeout |
+| `web_search.cache_ttl_secs` | integer | `300` | how long a cached result set stays fresh; `0` turns the cache off |
+
+`TIPPLE_WEB_SEARCH_CACHE_TTL_SECS` overrides `cache_ttl_secs` for one run, and
+the tool's `fresh: true` input skips the cache for a single search and stores
+the new results. Failed and empty searches are never cached.
+
 ### `[roles]`
 
 Model routing lets different jobs use different models, providers, and
