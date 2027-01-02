@@ -113,6 +113,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Sensitive request header values are redacted: a credential sent as
+  `Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or `API-Key`
+  in `headers` is now replaced with `***` in the response headers, body, and
+  final URL, the same way resolved `auth` secrets already were.
 - HTTP header validation: header names with characters outside the HTTP token
   set and header values carrying control characters, newlines, or non-ASCII
   text are now rejected up front with the offending header named, instead of
