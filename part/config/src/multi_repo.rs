@@ -53,8 +53,7 @@ pub fn manifest_path(root: &Path) -> PathBuf {
 
 pub fn find_repo_manifest(start: &Path) -> Option<PathBuf> {
     let mut current = Some(start);
-    for _ in 0..4 {
-        let dir = current?;
+    while let Some(dir) = current {
         let candidate = manifest_path(dir);
         if candidate.is_file() {
             return Some(candidate);
@@ -264,6 +263,20 @@ branch = "feature/web-retry"
             resolve_repo_dir(path, &absolute),
             PathBuf::from("/opt/tools")
         );
+    }
+
+    #[test]
+    fn finds_a_manifest_above_a_deeply_nested_directory() {
+        let root =
+            std::env::temp_dir().join(format!("tipple-manifest-depth-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let manifest = manifest_path(&root);
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        fs::write(&manifest, "[[repo]]\nname = \"api\"\npath = \"../api\"\n").unwrap();
+        let nested = root.join("a/b/c/d/e/f").join("checkout");
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(find_repo_manifest(&nested), Some(manifest));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
