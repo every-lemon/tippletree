@@ -354,11 +354,14 @@ log directory and the last crash file if present.
 
 Lists every available theme with its source: `built-in`, `user`
 (`$XDG_CONFIG_HOME/tippletree/themes/<name>.toml`), or `project`
-(`.tippletree/themes/<name>.toml`). Malformed theme files are skipped and
-reported on stderr.
+(`.tippletree/themes/<name>.toml`), and marks the theme selected by
+`general.theme` with a leading `*`. Malformed theme files are skipped and
+reported on stderr. `--json` prints the active theme plus one object per theme
+with `name`, `source`, `path`, and `active` fields.
 
 ```sh
 tipple themes list
+tipple themes list --json
 ```
 
 The first run writes a starter template to

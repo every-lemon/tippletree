@@ -941,6 +941,7 @@ legacy records.
 - `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.
 - tipple multi exits non-zero when any repository run or pull request failed, instead of reporting success for the whole workspace, and still prints and writes the combined report.
 - The safeguard egress check treats a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check and allowing it.
+- `tipple themes list` now marks the theme selected by `general.theme` with a leading `*` and accepts `--json`, which reports the active theme and each theme's `name`, `source`, `path`, and `active` fields.
 
 ### Late additions
 
