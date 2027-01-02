@@ -1817,7 +1817,7 @@ mod tests {
     #[tokio::test]
     async fn structured_diff_reports_files_hunks_and_counts() {
         let dir = temp_repo("structured-diff");
-        fs::write(dir.join("file.txt"), "first\nsecond\n").unwrap();
+        fs::write(dir.join("file.txt"), "changed\nsecond\n").unwrap();
         fs::write(dir.join("added.txt"), "new file\n").unwrap();
         git(&dir, &["add", "-A"]);
         let ctx = ToolContext::new(&dir);
@@ -1834,12 +1834,13 @@ mod tests {
             .find(|file| file["path"] == "file.txt")
             .expect("file.txt in diff");
         assert_eq!(changed["status"], "modified");
-        assert_eq!(changed["additions"], 1);
+        assert_eq!(changed["additions"], 2);
         assert_eq!(changed["deletions"], 1);
         let hunk = &changed["hunks"][0];
         assert_eq!(hunk["old_start"], 1);
         assert_eq!(hunk["new_start"], 1);
         let lines = hunk["lines"].as_array().unwrap();
+        assert!(lines.iter().any(|line| line == "+changed"));
         assert!(lines.iter().any(|line| line == "+second"));
         assert!(lines.iter().any(|line| line == "-first"));
         let added = files
@@ -1848,7 +1849,7 @@ mod tests {
             .expect("added.txt in diff");
         assert_eq!(added["status"], "added");
         assert_eq!(added["additions"], 1);
-        assert_eq!(payload["stats"]["additions"], 2);
+        assert_eq!(payload["stats"]["additions"], 3);
         assert_eq!(payload["stats"]["deletions"], 1);
         let _ = fs::remove_dir_all(&dir);
     }
