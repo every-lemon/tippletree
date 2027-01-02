@@ -77,6 +77,17 @@ for line in ci.splitlines():
 
 release = (root / ".github/workflows/release.yml").read_text()
 
+# The combined checksum file is signed keylessly with Sigstore and the bundle
+# is uploaded beside it, so a downloader can verify provenance.
+if "id-token: write" not in release:
+    raise SystemExit("FAIL: the release workflow lacks id-token: write for Sigstore OIDC")
+if "sigstore/cosign-installer" not in release:
+    raise SystemExit("FAIL: the release workflow does not install cosign")
+if "cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore dist/SHA256SUMS" not in release:
+    raise SystemExit("FAIL: the release workflow does not sign SHA256SUMS")
+if 'dist/SHA256SUMS.sigstore' not in release.split("gh release upload", 1)[-1]:
+    raise SystemExit("FAIL: the release workflow does not upload SHA256SUMS.sigstore")
+
 # The package file names keep the manifest version: GitHub rewrites "~" in
 # release asset names, which leaves the checksum files pointing at a name that
 # is not in the release. Only the nfpm metadata carries the "~" version.
@@ -158,4 +169,4 @@ case "$stable_log" in
   *) ;;
 esac
 
-echo "release workflow: suffixed tags publish as prereleases, plain tags do not; cross legs skip pull requests; package names keep the manifest version"
+echo "release workflow: suffixed tags publish as prereleases, plain tags do not; cross legs skip pull requests; package names keep the manifest version; signed checksums uploaded"

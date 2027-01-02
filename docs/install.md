@@ -13,7 +13,7 @@ Every release publishes one archive per target:
 | Windows aarch64 | `tipple-windows-aarch64.zip` | `tipple.exe` |
 
 Each archive has a `.sha256` file beside it, and the release also carries a
-combined `SHA256SUMS`.
+combined `SHA256SUMS` signed keylessly with Sigstore (`SHA256SUMS.sigstore`).
 
 Inside every archive:
 
@@ -69,7 +69,23 @@ its completion directory. The script needs `curl`, `tar`, `mktemp`,
    with `xattr -d com.apple.quarantine tipple` if Gatekeeper blocks the
    binary.
 
-3. Extract the archive, then move `tipple` onto your `PATH` and optionally
+3. Optionally verify the combined checksums and their Sigstore signature:
+
+   ```sh
+   curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/SHA256SUMS
+   curl -fLO https://github.com/tipplelabs/tippleagent/releases/download/v0.0.1/SHA256SUMS.sigstore
+   cosign verify-blob SHA256SUMS \
+     --bundle SHA256SUMS.sigstore \
+     --certificate-identity-regexp '^https://github\.com/tipplelabs/tippleagent/\.github/workflows/release\.yml@refs/tags/v' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   sha256sum -c SHA256SUMS
+   ```
+
+   This proves `SHA256SUMS` came from the release workflow for this repository
+   and was not rewritten after signing; `cosign` is only needed for this
+   optional provenance check.
+
+4. Extract the archive, then move `tipple` onto your `PATH` and optionally
    link `ln -s tipple tt`.
 
    ```sh
@@ -78,7 +94,7 @@ its completion directory. The script needs `curl`, `tar`, `mktemp`,
    ln -sf tipple ~/.local/bin/tt
    ```
 
-4. Install documentation alongside the binary:
+5. Install documentation alongside the binary:
 
    ```sh
    cp man/*.1 ~/.local/share/man/man1/                    # man tipple, man tipple-run

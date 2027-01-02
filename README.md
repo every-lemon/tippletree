@@ -23,7 +23,7 @@ The installer picks the release archive for the machine it runs on, verifies
 it against the published SHA256 file, installs `tipple` into `~/.local/bin`
 (use `--prefix DIR` to change that), and links `tt` beside it. `--version
 vX.Y.Z` pins a release, and every release also carries a combined
-`SHA256SUMS`.
+`SHA256SUMS` signed with Sigstore (`SHA256SUMS.sigstore`).
 
 | Platform | Release assets |
 | --- | --- |
