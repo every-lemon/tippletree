@@ -4671,6 +4671,11 @@ impl TuiState {
                 } else if !self.input.is_empty() {
                     self.input.clear();
                     self.cursor = 0;
+                    self.history_pos = None;
+                    self.history_draft = None;
+                    self.mention = None;
+                    self.pasted_note = None;
+                    self.edit_rewind = None;
                 } else {
                     self.quit = true;
                     return vec![Effect::Quit];
@@ -7592,6 +7597,31 @@ mod tests {
         state.apply(key(KeyCode::Down));
         assert_eq!(state.input, "my draft");
         assert!(state.history_pos.is_none());
+    }
+
+    #[test]
+    fn escape_clear_resets_history_and_edit_rewind() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "second");
+        assert!(state.edit_rewind.is_some());
+        state.apply(key(KeyCode::Esc));
+        assert!(state.input.is_empty());
+        assert!(state.edit_rewind.is_none());
+        assert!(state.history_pos.is_none());
+        typed(&mut state, "fresh");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Submit(text) if text == "fresh")));
+        assert!(!effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Rewind { .. })));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "fresh");
     }
 
     #[test]
