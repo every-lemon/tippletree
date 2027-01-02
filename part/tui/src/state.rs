@@ -666,6 +666,7 @@ pub struct SessionTab {
     pub review: Option<ReviewPrompt>,
     pub bookmarks: Vec<usize>,
     pub bookmark_cursor: usize,
+    pub second_opinion: Option<SecondOpinionPrompt>,
 }
 
 fn tab_label_text(text: &str, max: usize) -> String {
@@ -701,6 +702,7 @@ impl SessionTab {
             review: None,
             bookmarks: Vec::new(),
             bookmark_cursor: 0,
+            second_opinion: None,
         }
     }
 
@@ -4212,6 +4214,7 @@ impl TuiState {
         tab.review = self.review.clone();
         tab.bookmarks = self.bookmarks.clone();
         tab.bookmark_cursor = self.bookmark_cursor;
+        tab.second_opinion = self.second_opinion.clone();
     }
 
     fn load_active_tab(&mut self, index: usize) {
@@ -4243,6 +4246,7 @@ impl TuiState {
         self.review = tab.review;
         self.bookmarks = tab.bookmarks;
         self.bookmark_cursor = tab.bookmark_cursor;
+        self.second_opinion = tab.second_opinion;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4279,6 +4283,8 @@ impl TuiState {
         self.approval_queue.clear();
         self.bookmarks.clear();
         self.bookmark_cursor = 0;
+        self.review = None;
+        self.second_opinion = None;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4347,6 +4353,8 @@ impl TuiState {
             self.approval_queue.clear();
             self.bookmarks.clear();
             self.bookmark_cursor = 0;
+            self.review = None;
+            self.second_opinion = None;
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
             return Vec::new();
@@ -9166,6 +9174,39 @@ mod tests {
             }]
         );
         assert_eq!(state.sessions[0].folder.as_deref(), Some("release"));
+    }
+
+    #[test]
+    fn pending_review_and_second_opinion_do_not_follow_into_a_new_tab() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::ReviewRequested {
+            request_id: 9,
+            change: tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: "a\n".to_string(),
+                new_content: "b\n".to_string(),
+                hunks: Vec::new(),
+            },
+        }));
+        state.apply(Event::App(AppEvent::SecondOpinionRequested {
+            request_id: 4,
+            report: tipple_loop::SecondOpinionReport {
+                provider: "mock".to_string(),
+                model: "reviewer-1".to_string(),
+                summary: "Found an issue".to_string(),
+                findings: Vec::new(),
+                blocking: true,
+                warnings: Vec::new(),
+            },
+        }));
+        state.open_new_tab();
+        assert!(state.review.is_none());
+        assert!(state.second_opinion.is_none());
+        state.switch_tab(0);
+        assert!(state.review.is_some());
+        assert!(state.second_opinion.is_some());
     }
 
     #[test]
