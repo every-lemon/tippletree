@@ -100,6 +100,17 @@ pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
         return extract_zip_binary(asset_name, bytes);
     }
     if !lower.ends_with(".tar.gz") && !lower.ends_with(".tgz") {
+        if lower.ends_with(".tar.xz")
+            || lower.ends_with(".tar.bz2")
+            || lower.ends_with(".tar.zst")
+            || lower.ends_with(".xz")
+            || lower.ends_with(".bz2")
+            || lower.ends_with(".7z")
+        {
+            return Err(UpdateError::Parse(format!(
+                "archive {asset_name} is not a format the updater can unpack"
+            )));
+        }
         return Ok(bytes.to_vec());
     }
     let decoder = GzDecoder::new(bytes);
@@ -222,6 +233,12 @@ mod tests {
         assert!(!is_archive("tipple-linux-x86_64"));
         assert!(is_archive("tipple-linux-x86_64.TAR.GZ"));
         assert!(is_archive("tipple-windows-x86_64.zip"));
+    }
+
+    #[test]
+    fn extract_binary_rejects_archives_it_cannot_unpack() {
+        let err = extract_binary("tipple-linux-x86_64.tar.xz", b"xz-bytes").unwrap_err();
+        assert!(matches!(err, UpdateError::Parse(_)), "{err}");
     }
 
     #[test]
