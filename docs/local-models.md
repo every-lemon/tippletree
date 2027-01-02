@@ -64,8 +64,11 @@ tipple local use             # set default_provider and default_model to local
 
 `tipple local status` resolves the runtime and endpoint, probes the server
 (`/api/tags`, `/api/version`, `/api/ps` for Ollama; `/v1/models` for
-llama.cpp), and prints the configured GPU offload settings. It exits non-zero
-when the server is unreachable, so it can gate a script:
+llama.cpp), and prints the configured GPU offload settings. When `runtime` is
+`auto` and no custom `[local] base_url` is set, a failed probe falls back to
+the other local runtime, so whichever server is running (Ollama or
+llama-server) is discovered and its model is picked automatically. It exits
+non-zero when neither server is reachable, so it can gate a script:
 
 ```text
 runtime: llamacpp (auto)
@@ -88,8 +91,12 @@ llama-server -m /models/qwen2.5-coder-7b-q4_k_m.gguf --host localhost --port 808
 For Ollama it runs `ollama serve` with `OLLAMA_HOST` set from the endpoint.
 Nothing is started when `--dry-run` is passed.
 
-`tipple local use` writes `general.default_provider` (the runtime name) and
-`general.default_model` (`[local] model`) into `config.toml`, so the next
+`tipple local use` auto-discovers the running runtime and model when
+`runtime = "auto"` and `[local] model` is unset, preferring a model Ollama
+reports as loaded and otherwise the first model on the server. When a model
+is configured but missing from a reachable server, the command fails and
+lists the available model ids. It then writes `general.default_provider`
+(the runtime name) and `general.default_model` into `config.toml`, so the next
 `tipple run` or TUI session uses the local model without further flags.
 
 ## Routing requests by hand
@@ -111,5 +118,5 @@ llama-server on localhost.
 
 `tipple local status` takes `--json` for scripts: it prints one JSON object
 with `runtime`, `runtime_label`, `endpoint`, `reachable`, `version`, `model`,
-`gpu_layers`, `ctx_size`, `threads`, `flash_attn`, `models`, `loaded`, and
-`error`, and still exits non-zero when the server is unreachable.
+`discovered_model`, `gpu_layers`, `ctx_size`, `threads`, `flash_attn`,
+`models`, `loaded`, and `error`, and still exits non-zero when the server is unreachable.
