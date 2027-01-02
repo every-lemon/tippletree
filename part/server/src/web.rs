@@ -4010,6 +4010,16 @@ mod tests {
     }
 
     #[test]
+    fn web_ui_includes_queued_approvals_panel() {
+        assert!(WEB_UI.contains("approvalsTab"));
+        assert!(WEB_UI.contains("approvalsToggle"));
+        assert!(WEB_UI.contains("Queued approvals"));
+        assert!(WEB_UI.contains("Approve once"));
+        assert!(WEB_UI.contains("api/approvals"));
+        assert!(WEB_UI.contains("api/approval"));
+    }
+
+    #[test]
     fn body_json_reads_valid_payloads() {
         let mut req = request_with(HashMap::new(), HashMap::new());
         req.body = b"{\"a\":1}".to_vec();
