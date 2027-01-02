@@ -219,11 +219,16 @@ pub fn scan_staged_diff(cwd: &Path) -> Vec<DiffLine> {
 
 pub fn parse_diff(text: &str) -> Vec<DiffLine> {
     let mut lines = Vec::new();
+    let mut in_hunk = false;
     for line in text.lines() {
-        if line.starts_with("diff --git") || line.starts_with("index ") {
+        if line.starts_with("diff --git") {
+            in_hunk = false;
             continue;
         }
-        if line.starts_with("+++") || line.starts_with("---") {
+        if line.starts_with("index ") {
+            continue;
+        }
+        if !in_hunk && (line.starts_with("+++") || line.starts_with("---")) {
             continue;
         }
         if let Some(rest) = line.strip_prefix('+') {
@@ -237,6 +242,7 @@ pub fn parse_diff(text: &str) -> Vec<DiffLine> {
                 text: rest.to_string(),
             });
         } else if let Some(rest) = line.strip_prefix('@') {
+            in_hunk = true;
             lines.push(DiffLine {
                 kind: '@',
                 text: format!("@{rest}"),
@@ -291,5 +297,23 @@ mod tests {
         assert_eq!(lines[2].kind, '+');
         assert_eq!(lines[2].text, "new");
         assert_eq!(lines[3].kind, ' ');
+    }
+
+    #[test]
+    fn keeps_hunk_lines_that_look_like_file_headers() {
+        let text = "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,3 @@\n--- old comment\n+++ increment\n context\ndiff --git a/y.rs b/y.rs\n--- a/y.rs\n+++ b/y.rs\n@@ -1 +1 @@\n-x\n+y\n";
+        let lines = parse_diff(text);
+        assert_eq!(lines.len(), 7);
+        assert_eq!(lines[0].kind, '@');
+        assert_eq!(lines[1].kind, '-');
+        assert_eq!(lines[1].text, "-- old comment");
+        assert_eq!(lines[2].kind, '+');
+        assert_eq!(lines[2].text, "++ increment");
+        assert_eq!(lines[3].kind, ' ');
+        assert_eq!(lines[4].kind, '@');
+        assert_eq!(lines[5].kind, '-');
+        assert_eq!(lines[5].text, "x");
+        assert_eq!(lines[6].kind, '+');
+        assert_eq!(lines[6].text, "y");
     }
 }

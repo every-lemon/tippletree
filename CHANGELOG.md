@@ -623,6 +623,7 @@ approval gate.
   titles and headings, and relative `.md` links rewritten to `.html`.
 
 ### TUI
+- Diff panel keeps hunk lines that begin with `---` or `+++`: `parse_diff` only treats those prefixes as file headers before the first hunk, so removed lines starting with `--` (SQL/Lua comments, YAML separators, markdown rules) and added lines starting with `++` now render.
 
 - Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.
 - Session picker rows truncate long session titles and metadata with an ellipsis inside the overlay border instead of overflowing or clipping.
