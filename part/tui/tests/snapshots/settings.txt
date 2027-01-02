@@ -1,4 +1,4 @@
- ✻ Tipple │ ●1 Open the settings overlay.          [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+ ✻ Tipple │ ●1 Open the settings overlay.              [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 › Open the settings overlay.
 
 
