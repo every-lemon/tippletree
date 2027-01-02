@@ -131,6 +131,14 @@ pub fn configured_public_key(public_key: Option<&str>) -> Result<Option<String>,
     Ok(Some(key))
 }
 
+fn record_verified_source(source: &str, index: &MarketplaceIndex) -> Result<(), String> {
+    if !tipple_config::is_remote_source(source) {
+        return Ok(());
+    }
+    let config_dir = tipple_config::paths().config_dir;
+    tipple_config::record_verified_index(&config_dir, source, &index.updated)
+}
+
 pub async fn configured_index_verified(
     index: Option<&str>,
     public_key: Option<&str>,
@@ -145,6 +153,7 @@ pub async fn configured_index_verified(
     let index = load_index_from(&source).await?;
     if let Some(key) = key {
         tipple_config::verify_index_signature(&index, &key)?;
+        record_verified_source(&source, &index)?;
     }
     Ok(index)
 }
@@ -163,6 +172,7 @@ pub async fn configured_index_verified_lenient(
     let lenient = load_index_lenient(&source).await?;
     if let Some(key) = key {
         tipple_config::verify_index_signature(&lenient.index, &key)?;
+        record_verified_source(&source, &lenient.index)?;
     }
     Ok(lenient)
 }
