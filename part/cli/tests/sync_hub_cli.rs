@@ -190,6 +190,37 @@ fn hub_download_skips_records_without_a_local_target() {
 }
 
 #[test]
+fn hub_status_skips_records_without_a_local_target() {
+    let hub_root = temp_root("hub-status-note");
+    let hub = start_hub(&hub_root);
+    let alice = temp_root("alice-status-note");
+
+    connect(&alice, &hub);
+    let project = alice.join("proj-beta");
+    fs::create_dir_all(project.join(".tippletree")).unwrap();
+    fs::write(
+        project.join(".tippletree").join("memory.md"),
+        "- beta note\n",
+    )
+    .unwrap();
+    let upload = run_tipple_in(&alice, &project, &["sync", "upload"]);
+    assert!(upload.status.success(), "{}", stdout(&upload));
+    assert!(
+        stdout(&upload).contains("projects/proj-beta/memory.md"),
+        "{}",
+        stdout(&upload)
+    );
+
+    let bob = temp_root("bob-status-note");
+    connect(&bob, &hub);
+    let status = run_tipple(&bob, &["sync", "status"]);
+    assert!(status.status.success(), "{}", stdout(&status));
+    let text = stdout(&status);
+    assert!(text.contains("pending download: 0"), "{text}");
+    assert!(!text.contains("projects/proj-beta/memory.md"), "{text}");
+}
+
+#[test]
 fn hub_download_replaces_an_untouched_local_file_with_the_newer_record() {
     let hub_root = temp_root("hub-clean");
     let hub = start_hub(&hub_root);
