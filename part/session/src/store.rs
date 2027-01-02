@@ -2530,6 +2530,9 @@ mod tests {
             .unwrap();
         first.set_pinned(true).unwrap();
         first.set_folder(Some("release")).unwrap();
+        first.append_message(&Message::user("one")).unwrap();
+        first.append_message(&Message::assistant("two")).unwrap();
+        first.append_message(&Message::assistant("three")).unwrap();
         first.add_bookmark(2, "reply two").unwrap();
         first.add_bookmark(0, "first").unwrap();
         let second = store.create("/repo", "model").unwrap();
