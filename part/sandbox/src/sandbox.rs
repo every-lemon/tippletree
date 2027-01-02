@@ -871,8 +871,42 @@ fn install_denial(tokens: &[String]) -> Option<String> {
         })
         .collect();
     for (index, token) in normalized.iter().enumerate() {
-        let next = normalized.get(index + 1).map(String::as_str);
-        let third = normalized.get(index + 2).map(String::as_str);
+        let mut subcommand = index + 1;
+        if matches!(
+            token.as_str(),
+            "npm"
+                | "pnpm"
+                | "bun"
+                | "yarn"
+                | "pip"
+                | "pip3"
+                | "pipx"
+                | "uv"
+                | "poetry"
+                | "pdm"
+                | "hatch"
+                | "pixi"
+        ) {
+            while let Some(argument) = normalized.get(subcommand) {
+                if matches!(
+                    argument.as_str(),
+                    "--prefix"
+                        | "--registry"
+                        | "--cache"
+                        | "--proxy"
+                        | "--directory"
+                        | "--userconfig"
+                ) {
+                    subcommand += 2;
+                } else if argument.starts_with('-') {
+                    subcommand += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        let next = normalized.get(subcommand).map(String::as_str);
+        let third = normalized.get(subcommand + 1).map(String::as_str);
         let blocked = match token.as_str() {
             "npm" | "pnpm" | "bun" => matches!(
                 next,
@@ -1406,6 +1440,9 @@ mod tests {
             "pnpm add vite",
             "yarn add react",
             "pip install requests",
+            "pip --isolated install requests",
+            "npm --prefix . install left-pad",
+            "uv --directory . pip install ruff",
             "python3 -m pip install requests",
             "python3 -mpip install requests",
             "python -mpip install requests",
