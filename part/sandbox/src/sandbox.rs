@@ -940,7 +940,9 @@ fn install_denial(tokens: &[String]) -> Option<String> {
                 matches!(next, Some("pull" | "run" | "build" | "login" | "push"))
             }
             "make" => matches!(next, Some("install")),
-            "python" | "python3" => next == Some("-m") && third == Some("pip"),
+            "python" | "python3" => {
+                (next == Some("-m") && third == Some("pip")) || next == Some("-mpip")
+            }
             _ => false,
         };
         if blocked {
@@ -1388,6 +1390,8 @@ mod tests {
             "yarn add react",
             "pip install requests",
             "python3 -m pip install requests",
+            "python3 -mpip install requests",
+            "python -mpip install requests",
             "uv pip install ruff",
             "cargo install ripgrep",
             "cargo add serde",
