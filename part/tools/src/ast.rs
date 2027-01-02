@@ -412,12 +412,27 @@ fn render_template(template: &str, captures: &[(String, String)]) -> String {
     rendered
 }
 
+pub fn valid_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_alphanumeric() || ch == '_')
+}
+
 pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Result<Value, String> {
     if from.trim().is_empty() {
         return Err("rename needs a non-empty identifier to replace".to_string());
     }
     if to.trim().is_empty() {
         return Err("rename needs a non-empty replacement identifier".to_string());
+    }
+    if !valid_identifier(from.trim()) {
+        return Err(format!("`{from}` is not a valid identifier"));
+    }
+    if !valid_identifier(to.trim()) {
+        return Err(format!("`{to}` is not a valid identifier"));
     }
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
@@ -542,6 +557,27 @@ mod tests {
             fs::read_to_string(&file).unwrap(),
             "fn alpha() -> i32 { 1 }\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_rejects_names_that_are_not_identifiers() {
+        let dir = temp_dir("identifier-shape");
+        let file = dir.join("demo.rs");
+        fs::write(&file, "fn alpha() -> i32 { 1 }\n").unwrap();
+        let spaced = rename_identifier(&file, "alpha", "new name", true).unwrap_err();
+        assert!(spaced.contains("not a valid identifier"), "{spaced}");
+        let digit = rename_identifier(&file, "alpha", "2beta", true).unwrap_err();
+        assert!(digit.contains("not a valid identifier"), "{digit}");
+        let bad_from = rename_identifier(&file, "a-b", "beta", true).unwrap_err();
+        assert!(bad_from.contains("not a valid identifier"), "{bad_from}");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "fn alpha() -> i32 { 1 }\n"
+        );
+        let ok = rename_identifier(&file, "alpha", "beta_2", true).unwrap();
+        assert_eq!(ok.get("renamed").and_then(Value::as_u64), Some(1));
+        assert!(fs::read_to_string(&file).unwrap().contains("fn beta_2()"));
         let _ = fs::remove_dir_all(&dir);
     }
 
