@@ -392,6 +392,32 @@ fn is_symlink_at(ctx: &ToolContext, raw: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn planned_action(item: &PlannedFile) -> &'static str {
+    match item {
+        PlannedFile::Add { .. } => "add",
+        PlannedFile::Delete { .. } => "delete",
+        PlannedFile::Update {
+            old_resolved,
+            new_resolved,
+            ..
+        } => {
+            if old_resolved == new_resolved {
+                "update"
+            } else {
+                "rename"
+            }
+        }
+    }
+}
+
+fn planned_label(item: &PlannedFile) -> &str {
+    match item {
+        PlannedFile::Add { label, .. }
+        | PlannedFile::Delete { label, .. }
+        | PlannedFile::Update { label, .. } => label,
+    }
+}
+
 fn create_parent_directory(parent: Option<&Path>) -> Result<(), ToolError> {
     let Some(parent) = parent else {
         return Ok(());
@@ -533,6 +559,10 @@ impl Tool for ApplyPatchTool {
             "type": "object",
             "properties": {
                 "patch": {"type": "string", "description": "Unified diff text"},
+                "dry_run": {
+                    "type": "boolean",
+                    "description": "Compute and report the changes without writing anything"
+                },
                 "force": {"type": "boolean", "description": "Bypass stale-read protection"}
             },
             "required": ["patch"]
@@ -548,6 +578,10 @@ impl Tool for ApplyPatchTool {
             .get("patch")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing patch".to_string()))?;
+        let dry_run = input
+            .get("dry_run")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let force = input.get("force").and_then(Value::as_bool).unwrap_or(false);
         let files = parse_patch(patch).map_err(ToolError::InvalidArgs)?;
         if !force {
@@ -566,6 +600,23 @@ impl Tool for ApplyPatchTool {
         let mut planned = Vec::new();
         for file in &files {
             planned.push(plan_file(file, ctx, force)?);
+        }
+        if dry_run {
+            let lines: Vec<String> = planned
+                .iter()
+                .map(|item| format!("would {} {}", planned_action(item), planned_label(item)))
+                .collect();
+            let content = lines.join("\n");
+            let display = ToolDisplay::new(ToolKind::Edit, "apply_patch")
+                .with_preview(first_lines(&content, 20))
+                .with_diff(patch.to_string());
+            return Ok(ToolOutput::new(
+                format!(
+                    "dry run: {} file(s) would change; nothing written\n{content}",
+                    planned.len()
+                ),
+                display,
+            ));
         }
         let mut summary = Vec::new();
         let mut applied: Vec<&PlannedFile> = Vec::new();
@@ -604,6 +655,43 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn dry_run_reports_the_planned_changes_without_writing() {
+        let dir = temp_dir("dry-run");
+        fs::write(dir.join("one.txt"), "alpha\nbeta\n").unwrap();
+        let patch = "--- a/one.txt\n+++ b/one.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+fresh\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let output = tool
+            .execute(json!({"patch": patch, "dry_run": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        assert!(
+            output
+                .content
+                .contains("dry run: 2 file(s) would change; nothing written"),
+            "{}",
+            output.content
+        );
+        assert!(
+            output.content.contains("would update one.txt"),
+            "{}",
+            output.content
+        );
+        assert!(
+            output.content.contains("would add new.txt"),
+            "{}",
+            output.content
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("one.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        assert!(!dir.join("new.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
