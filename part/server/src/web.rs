@@ -1554,12 +1554,18 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             };
             return match bridge.enqueue_task(prompt, Some(cwd)) {
                 Some(task) => write_json(&mut writer, 202, json!(task)).await,
-                None => write_json(
-                    &mut writer,
-                    429,
-                    json!({"error": format!("task queue is full ({MAX_QUEUED_TASKS} queued max)")}),
-                )
-                .await,
+                None => {
+                    write_json(
+                        &mut writer,
+                        429,
+                        json!({
+                            "error": format!("task queue is full ({MAX_QUEUED_TASKS} queued max)"),
+                            "code": "task_queue_full",
+                            "maxQueued": MAX_QUEUED_TASKS,
+                        }),
+                    )
+                    .await
+                }
             };
         }
         return write_json(&mut writer, 405, json!({"error": "method not allowed"})).await;
@@ -1953,6 +1959,32 @@ mod tests {
         }
         async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
             Ok(stream::pending::<Result<StreamEvent, ProviderError>>().boxed())
+        }
+    }
+
+    struct GateProvider {
+        gate: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl tipple_provider::Provider for GateProvider {
+        fn name(&self) -> &str {
+            "gate"
+        }
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            self.gate.notified().await;
+            Ok(stream::iter(vec![
+                Ok(StreamEvent::TextDelta {
+                    text: "gated".to_string(),
+                }),
+                Ok(StreamEvent::Done {
+                    stop_reason: StopReason::EndTurn,
+                }),
+            ])
+            .boxed())
         }
     }
 
@@ -3673,6 +3705,88 @@ mod tests {
                 "unexpected trailing SSE data: {trailing}"
             );
         }
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn task_queue_full_returns_named_error_and_completion_frees_slot() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let factory: crate::ProviderFactory = {
+            let gate = gate.clone();
+            Arc::new(move |_provider, _model| {
+                Ok(Arc::new(GateProvider { gate: gate.clone() })
+                    as Arc<dyn tipple_provider::Provider>)
+            })
+        };
+        let (handle, dir) = start_test_server_with(factory).await;
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"first"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let first: Value = serde_json::from_str(&body).unwrap();
+        let first_id = first["id"].as_str().unwrap().to_string();
+        wait_for_task_status(handle.addr, &first_id, "running").await;
+
+        for index in 0..MAX_QUEUED_TASKS {
+            let payload = json!({"prompt": format!("queued {index}")}).to_string();
+            let (status, _, _) = http_request(
+                handle.addr,
+                "POST",
+                "/tasks",
+                Some("test-token"),
+                Some(&payload),
+            )
+            .await;
+            assert_eq!(status, 202);
+        }
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"over capacity"}"#),
+        )
+        .await;
+        assert_eq!(status, 429);
+        let error: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(error["code"], "task_queue_full");
+        assert_eq!(error["maxQueued"], MAX_QUEUED_TASKS);
+        assert!(error["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("queue is full"));
+
+        gate.notify_one();
+        wait_for_task_status(handle.addr, &first_id, "completed").await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let (_, body, _) =
+                http_request(handle.addr, "GET", "/api/status", Some("test-token"), None).await;
+            let status_json: Value = serde_json::from_str(&body).unwrap();
+            if status_json["tasks"]["queued"].as_u64() == Some((MAX_QUEUED_TASKS - 1) as u64) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "completed task did not free a queue slot: {status_json}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"after completion"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
