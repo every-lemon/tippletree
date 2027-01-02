@@ -778,6 +778,20 @@ pub fn validate_config(
             }
         }
     }
+    if config.remote.ssh.port == Some(0) {
+        issues.push(ConfigIssue::error(
+            "remote.ssh.port",
+            "ssh port must be between 1 and 65535",
+        ));
+    }
+    for (name, profile) in &config.remote.ssh_profiles {
+        if profile.port == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("remote.ssh_profiles.{name}.port"),
+                "ssh port must be between 1 and 65535",
+            ));
+        }
+    }
     if config.remote.docker.workdir.trim().is_empty() {
         issues.push(ConfigIssue::error(
             "remote.docker.workdir",
@@ -2829,6 +2843,46 @@ mod tests {
                 .any(|issue| issue.key.starts_with("subagents.")),
             "{:?}",
             defaults
+        );
+    }
+
+    #[test]
+    fn validation_rejects_zero_ssh_ports() {
+        let mut config = Config::default();
+        config.remote.ssh.port = Some(0);
+        config.remote.ssh_profiles.insert(
+            "prod".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(0),
+                ..Default::default()
+            },
+        );
+        config.remote.ssh_profiles.insert(
+            "staging".to_string(),
+            tipple_config::SshRemoteConfig {
+                port: Some(2222),
+                ..Default::default()
+            },
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: remote.ssh.port: ssh port must be between 1 and 65535"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: remote.ssh_profiles.prod.port: ssh port must be between 1 and 65535"
+            ),
+            "{joined}"
+        );
+        assert!(
+            !joined.contains("remote.ssh_profiles.staging.port"),
+            "{joined}"
         );
     }
 
