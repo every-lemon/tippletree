@@ -266,14 +266,51 @@ mod tests {
         }
     }
 
+    fn search_workspace() -> (PathBuf, ToolContext) {
+        let root = std::env::temp_dir().join(format!("tipple-ast-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "fn hello() { let value = 1; }\n").unwrap();
+        let ctx = ToolContext::new(&root);
+        (root, ctx)
+    }
+
     #[tokio::test]
-    async fn ast_search_reports_an_invalid_query_as_tool_error_output() {
+    async fn ast_search_finds_matches_in_the_workspace() {
+        let (root, ctx) = search_workspace();
         let output = (&AstSearchTool as &dyn Tool)
-            .execute(json!({"query": "(((("}), &ctx())
+            .execute(json!({"query": "(identifier) @id", "path": "src"}), &ctx)
             .await
             .unwrap();
-        assert!(output.is_error);
-        assert!(!output.content.is_empty());
+        assert!(!output.is_error, "{}", output.content);
+        let parsed: Value = serde_json::from_str(&output.content).expect("search JSON");
+        assert!(
+            parsed["count"].as_u64().unwrap_or(0) >= 1,
+            "{}",
+            output.content
+        );
+        assert_eq!(parsed["errors"].as_array().map(Vec::len), Some(0));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn ast_search_reports_query_errors_without_failing() {
+        let (root, ctx) = search_workspace();
+        let output = (&AstSearchTool as &dyn Tool)
+            .execute(json!({"query": "((((", "path": "src"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        let parsed: Value = serde_json::from_str(&output.content).expect("search JSON");
+        assert!(
+            parsed["errors"]
+                .as_array()
+                .map(|errors| !errors.is_empty())
+                .unwrap_or(false),
+            "{}",
+            output.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
