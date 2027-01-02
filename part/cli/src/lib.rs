@@ -6386,6 +6386,19 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
     out
 }
 
+fn narrow_search_results(
+    results: Vec<tipple_session::SessionSearchResult>,
+    allowed: Option<std::collections::HashSet<String>>,
+) -> Vec<tipple_session::SessionSearchResult> {
+    match allowed {
+        Some(ids) => results
+            .into_iter()
+            .filter(|result| ids.contains(&result.session_id))
+            .collect(),
+        None => results,
+    }
+}
+
 fn session_matches_text(summary: &tipple_session::SessionSummary, needle: &str) -> bool {
     let contains = |value: &str| value.to_ascii_lowercase().contains(needle);
     if [
@@ -7111,8 +7124,32 @@ async fn sessions_command(args: SessionsArgs) -> Output {
     }
     if let Some(query) = &args.search {
         let filter = session_search_filter(args.cwd.clone(), args.model.clone(), args.since);
+        let narrowed =
+            !args.tags.is_empty() || args.folder.is_some() || args.unfiled || args.pinned;
+        let allowed = if narrowed {
+            match store.list() {
+                Ok(summaries) => Some(
+                    filter_sessions(
+                        summaries,
+                        &args.tags,
+                        args.folder.as_deref(),
+                        args.unfiled,
+                        None,
+                        args.pinned,
+                    )
+                    .into_iter()
+                    .map(|summary| summary.id)
+                    .collect::<std::collections::HashSet<String>>(),
+                ),
+                Err(err) => return sessions_error(err),
+            }
+        } else {
+            None
+        };
         return match store.search_with(query, &filter) {
-            Ok(results) => Output::ok(format_session_search(&results)),
+            Ok(results) => Output::ok(format_session_search(&narrow_search_results(
+                results, allowed,
+            ))),
             Err(err) => sessions_error(err),
         };
     }
@@ -11440,6 +11477,34 @@ mod tests {
         assert_eq!(by_id[0].id, "bbb");
         let ui = filter_sessions(summaries, &["ui".to_string()], None, false, None, false);
         assert_eq!(ui.len(), 2);
+    }
+
+    #[test]
+    fn search_results_keep_only_sessions_that_pass_the_list_filters() {
+        let results = vec![
+            tipple_session::SessionSearchResult {
+                session_id: "aaa".to_string(),
+                title: Some("Fix compile".to_string()),
+                last_used: 2,
+                snippet: "compile".to_string(),
+                message_index: 0,
+                score: 1.0,
+            },
+            tipple_session::SessionSearchResult {
+                session_id: "bbb".to_string(),
+                title: None,
+                last_used: 3,
+                snippet: "compile".to_string(),
+                message_index: 0,
+                score: 0.5,
+            },
+        ];
+        let allowed: std::collections::HashSet<String> =
+            std::collections::HashSet::from(["bbb".to_string()]);
+        let narrowed = narrow_search_results(results.clone(), Some(allowed));
+        assert_eq!(narrowed.len(), 1);
+        assert_eq!(narrowed[0].session_id, "bbb");
+        assert_eq!(narrow_search_results(results, None).len(), 2);
     }
 
     #[test]
