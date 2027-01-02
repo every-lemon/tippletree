@@ -55,10 +55,7 @@ fn nonempty(value: Option<String>) -> Option<String> {
 }
 
 fn entry_for(config: &Config) -> Option<&tipple_config::ProviderConfig> {
-    config
-        .providers
-        .get("vertex")
-        .or_else(|| config.providers.get("VERTEX"))
+    config.provider_config("vertex")
 }
 
 fn default_adc_path(lookup: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
