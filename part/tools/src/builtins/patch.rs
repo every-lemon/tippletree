@@ -54,7 +54,7 @@ fn count_changes(file: &PatchFile) -> (usize, usize) {
 }
 
 fn read_existing(path: &Path) -> Result<Option<String>, String> {
-    match fs::read_to_string(path) {
+    match tipple_sandbox::read_to_string_no_follow(path) {
         Ok(content) => Ok(Some(content)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.to_string()),
@@ -182,12 +182,17 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
             match (updated, &original) {
                 (Ok(content), Some(original)) => {
                     let renamed = old_resolved != new_resolved;
+                    let overwritten = if renamed {
+                        read_existing(&new_resolved).unwrap_or(None)
+                    } else {
+                        None
+                    };
                     let mut steps = vec![Step {
                         label: new_path.clone(),
                         path: new_resolved.clone(),
                         op: StepOp::Write(content.clone()),
                         previous: if renamed {
-                            None
+                            overwritten
                         } else {
                             Some(original.clone())
                         },
@@ -501,6 +506,22 @@ impl Tool for PatchTool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn read_existing_refuses_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("tipple-patch-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.txt");
+        fs::write(&target, "content").unwrap();
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = read_existing(&link).unwrap_err();
+        assert!(err.contains("Too many levels of symbolic links"), "{err}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "content");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "tipple-patch-tool-{label}-{}-{}",
@@ -628,6 +649,31 @@ mod tests {
             "alpha\nbeta\n"
         );
         assert!(dir.join("blocked.txt").is_dir());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_later_section_restores_an_overwritten_rename_target() {
+        let dir = temp_dir("rename-rollback");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let ctx = ToolContext::new(&dir);
+        let output = PatchTool
+            .execute(json!({"patch": patch, "apply": true, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error, "{}", output.content);
+        assert!(output.content.contains("rolled back"));
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -290,6 +290,7 @@ enum PlannedFile {
         label: String,
         content: String,
         original: String,
+        overwritten: Option<String>,
     },
 }
 
@@ -340,12 +341,18 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<Planned
                 })?;
             let content =
                 apply_hunks(&original, &file.hunks, false).map_err(ToolError::InvalidArgs)?;
+            let overwritten = if old_resolved != new_resolved {
+                tipple_sandbox::read_to_string_no_follow(&new_resolved).ok()
+            } else {
+                None
+            };
             Ok(PlannedFile::Update {
                 old_resolved,
                 new_resolved,
                 label: new_path.clone(),
                 content,
                 original,
+                overwritten,
             })
         }
         (None, None) => Err(ToolError::InvalidArgs(
@@ -435,14 +442,26 @@ fn rollback_planned(applied: &[&PlannedFile], ctx: &ToolContext) {
                 old_resolved,
                 new_resolved,
                 original,
+                overwritten,
                 ..
             } => {
                 if old_resolved == new_resolved {
                     let _ = tipple_sandbox::write_file_no_follow(new_resolved, original.as_bytes());
                     ctx.record_content(new_resolved, original);
                 } else {
-                    let _ = fs::remove_file(new_resolved);
-                    ctx.forget_content(new_resolved);
+                    match overwritten {
+                        Some(previous) => {
+                            let _ = tipple_sandbox::write_file_no_follow(
+                                new_resolved,
+                                previous.as_bytes(),
+                            );
+                            ctx.record_content(new_resolved, previous);
+                        }
+                        None => {
+                            let _ = fs::remove_file(new_resolved);
+                            ctx.forget_content(new_resolved);
+                        }
+                    }
                     let _ = tipple_sandbox::write_file_no_follow(old_resolved, original.as_bytes());
                     ctx.record_content(old_resolved, original);
                 }
@@ -901,6 +920,31 @@ mod tests {
             "alpha\ngamma\n"
         );
         assert!(!dir.join("old.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_later_section_restores_an_overwritten_rename_target() {
+        let dir = temp_dir("rename-rollback");
+        fs::write(dir.join("old.txt"), "alpha\nbeta\n").unwrap();
+        fs::write(dir.join("new.txt"), "already here\n").unwrap();
+        fs::create_dir_all(dir.join("blocked.txt")).unwrap();
+        let patch = "--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n--- /dev/null\n+++ b/blocked.txt\n@@ -0,0 +1,1 @@\n+new file\n";
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let error = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Is a directory"), "{error}");
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "already here\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("old.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

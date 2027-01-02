@@ -7,6 +7,7 @@
 - Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
+- The `grep`, `glob`, `patch` and `notebook` tools now open the checked path with `O_NOFOLLOW`, matching `read`, so a component swapped for a symlink after the sandbox check fails instead of reading a file outside the workspace.
 - `tipple update` no longer picks an archive it cannot unpack: a `.tar.xz`, `.tar.bz2`, `.tar.zst`, or `.7z` asset (and its
   `.sha256`) is skipped when choosing the download, and `extract_binary` fails with a named error instead of staging the
   compressed file as the executable.

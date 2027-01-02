@@ -63,4 +63,22 @@ if "$extractor" >/dev/null 2>&1; then
   fail "a missing tag argument should exit nonzero"
 fi
 
+cat > "$tmp/ORDERED.md" <<'EOF'
+# Changelog
+
+## 0.3.0
+
+Stable three.
+
+## 0.3.0-beta.1
+
+Beta one.
+
+EOF
+
+out="$("$extractor" v0.3.0-beta.1 "$tmp/ORDERED.md")"
+case "$out" in *"## 0.3.0-beta.1"*) ;; *) fail "exact prerelease section was not preferred over the base section" ;; esac
+case "$out" in *"Beta one."*) ;; *) fail "exact prerelease section body missing" ;; esac
+case "$out" in *"Stable three."*) fail "the base section leaked into an exact prerelease match" ;; esac
+
 echo "release-notes.sh: all checks passed"

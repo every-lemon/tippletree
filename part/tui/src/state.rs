@@ -1880,8 +1880,15 @@ impl TuiState {
         };
         match active {
             Some((_, query)) => {
-                if self.mention.as_ref().map(|state| state.query.as_str()) != Some(query.as_str()) {
-                    self.mention = Some(MentionState { query, selected: 0 });
+                let matches =
+                    fuzzy_filter(&query, &self.workspace_files, MAX_MENTION_MATCHES).len();
+                match self.mention.as_mut() {
+                    Some(state) if state.query == query => {
+                        state.selected = state.selected.min(matches.saturating_sub(1));
+                    }
+                    _ => {
+                        self.mention = Some(MentionState { query, selected: 0 });
+                    }
                 }
             }
             None => self.mention = None,
@@ -8252,6 +8259,30 @@ mod tests {
         assert_eq!(state.input, format!("check @{expected} "));
         assert!(state.mention.is_none());
         assert_eq!(state.cursor, state.input.chars().count());
+    }
+
+    #[test]
+    fn refreshing_workspace_files_clamps_the_mention_selection() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "src/a.rs".to_string(),
+            "src/b.rs".to_string(),
+            "src/c.rs".to_string(),
+        ])));
+        typed(&mut state, "@src");
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.mention_index(), 2);
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "src/a.rs".to_string()
+        ])));
+        assert_eq!(state.mention.as_ref().unwrap().selected, 0);
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "src/a.rs".to_string(),
+            "src/b.rs".to_string(),
+            "src/c.rs".to_string(),
+        ])));
+        assert_eq!(state.mention.as_ref().unwrap().selected, 0);
     }
 
     #[test]

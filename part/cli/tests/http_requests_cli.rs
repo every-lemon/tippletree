@@ -229,6 +229,56 @@ fn http_run_allows_redirects_to_private_hosts_with_the_opt_in() {
 }
 
 #[test]
+fn http_run_honours_offline_mode() {
+    use std::collections::BTreeMap;
+    use tipple_tools::http_mock::{MockRoute, MockServer};
+
+    let root = temp_root("offline");
+    let work = root.join("work");
+    let server = MockServer::start(vec![MockRoute {
+        method: "GET".to_string(),
+        path: "/health".to_string(),
+        status: 200,
+        headers: BTreeMap::new(),
+        body: "ok".to_string(),
+    }])
+    .unwrap();
+    fs::write(
+        work.join(".tippletree")
+            .join("http-requests")
+            .join("api.toml"),
+        format!(
+            "[health]\nurl = \"{{{{base}}}}/health\"\nparams = {{ base = \"{}\" }}\n",
+            server.base_url()
+        ),
+    )
+    .unwrap();
+
+    let flag = run_tipple(
+        &root,
+        &work,
+        &["--offline", "http", "run", "health", "--allow-private"],
+    );
+    assert!(!flag.status.success());
+    let stderr = String::from_utf8_lossy(&flag.stderr);
+    assert!(stderr.contains("offline mode"), "{stderr}");
+
+    let env = Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .current_dir(&work)
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("TIPPLETREE_OFFLINE", "1")
+        .args(["http", "run", "health", "--allow-private"])
+        .output()
+        .unwrap();
+    assert!(!env.status.success());
+    let stderr = String::from_utf8_lossy(&env.stderr);
+    assert!(stderr.contains("offline mode"), "{stderr}");
+    assert!(server.records().is_empty());
+}
+
+#[test]
 fn http_list_finds_project_requests_from_a_subdirectory() {
     let root = temp_root("nested");
     let work = root.join("work");
