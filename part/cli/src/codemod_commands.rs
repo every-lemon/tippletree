@@ -84,7 +84,7 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         id: "rename-method",
-        description: "Rename a method call on any receiver across Rust, Python, TypeScript, and Go",
+        description: "Rename a method and its call sites across Rust, Python, TypeScript, and Go",
         args: &["from", "to"],
         query: |language| {
             match language {
