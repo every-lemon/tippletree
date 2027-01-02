@@ -682,9 +682,10 @@ mod tests {
         let link = dir.join("link.ipynb");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let err = read_notebook(&link).unwrap_err();
+        let debug = format!("{err:?}");
         assert!(
-            matches!(err, ToolError::Io(message) if message.contains("Too many levels of symbolic links")),
-            "{err:?}"
+            matches!(&err, ToolError::Io(text) if text.contains("Too many levels of symbolic links")),
+            "{debug}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
