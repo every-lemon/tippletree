@@ -9,6 +9,7 @@ pub enum PolicyAction {
     Read,
     Write,
     Exec,
+    Net,
 }
 
 impl PolicyAction {
@@ -17,6 +18,7 @@ impl PolicyAction {
             "read" => Some(Self::Read),
             "write" => Some(Self::Write),
             "exec" => Some(Self::Exec),
+            "net" | "network" => Some(Self::Net),
             _ => None,
         }
     }
@@ -26,6 +28,7 @@ impl PolicyAction {
             Self::Read => "read",
             Self::Write => "write",
             Self::Exec => "exec",
+            Self::Net => "net",
         }
     }
 
@@ -59,6 +62,7 @@ fn tool_action(tool: &str, args: &Value) -> Option<PolicyAction> {
                 Some(PolicyAction::Read)
             }
         }
+        "http_request" | "web_fetch" => Some(PolicyAction::Net),
         other => PolicyAction::for_tool(other),
     }
 }
@@ -102,7 +106,7 @@ impl PolicyRule {
     pub fn from_config(config: &PolicyRuleConfig) -> Result<Self, String> {
         let action = PolicyAction::parse(&config.action).ok_or_else(|| {
             format!(
-                "unknown action `{}` (use read, write, or exec)",
+                "unknown action `{}` (use read, write, exec, or net)",
                 config.action
             )
         })?;
@@ -300,7 +304,7 @@ impl PolicyRuleSet {
             .rules
             .iter()
             .filter(|rule| {
-                if rule.action != action || !matches_any(&rule.pattern, &candidates) {
+                if rule.action != action || !matches_any(&rule.pattern, &candidates, action) {
                     return false;
                 }
                 if chained
@@ -608,6 +612,13 @@ fn strip_leading_env_assignments(command: &str) -> String {
 
 fn target_candidates(action: PolicyAction, target: &str, root: &Path) -> Candidates {
     let trimmed = target.trim();
+    if action == PolicyAction::Net {
+        let host = host_from_url(trimmed).unwrap_or_else(|| trimmed.to_ascii_lowercase());
+        return Candidates {
+            primary: host.clone(),
+            values: vec![host],
+        };
+    }
     if action == PolicyAction::Exec {
         let mut values = vec![trimmed.to_string()];
         let stripped = strip_leading_env_assignments(trimmed);
@@ -697,15 +708,28 @@ fn has_shell_operator(command: &str) -> bool {
         .any(|operator| command.contains(operator))
 }
 
-fn matches_any(pattern: &str, candidates: &Candidates) -> bool {
+fn matches_any(pattern: &str, candidates: &Candidates, action: PolicyAction) -> bool {
     if pattern == "*" {
         return true;
     }
-    match Pattern::new(pattern) {
-        Ok(compiled) => candidates
-            .values
-            .iter()
-            .any(|candidate| compiled.matches(candidate)),
+    let net = action == PolicyAction::Net;
+    let compiled = if net {
+        Pattern::new(&pattern.to_ascii_lowercase())
+    } else {
+        Pattern::new(pattern)
+    };
+    match compiled {
+        Ok(compiled) => {
+            let options = glob::MatchOptions {
+                case_insensitive: net,
+                require_literal_separator: false,
+                require_literal_leading_dot: false,
+            };
+            candidates
+                .values
+                .iter()
+                .any(|candidate| compiled.matches_with(candidate, options))
+        }
         Err(_) => candidates.values.iter().any(|value| value == pattern),
     }
 }
@@ -763,6 +787,22 @@ fn patch_paths(patch: &str) -> Vec<String> {
     paths
 }
 
+pub fn host_from_url(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let rest = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host.split(':').next().unwrap_or(host);
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
 fn tool_target(tool: &str, args: &Value) -> Option<String> {
     match tool {
         "shell" | "background_jobs" | "lint" | "coverage" | "dependency_audit" | "test_run"
@@ -773,6 +813,10 @@ fn tool_target(tool: &str, args: &Value) -> Option<String> {
         "read" | "write" | "edit" | "grep" | "glob" | "ls" | "notebook" => {
             args.get("path").and_then(Value::as_str).map(str::to_string)
         }
+        "http_request" | "web_fetch" => args
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(host_from_url),
         "ast_edit" => Some(
             args.get("path")
                 .and_then(Value::as_str)
@@ -1256,5 +1300,50 @@ mod tests {
         assert!(evaluation.explanation.contains("read rule"));
         let safe = rules.evaluate_with_home(PolicyAction::Exec, "cat src/main.rs", &root(), None);
         assert_eq!(safe.decision, None);
+    }
+
+    #[test]
+    fn network_rules_match_hosts_by_wildcard() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("net", "*.github.com", "allow"),
+            config("net", "pastebin.com", "deny"),
+        ])
+        .unwrap();
+        let root = root();
+        let allowed = rules
+            .evaluate_tool(
+                "http_request",
+                &json!({"url": "https://API.GitHub.com/repos"}),
+                &root,
+            )
+            .unwrap();
+        assert_eq!(allowed.decision, Some(PolicyDecision::Allow));
+        assert_eq!(allowed.target, "api.github.com");
+        let denied = rules
+            .evaluate_tool(
+                "web_fetch",
+                &json!({"url": "https://pastebin.com/raw?id=1"}),
+                &root,
+            )
+            .unwrap();
+        assert_eq!(denied.decision, Some(PolicyDecision::Deny));
+        let unmatched = rules.evaluate_tool(
+            "http_request",
+            &json!({"url": "https://example.org/data"}),
+            &root,
+        );
+        assert!(unmatched.is_none(), "{unmatched:?}");
+    }
+
+    #[test]
+    fn network_rules_can_ask_for_unknown_hosts() {
+        let rules = PolicyRuleSet::from_config(&[config("net", "*", "ask")]).unwrap();
+        let evaluation = rules.evaluate("net", "example.org", &root());
+        assert_eq!(evaluation.decision, Some(PolicyDecision::Ask));
+        assert_eq!(
+            host_from_url("https://user:pass@Example.org:8443/path").as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(host_from_url("not a url"), Some("not a url".to_string()));
     }
 }
