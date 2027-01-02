@@ -18,6 +18,7 @@ First release of TippleTree, a terminal coding agent.
 - `tipple release` and `tipple changelog` draft version bumps, changelog sections, and GitHub release notes; `tipple man [command...]` writes roff man pages for every subcommand.
 - Generic exit-code convention: usage errors exit 2 and handled failures exit 1 across commands, including sessions formats, remote targets, and empty container commands.
 - `tipple replay <fixture>` and `tipple notify` for offline fixture replay and terminal notifications.
+- `tipple remote run|sync|copy --json` failures emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON shape.
 - Changelog sections group entries by area with a first-release summary in [docs/whats-new.md](docs/whats-new.md).
 
 ### Agent loop and tools
@@ -47,6 +48,7 @@ First release of TippleTree, a terminal coding agent.
 - Secret health: log scrubbing, crash-report redaction, hash-chained tool-call audit log with redaction, and redacted `tipple bug bundle` output.
 - Approval forwarding to a phone (`/approve` links, ntfy/webhook `[approval_push]`), batched and queued approvals, and `tipple approvals` telemetry for repeated allow/deny decisions.
 - Web URL policy: private-host blocking, WHATWG IPv4 host normalization, redirect re-checks on every hop, and credential-safe redirect guards that compare origins.
+- Safeguard egress checks treat a tool URL whose host cannot be parsed (a single-label host like `http://intranet/api`, or a non-dotted IPv4 form) as an unknown host that needs confirmation instead of skipping the check.
 
 ### Sessions, exports, and replay
 
@@ -93,7 +95,7 @@ First release of TippleTree, a terminal coding agent.
 - Keybinding presets (`vim`, `emacs`, `chrome`), remappable keys, `/memory`, `/usage`, `/explain`, visual copy mode, transcript find, and `/sessions` picker.
 - Notifications and sound: OSC 777 notices and bells on long-turn completion or approval requests while unfocused, `tipple notify`, and `TIPPLETREE_NOTIFY_COMMAND`.
 - Interface i18n for English, Spanish, German, and French; `/screen-reader` mode; `NO_COLOR` rendering.
-- TUI fixes: approval queue ordering, stale error toasts, model-picker clamping, session-picker truncation, composer history draft restore, cursor display columns, and search-result clamping.
+- TUI fixes: the settings shortcut stays inert under the model picker, session picker, and slash-command palette; approval queue ordering, stale error toasts, model-picker clamping, session-picker truncation, composer history draft restore, cursor display columns, and search-result clamping.
 
 ### Documentation, release, and CI
 
