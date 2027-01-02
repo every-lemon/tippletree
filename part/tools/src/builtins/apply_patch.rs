@@ -256,7 +256,8 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
                 fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
             }
             let content = apply_hunks("", &file.hunks, true).map_err(ToolError::InvalidArgs)?;
-            fs::write(&resolved, &content).map_err(|err| ToolError::Io(err.to_string()))?;
+            tipple_sandbox::write_file_no_follow(&resolved, content)
+                .map_err(|err| ToolError::Io(err.to_string()))?;
             ctx.record_content(&resolved, &content);
             Ok(("added".to_string(), new_path.clone()))
         }
@@ -283,7 +284,8 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
             if let Some(parent) = new_resolved.parent() {
                 fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
             }
-            fs::write(&new_resolved, &updated).map_err(|err| ToolError::Io(err.to_string()))?;
+            tipple_sandbox::write_file_no_follow(&new_resolved, &updated)
+                .map_err(|err| ToolError::Io(err.to_string()))?;
             ctx.record_content(&new_resolved, &updated);
             if old_resolved != new_resolved {
                 let _ = fs::remove_file(&old_resolved);

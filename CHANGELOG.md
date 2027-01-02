@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+Writes from the `write`, `edit`, `apply_patch` and `notebook` tools open the
+checked path with `O_NOFOLLOW` on Unix, so a symlink swapped in between
+`check_path` and the write fails with `ELOOP` instead of sending the write
+outside the workspace.
+
 - `tipple dashboard serve` gained an editor action: `POST /api/actions/report`
   renders the dashboard HTML and writes it to `dashboard-report.html` in the
   workspace folder (or the served directory), answering the written path and
