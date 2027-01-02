@@ -128,6 +128,11 @@ validates the value before saving:
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
+`tipple config unset <key>` removes one dotted key from `config.toml` and
+leaves the rest of the file as it was. A key that is not set exits 1 with a
+message naming the key and does not rewrite the file; `--json` prints the
+result (`key`, `removed`, and `error` on failure) as JSON.
+
 ### API keys and the OS keychain
 
 `tipple auth set <provider> <key>` stores the key in the OS keychain when one

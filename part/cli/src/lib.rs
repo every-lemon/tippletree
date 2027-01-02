@@ -1686,6 +1686,13 @@ pub enum ConfigAction {
         #[arg(help = "New value")]
         value: String,
     },
+    #[command(about = "Remove one config key from config.toml")]
+    Unset {
+        #[arg(help = "Config key to remove, e.g. general.model")]
+        key: String,
+        #[arg(long, help = "Print the result as JSON")]
+        json: bool,
+    },
     #[command(about = "Manage named config profiles")]
     Profile(ProfileArgs),
 }
@@ -2407,7 +2414,7 @@ pub enum Command {
     Knowledge(KnowledgeArgs),
     #[command(about = "Check for and apply updates")]
     Update(UpdateArgs),
-    #[command(about = "Show, validate, migrate, or set configuration")]
+    #[command(about = "Show, validate, migrate, set, or unset configuration")]
     Config(ConfigArgs),
     #[command(about = "List, add, remove, or test MCP servers")]
     Mcp(McpArgs),
@@ -9540,6 +9547,9 @@ fn config_command(args: ConfigArgs) -> Output {
                 Ok(changed) => Output::ok(format!("{changed}\n")),
                 Err(err) => Output::error(format!("tipple config: {err}")),
             }
+        }
+        Some(ConfigAction::Unset { key, json }) => {
+            config_commands::unset_config_key(&paths.config_file, &key, json)
         }
     }
 }
