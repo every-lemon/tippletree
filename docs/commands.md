@@ -2412,6 +2412,8 @@ defaults (theme, default provider/model, tool permissions, providers).
 | Subcommand | What it does |
 | --- | --- |
 | `tipple config` | print config path, existence, and effective defaults |
+| `tipple config list` | list effective config keys with token/secret values masked |
+| `tipple config get <key>` | print one effective config value, including secrets |
 | `tipple config show` | print effective config as TOML with secrets redacted |
 | `tipple config validate` | validate values and print issues with key paths; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
@@ -2609,7 +2611,7 @@ Job records and output logs live under `<state dir>/jobs/`; see
 `background_jobs` tool.
 
 ```sh
-tipple jobs list
+tipple jobs list [--json]
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
@@ -2617,7 +2619,9 @@ tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
-`show` prints the job metadata and the last `--tail` lines of output
+`list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
+`status`, `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`, `logPath`,
+`running`), or `[]` when there are no jobs. `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
 `wait` blocks until the job ends or `--timeout` seconds pass (default 60),

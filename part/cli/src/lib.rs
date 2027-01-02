@@ -1656,6 +1656,13 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
+    #[command(about = "List effective config keys with secret values masked")]
+    List,
+    #[command(about = "Print one effective config value")]
+    Get {
+        #[arg(help = "Config key, e.g. providers.openai.api_key")]
+        key: String,
+    },
     #[command(about = "Print the effective config as redacted TOML")]
     Show,
     #[command(about = "Validate config values and print issues with key paths")]
@@ -3366,7 +3373,10 @@ pub struct JobsArgs {
 #[derive(Subcommand, Debug)]
 pub enum JobsAction {
     #[command(about = "List background jobs")]
-    List,
+    List {
+        #[arg(long, help = "Emit the jobs as JSON")]
+        json: bool,
+    },
     #[command(about = "Show one job's details and output tail")]
     Show {
         #[arg(help = "Job id")]
@@ -4181,9 +4191,17 @@ fn jobs_wait(registry: &tipple_jobs::JobRegistry, id: &str, timeout: u64, json: 
 
 fn jobs_command(args: JobsArgs) -> Output {
     let registry = tipple_jobs::JobRegistry::from_env();
-    match args.action.unwrap_or(JobsAction::List) {
-        JobsAction::List => match registry.list() {
-            Ok(records) => Output::ok(format_jobs_list(&records)),
+    match args.action.unwrap_or(JobsAction::List { json: false }) {
+        JobsAction::List { json } => match registry.list() {
+            Ok(records) => {
+                if json {
+                    let payload: Vec<serde_json::Value> =
+                        records.iter().map(job_record_json).collect();
+                    Output::ok(format!("{}\n", serde_json::Value::Array(payload)))
+                } else {
+                    Output::ok(format_jobs_list(&records))
+                }
+            }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
         JobsAction::Show { id, tail } => match registry.get(&id) {
@@ -9368,6 +9386,13 @@ fn config_command(args: ConfigArgs) -> Output {
             Output::ok(report)
         }
         Some(ConfigAction::Profile(args)) => config_commands::profile_command(args.action),
+        Some(ConfigAction::List) => Output::ok(config_commands::format_config_list(&config)),
+        Some(ConfigAction::Get { key }) => {
+            match config_commands::config_value_for_key(&config, &key) {
+                Ok(value) => Output::ok(format!("{key} = {value}\n")),
+                Err(err) => Output::error(format!("tipple config: {err}")),
+            }
+        }
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
         Some(ConfigAction::Validate) => {
             let themes = tipple_tui::theme::theme_names();
