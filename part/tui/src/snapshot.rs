@@ -64,6 +64,9 @@ fn ansi_text(buffer: &Buffer) -> String {
                 current = Some(style);
             }
             out.push(cell.ch);
+            for mark in cell.combining() {
+                out.push(*mark);
+            }
             if cell.width == 2 {
                 out.push(' ');
             }
@@ -317,5 +320,15 @@ mod tests {
         let mut buffer = Buffer::new(4, 1);
         assert!(buffer.set(0, 0, Cell::new('東')));
         assert_eq!(ansi_text(&buffer), "\u{1b}[0m東 \u{1b}[0m\n");
+    }
+
+    #[test]
+    fn ansi_text_keeps_combining_marks_with_their_base_cell() {
+        let mut buffer = Buffer::new(4, 1);
+        let mut cell = Cell::new('e');
+        assert!(cell.push_combining('\u{301}'));
+        assert!(buffer.set(0, 0, cell));
+        assert!(buffer.set(1, 0, Cell::new('x')));
+        assert_eq!(ansi_text(&buffer), "\u{1b}[0me\u{301}x\u{1b}[0m\n");
     }
 }

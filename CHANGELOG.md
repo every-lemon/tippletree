@@ -10,6 +10,10 @@ First release of TippleTree, a terminal coding agent.
   reasoning, the web UI clears the streaming bubble, the `tipple serve`
   protocol adds a `message/reset` notification, and the replay transcript
   drops the abandoned text.
+Web policy now canonicalizes the host with the WHATWG IPv4 rules, so integer,
+hex, octal and short host forms such as `http://2130706433/` or
+`http://127.1/` are recognised as the loopback or private address they resolve
+to and rejected by the private-host guard and by host deny entries.
 - File write tools open the checked path with `O_NOFOLLOW` on Unix
   (`tipple_sandbox::write_file_no_follow`), so a symlink swapped in after the
   path check makes the write fail instead of landing outside the workspace.
@@ -18,7 +22,6 @@ Shell allowlist mode now looks through wrapper programs (`env`, `nice`,
 `nohup`, `timeout`, `stdbuf`, `time`, `command`, `exec`) and requires the wrapped
 command to match an entry, so listing `env` or `timeout` no longer allows any
 command they wrap; `xargs` always asks.
-
 - Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
 - Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
 - A model-supplied `command` override passed to `lint`, `coverage`,
@@ -151,6 +154,7 @@ approval gate.
   query string, or an invalid glob pattern instead of accepting a route that can
   never match a request.
 
+- Crash report secret scrubbing covers sensitive environment values: values of environment variables whose name contains KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or AUTH (at least 8 characters) are redacted wherever they appear in a report or the panic note, not only when prefixed by `NAME=`.
 - Panic hook can no longer abort the process: the hook body runs inside `catch_unwind` and falls back to the previous (default) hook when the crash report cannot be written or anything in the hook fails, and it writes its note with a failure-tolerant `writeln!` so a closed stderr cannot turn a panic into a double-panic abort.
 - Crash report log tail is read bounded: the panic hook seeks to the last 8 KB of the log file instead of reading the whole file into memory, so a large log (for example a `[general] log_file` pointing at a multi-gigabyte file) can no longer stall or exhaust memory while a crash report is being written.
 - Crash report retention: writing a new panic report prunes older `crash-*.log` files so only the newest 20 are kept; `tipple crash-report --list` shows the newest first.
@@ -664,6 +668,7 @@ approval gate.
 
 ### TUI
 
+- Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
 - Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
 - Toast banners are suppressed while the friendly error card is visible so a transient status toast cannot cover an error.

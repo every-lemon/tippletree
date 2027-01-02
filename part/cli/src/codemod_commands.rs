@@ -65,7 +65,8 @@ const RECIPES: &[Recipe] = &[
             "typescript" => Some(
                 "[(identifier) (property_identifier) (shorthand_property_identifier) (shorthand_property_identifier_pattern) (type_identifier)] @target",
             ),
-            "rust" | "python" => Some("(identifier) @target"),
+            "python" => Some("(identifier) @target"),
+            "rust" => Some("[(identifier) (type_identifier) (field_identifier)] @target"),
             _ => None,
         }
         },
