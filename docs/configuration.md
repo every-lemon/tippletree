@@ -277,7 +277,7 @@ separate indexes, and each refresh records the current git `HEAD`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `theme` | string | `"tippletree"` | TUI theme: `tippletree`, `dark`, `light`, `high-contrast`, `forest`, `sunset`, or the name of a custom theme file |
+| `theme` | string | `"mono"` | TUI theme: `mono`, `tippletree`, `dark`, `light`, `high-contrast`, `forest`, `sunset`, or the name of a custom theme file |
 | `default_provider` | string | unset | provider used when `--provider` is not passed |
 | `default_model` | string | unset | model used when `--model` is not passed |
 | `fallback_models` | array of strings | `[]` | models tried in order when the primary model errors |
@@ -291,7 +291,7 @@ separate indexes, and each refresh records the current git `HEAD`.
 
 ```toml
 [general]
-theme = "tippletree"
+theme = "mono"
 default_provider = "anthropic"
 default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
@@ -463,8 +463,9 @@ one exists.
 
 ### Custom themes
 
-The TUI ships five built-in themes (`dark`, `light`, `high-contrast`,
-`forest`, `sunset`) and also loads custom themes from two folders:
+The TUI ships seven built-in themes (`mono`, `tippletree`, `dark`, `light`,
+`high-contrast`, `forest`, `sunset`), with `mono` as the neutral default, and
+also loads custom themes from two folders:
 
 - `$XDG_CONFIG_HOME/tippletree/themes/<name>.toml` (user themes; on first use
   a `template.toml.example` starter template is written there)

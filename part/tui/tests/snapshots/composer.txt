@@ -1,30 +1,30 @@
  ✻ TippleTree │ ●1 Which format does sessions expo…    [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
-┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────┐
-│you ▸ Which format does sessions export default to?                                               │
-│tipple ▸ JSON. Pass --format cast for the asciinema v2 recording.                                 │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ Prompt ──────────────────────────────────────────────────────────────────────────────────────────┐
-│▸ Keep the JSON default and add a --since flag,                                                   │
-│then update the docs table.                                                                       │
-│ Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
- ○ idle  anthropic/claude-sonnet general auto s:new tippletree main ±2     15.2k/200.0k ctx  $0.0186
+› Which format does sessions export default to?
+JSON. Pass --format cast for the asciinema v2 recording.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Keep the JSON default and add a --since flag,
+then update the docs table.
+  ? for shortcuts                                                                 92% context left
+ ○ idle anthropic/claude-sonnet general auto s:new tippletree main ±2      15.2k/200.0k ctx $0.0186
