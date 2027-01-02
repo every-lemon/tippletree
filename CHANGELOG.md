@@ -105,6 +105,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- HTTP header validation: header names with characters outside the HTTP token
+  set and header values carrying control characters, newlines, or non-ASCII
+  text are now rejected up front with the offending header named, instead of
+  failing inside the HTTP client at send time.
 - HTTP auth headers replace case-variant duplicates: when a request sets both a
   header in `headers` and `auth` for the same name with different casing (for
   example `authorization` plus bearer auth, or `x-api-key` plus header auth),
