@@ -841,6 +841,18 @@ Check for and apply updates
 
 Show, validate, migrate, or set configuration
 
+### `tipple config list`
+
+List effective config keys with secret values masked
+
+### `tipple config get`
+
+Print one effective config value
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<KEY>` | Config key, e.g. providers.openai.api_key |  |
+
 ### `tipple config show`
 
 Print the effective config as redacted TOML
