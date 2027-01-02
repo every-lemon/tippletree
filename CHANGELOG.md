@@ -42,6 +42,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 - Zero HTTP timeouts are rejected: `timeout_secs = 0` fails with `timeout_secs must be at least 1 second` instead of being clamped to one second.
 - Git and issue tooling: git branch/PR/rebase/merge/worktree/reset tools, issue-tracker tools for GitHub and Linear, auto-PR with generated narratives, `tipple pr review`, `tipple ci watch`, and commit secret scanning.
 - Tool argument validation against every tool's JSON schema before permissions resolve, and tool output compression/spooling for oversized results.
+- Tool output strips ANSI escape sequences and control bytes and treats carriage returns as line breaks, so escapes cannot corrupt the transcript gutter.
 - Project guidance via `TIPPLE.md`, `.tippletree/review.md` checklists, environment recipes, and memory entries.
 - Context compaction v2 (budget-aware, pinned facts, `/compact preview`), handoff notes on turn-cap or fallback, interrupted-turn repair, and crash-safe session rewrites.
 
@@ -63,7 +64,7 @@ sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 
 - Session store with titles, search (BM25 inverted index), JSON/markdown/HTML/cast/PDF/OpenAI/Anthropic export and import, and pruning.
 - Session forks, comparison, diffing, tags, pinning, folders, transcript bookmarks, and live session listing/attach over `tipple serve --web`.
-- Session schema version 2 with atomic migration on open and crash-safe appends/rewrites; `tipple sessions compact` rewrites superseded records losslessly.
+- Session schema version 2 with atomic migration on open and crash-safe appends/rewrites; `tipple sessions compact` rewrites superseded records losslessly and drops bookmarks whose message index falls past the compacted transcript.
 - Self-contained HTML transcripts, asciinema v2 `.cast` replay with event timestamps, and PDF export with no external tools.
 - Session search index with incremental refresh and `tipple sessions reindex`; `tipple doctor` reports index health.
 
