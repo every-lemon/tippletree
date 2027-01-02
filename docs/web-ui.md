@@ -130,8 +130,10 @@ finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
 `GET /tasks/<id>/events`, which filters the shared event stream to the task's
 session and replays missed events. Without `Last-Event-ID` the task stream
 replays its full history from the start, so connecting after completion still
-returns every event; the stream closes once the task reaches `completed`,
-`failed`, or `canceled`. `GET /api/status`
+returns every event. The stream closes once the task reaches `completed`,
+`failed`, or `canceled` (promptly after `DELETE` on a running task); if no
+terminal app-server event was seen, it emits a final `task/complete` event with
+the task id, status, and error before closing. `GET /api/status`
 reports `tasks` counts by state. The server binds to `127.0.0.1` by default and
 every `/tasks` route requires a bearer token, so exposing it beyond localhost
 follows the same rules as the UI.
