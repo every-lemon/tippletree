@@ -4521,7 +4521,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 format!("{} - {}", key(Action::FilesTab), key(Action::MapTab)),
                 "side panel tab (focus transcript)",
             ),
-            (format!("{}", key(Action::Help)), "toggle this help overlay"),
+            (key(Action::Help), "toggle this help overlay"),
             (key(Action::ToggleSidebar), "toggle side panel"),
             (
                 key(Action::CycleAgent),
