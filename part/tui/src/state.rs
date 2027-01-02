@@ -1458,6 +1458,7 @@ pub struct TuiState {
     pub keymap: Keymap,
     pub session_tabs: Vec<SessionTab>,
     pub active_tab: usize,
+    pub session_drafts: std::collections::HashMap<String, (String, usize)>,
     pub next_tab_id: u64,
     pub tab_close_confirm: bool,
     pub workspace_search: Option<WorkspaceSearch>,
@@ -1634,6 +1635,7 @@ impl TuiState {
             keymap: Keymap::default(),
             session_tabs: vec![SessionTab::empty(1)],
             active_tab: 0,
+            session_drafts: std::collections::HashMap::new(),
             next_tab_id: 2,
             tab_close_confirm: false,
             workspace_search: None,
@@ -3558,6 +3560,20 @@ impl TuiState {
                 }
             }
             AppEvent::SessionChanged { id } => {
+                if self.session_id != id {
+                    if !self.session_id.is_empty() {
+                        self.session_drafts
+                            .insert(self.session_id.clone(), (self.input.clone(), self.cursor));
+                    }
+                    if let Some((draft, cursor)) = self.session_drafts.remove(&id) {
+                        self.input = draft;
+                        self.cursor = cursor;
+                    } else {
+                        self.input.clear();
+                        self.cursor = 0;
+                    }
+                    self.mention = None;
+                }
                 self.session_id = id;
                 if let Some(tab) = self.session_tabs.get_mut(self.active_tab) {
                     tab.session_id = self.session_id.clone();
@@ -3576,6 +3592,20 @@ impl TuiState {
                 tokens,
                 cost_micros,
             } => {
+                if self.session_id != id {
+                    if !self.session_id.is_empty() {
+                        self.session_drafts
+                            .insert(self.session_id.clone(), (self.input.clone(), self.cursor));
+                    }
+                    if let Some((draft, cursor)) = self.session_drafts.remove(&id) {
+                        self.input = draft;
+                        self.cursor = cursor;
+                    } else {
+                        self.input.clear();
+                        self.cursor = 0;
+                    }
+                    self.mention = None;
+                }
                 self.session_id = id;
                 if let Some(tab) = self.session_tabs.get_mut(self.active_tab) {
                     tab.session_id = self.session_id.clone();
@@ -4601,15 +4631,15 @@ impl TuiState {
 
         match key.code {
             KeyCode::Esc => {
-                if !self.input.is_empty() {
-                    self.input.clear();
-                    self.cursor = 0;
-                } else if self.is_streaming() {
+                if self.is_streaming() {
                     self.status = Status::Idle;
                     if let Some(message) = self.messages.last_mut() {
                         message.streaming = false;
                     }
                     return vec![Effect::Interrupt];
+                } else if !self.input.is_empty() {
+                    self.input.clear();
+                    self.cursor = 0;
                 } else {
                     self.quit = true;
                     return vec![Effect::Quit];
@@ -7555,6 +7585,21 @@ mod tests {
     }
 
     #[test]
+    fn esc_interrupts_streaming_without_discarding_the_draft() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::Delta("partial".to_string()));
+        typed(&mut state, "next prompt");
+        let effects = state.apply(key(KeyCode::Esc));
+        assert_eq!(effects, vec![Effect::Interrupt]);
+        assert!(!state.is_streaming());
+        assert_eq!(state.input, "next prompt");
+        assert_eq!(state.cursor, 11);
+        state.apply(key(KeyCode::Esc));
+        assert_eq!(state.input, "");
+    }
+
+    #[test]
     fn ctrl_c_always_quits() {
         let mut state = TuiState::new();
         typed(&mut state, "x");
@@ -10017,6 +10062,35 @@ mod tests {
                 message_index: 4,
             }]
         );
+    }
+
+    #[test]
+    fn session_switch_preserves_per_session_composer_drafts() {
+        let mut state = TuiState::new();
+        state.session_id = "alpha".to_string();
+        typed(&mut state, "draft alpha");
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "beta".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert_eq!(state.input, "");
+        typed(&mut state, "draft beta");
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "alpha".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert_eq!(state.input, "draft alpha");
+        state.apply(Event::App(AppEvent::SessionRestored {
+            id: "beta".to_string(),
+            messages: Vec::new(),
+            tokens: 0,
+            cost_micros: 0,
+        }));
+        assert_eq!(state.input, "draft beta");
     }
 
     #[test]
