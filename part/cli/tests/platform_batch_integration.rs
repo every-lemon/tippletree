@@ -736,3 +736,31 @@ fn plugin_install_accepts_an_archive_with_dot_slash_entries() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn plugins_list_and_remove_report_a_corrupt_registry() {
+    let root = temp_root("corrupt-registry");
+    if !command_available(&root, &["plugins", "list"]) {
+        eprintln!("skipping corrupt registry test: `tipple plugins list` is not available");
+        return;
+    }
+    let config_dir = root.join("config").join("tippletree");
+    let plugin_dir = config_dir.join("plugins").join("kit");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    fs::write(config_dir.join("installed.json"), "{\"plugins\": {").unwrap();
+
+    let listed = run_tipple(&root, &["plugins", "list"]);
+    assert!(!listed.status.success(), "{}", stdout(&listed));
+    let message = stderr(&listed);
+    assert!(message.contains("cannot parse"), "{message}");
+
+    let removed = run_tipple(&root, &["plugins", "remove", "kit"]);
+    assert!(!removed.status.success(), "{}", stdout(&removed));
+    let message = stderr(&removed);
+    assert!(message.contains("cannot parse"), "{message}");
+    assert!(
+        plugin_dir.is_dir(),
+        "plugin directory was removed despite the unreadable registry"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
