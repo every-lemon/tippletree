@@ -243,10 +243,24 @@ fn read_notebook(full_path: &Path) -> Result<Value, ToolError> {
         std::fs::read_to_string(full_path).map_err(|err| ToolError::Io(err.to_string()))?;
     let notebook: Value = serde_json::from_str(&content)
         .map_err(|err| ToolError::InvalidArgs(format!("invalid notebook JSON: {err}")))?;
-    if !notebook.get("cells").map(Value::is_array).unwrap_or(false) {
-        return Err(ToolError::InvalidArgs(
-            "notebook has no cells array".to_string(),
-        ));
+    let cells = notebook
+        .get("cells")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ToolError::InvalidArgs("notebook has no cells array".to_string()))?;
+    for (index, cell) in cells.iter().enumerate() {
+        if !cell.is_object() {
+            return Err(ToolError::InvalidArgs(format!(
+                "notebook cell {index} is not an object"
+            )));
+        }
+        match cell.get("cell_type").and_then(Value::as_str) {
+            Some(kind) if !kind.trim().is_empty() => {}
+            _ => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "notebook cell {index} is missing cell_type"
+                )));
+            }
+        }
     }
     Ok(notebook)
 }
@@ -772,6 +786,66 @@ mod tests {
             .unwrap();
         assert!(output.is_error);
         assert!(output.content.contains("invalid notebook JSON"));
+    }
+
+    #[tokio::test]
+    async fn rejects_cells_without_a_cell_type_and_non_object_cells() {
+        let root = temp_dir("cell-type");
+        let tool = NotebookTool;
+        let ctx = ToolContext::new(&root);
+        let missing = root.join("missing.ipynb");
+        let notebook = json!({
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {},
+            "cells": [
+                {"source": ["x = 1"], "outputs": []},
+                {"cell_type": "code", "metadata": {}, "execution_count": null, "source": ["x"], "outputs": []}
+            ]
+        });
+        std::fs::write(&missing, serde_json::to_string(&notebook).unwrap()).unwrap();
+        let read = tool
+            .execute(json!({"path": "missing.ipynb"}), &ctx)
+            .await
+            .unwrap();
+        assert!(read.is_error);
+        assert!(
+            read.content
+                .contains("notebook cell 0 is missing cell_type"),
+            "{}",
+            read.content
+        );
+        let execute = tool
+            .execute(json!({"path": "missing.ipynb", "action": "execute"}), &ctx)
+            .await
+            .unwrap();
+        assert!(execute.is_error);
+        assert!(
+            execute
+                .content
+                .contains("notebook cell 0 is missing cell_type"),
+            "{}",
+            execute.content
+        );
+        let scalar = root.join("scalar.ipynb");
+        let notebook = json!({
+            "nbformat": 4,
+            "nbformat_minor": 5,
+            "metadata": {},
+            "cells": ["not a cell"]
+        });
+        std::fs::write(&scalar, serde_json::to_string(&notebook).unwrap()).unwrap();
+        let read = tool
+            .execute(json!({"path": "scalar.ipynb"}), &ctx)
+            .await
+            .unwrap();
+        assert!(read.is_error);
+        assert!(
+            read.content.contains("notebook cell 0 is not an object"),
+            "{}",
+            read.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

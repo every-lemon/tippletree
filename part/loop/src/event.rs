@@ -162,7 +162,7 @@ mod tests {
             },
             AgentEvent::StreamReset {
                 text: "partial".to_string(),
-                thinking: "plan".to_string(),
+                thinking: "thought".to_string(),
             },
             AgentEvent::ToolStart {
                 id: "call-1".to_string(),
@@ -272,12 +272,12 @@ mod tests {
         assert_eq!(encoded, serde_json::json!({"TextDelta": {"text": "hi"}}));
         let reset = serde_json::to_value(AgentEvent::StreamReset {
             text: "hi".to_string(),
-            thinking: String::new(),
+            thinking: "thought".to_string(),
         })
-        .expect("struct variant serializes");
+        .expect("stream reset serializes to a value");
         assert_eq!(
             reset,
-            serde_json::json!({"StreamReset": {"text": "hi", "thinking": ""}})
+            serde_json::json!({"StreamReset": {"text": "hi", "thinking": "thought"}})
         );
     }
 
