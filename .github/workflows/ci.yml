@@ -79,7 +79,7 @@ jobs:
 
   cross:
     name: check ${{ matrix.target }}
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:

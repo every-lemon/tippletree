@@ -50,8 +50,10 @@ for job in ("cross", "cross-nightly"):
     condition = job_if(ci, job)
     if condition is None:
         raise SystemExit(f"FAIL: the `{job}` job has no condition")
-    excludes_prs = "!= 'pull_request'" in condition or (
-        "== 'schedule'" in condition and "== 'workflow_dispatch'" in condition
+    excludes_prs = (
+        "!= 'pull_request'" in condition
+        or "== 'push'" in condition
+        or ("== 'schedule'" in condition and "== 'workflow_dispatch'" in condition)
     )
     if not excludes_prs:
         raise SystemExit(f"FAIL: the `{job}` job runs on pull requests: {condition}")

@@ -2686,7 +2686,7 @@ impl AgentLoop {
                     session_id_text.as_deref(),
                     tipple_config::HookEvent::AgentStop.as_str(),
                     json!({
-                        "stop_reason": format!("{:?}", stop_reason),
+                        "stop_reason": crate::replay::stop_reason_key(&stop_reason),
                         "cwd": self.cwd.display().to_string(),
                         "recent_context": hook_recent_context(&messages)
                     }),
@@ -3322,6 +3322,36 @@ mod tests {
         assert_eq!(second.matches("hook-context").count(), 1);
         let third = requests[2].system.clone().unwrap_or_default();
         assert_eq!(third.matches("hook-context").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn agent_stop_hook_receives_canonical_stop_reason_key() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("final")]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let payload_path =
+            std::env::temp_dir().join(format!("tipple-agent-stop-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&payload_path);
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.hooks = tipple_config::HooksConfig {
+            entries: vec![tipple_config::HookEntry {
+                event: tipple_config::HookEvent::AgentStop,
+                matcher: String::new(),
+                command: format!("cat > {}", payload_path.display()),
+                timeout: 5_000,
+            }],
+        };
+        let agent = AgentLoop::new(provider, registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let payload = std::fs::read_to_string(&payload_path).expect("hook payload");
+        let _ = std::fs::remove_file(&payload_path);
+        assert!(
+            payload.contains("\"stop_reason\":\"end_turn\""),
+            "{payload}"
+        );
     }
 
     #[tokio::test]
