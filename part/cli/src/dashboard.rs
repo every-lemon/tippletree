@@ -386,10 +386,30 @@ fn escape_html(text: &str) -> String {
 }
 
 pub fn render_html(value: &Value, reports: &[Value]) -> String {
-    let sessions = value
+    let workspaces: Vec<&str> = reports
+        .iter()
+        .filter_map(|report| {
+            report
+                .get("workspace")
+                .and_then(Value::as_str)
+                .or_else(|| report.get("path").and_then(Value::as_str))
+        })
+        .collect();
+    let sessions: Vec<Value> = value
         .get("sessions")
         .and_then(Value::as_array)
-        .cloned()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|session| {
+                    let cwd = session.get("cwd").and_then(Value::as_str).unwrap_or("");
+                    workspaces
+                        .iter()
+                        .any(|workspace| same_workspace(cwd, workspace))
+                })
+                .cloned()
+                .collect()
+        })
         .unwrap_or_default();
     let mut rows = String::new();
     for session in &sessions {
@@ -601,6 +621,45 @@ mod tests {
         assert_eq!(all_rows.len(), 2);
         assert_eq!(all_rows[1]["cost_usd"], rows[1]["cost_usd"]);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn html_report_lists_only_sessions_from_the_requested_workspaces() {
+        let value = json!({
+            "generated_at_ms": 1_700_000_000_000u64,
+            "window_days": 90,
+            "workspaces": [sample_report()],
+            "sessions": [
+                {
+                    "id": "here",
+                    "title": "Fix parser",
+                    "cwd": "/tmp/demo",
+                    "model": "claude",
+                    "messages": 6,
+                    "updated_at_ms": 1_700_000_000_000u64,
+                    "cost_usd": 0.5,
+                    "tokens": 1000,
+                    "requests": 2,
+                },
+                {
+                    "id": "elsewhere",
+                    "title": "Other repo work",
+                    "cwd": "/tmp/elsewhere",
+                    "model": "claude",
+                    "messages": 3,
+                    "updated_at_ms": 1_700_000_000_000u64,
+                    "cost_usd": 0.9,
+                    "tokens": 400,
+                    "requests": 1,
+                },
+            ],
+        });
+        let html = render_html(&value, &[sample_report()]);
+        assert!(html.contains("Fix parser"), "{html}");
+        assert!(
+            !html.contains("Other repo work"),
+            "a workspace report must not list another workspace's sessions"
+        );
     }
 
     #[test]
