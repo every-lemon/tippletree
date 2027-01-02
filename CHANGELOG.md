@@ -7,7 +7,6 @@
 - Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
-- Drawing a double-width character over the leading half of another double-width character left the overwritten glyph's continuation cell behind, so a redrawn line carried a zero-width hole; the terminal buffer now blanks that orphaned continuation when it writes the new glyph's own continuation.
 - The `patch` tool now checks a delete section's hunks against the file content, so a delete diff whose removed lines do not match the file is refused as `hunk context not found` instead of deleting it.
 - `tipple safeguard log --json` now emits no plain-text message when the audit log is empty, keeping stdout as JSON lines for scripts.
 - The dashboard header now reports the full count of in-window sessions instead of the capped number of session rows shown in the table.
@@ -670,6 +669,7 @@ legacy records.
   renders every `docs/**/*.md` page plus `README.md` as `index.html`, with a
   sidebar navigation, a shared stylesheet, a `search-index.json` of page
   titles and headings, and relative `.md` links rewritten to `.html`.
+- Drawing a double-width character over the leading half of another double-width character left the overwritten glyph's continuation cell behind, so a redrawn line carried a zero-width hole; the terminal buffer now blanks that orphaned continuation when it writes the new glyph's own continuation.
 
 ### Documentation, release, and CI
 
