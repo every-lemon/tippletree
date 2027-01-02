@@ -123,6 +123,7 @@ Bindings are configurable in `[keybindings]`; the defaults below match
 | Transcript | `g` / `G`, `Home` / `End` | Jump to top / re-attach tail |
 | Transcript | `r` / `t` / `s` | Toggle reasoning / tool cards / subagent details |
 | Transcript | `v` / `c` / `o` | Visual copy mode / copy code block / open selected file |
+| Transcript | `f` (visual mode) | Fork the highlighted message into a new tab |
 | Transcript | `b` / `B` | Bookmark the last reply (or selected block in visual mode) / jump to the next bookmark |
 | Side panel | `1`–`8` | Switch Files / Diff / Todo / Usage / Git / Sessions / Jobs / Map tab |
 | Side panel | Up/Down or `j`/`k`, `Enter` | Navigate / open the selected item |
@@ -345,7 +346,9 @@ automatically. Idle frames render statically with no continuous redraw cost.
   assistant, tool, reasoning, and subagent output; click or `t` expands a
   tool card with args and output; streaming shows a caret; a vertical
   scrollbar tracks the visible window; `G` jumps to the newest output; copy
-  is available via `Ctrl+Shift+Y`, `/copy`, and visual mode. Press
+  is available via `Ctrl+Shift+Y`, `/copy`, and visual mode. In visual mode
+  `f` forks the highlighted message into a new tab, keeping the transcript up
+  to that message. Press
   `Ctrl+Shift+E` (or `/explain [text]`, or `e` in visual mode) to send the
   selected transcript blocks, composer draft, or last tool command to the
   agent with an "Explain this" prompt; while a turn streams the prompt is

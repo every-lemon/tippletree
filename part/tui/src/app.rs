@@ -122,6 +122,13 @@ impl Backend {
                         }
                         Effect::NewSession => CoreCommand::NewSession,
                         Effect::ForkSession(label) => CoreCommand::ForkSession(label),
+                        Effect::ForkSessionAt {
+                            message_index,
+                            label,
+                        } => CoreCommand::ForkSessionAt {
+                            message_index,
+                            label,
+                        },
                         Effect::ResumeSession(id) => CoreCommand::ResumeSession(id),
                         Effect::ResumeSessionAt { id, message_index } => {
                             CoreCommand::ResumeSessionAt { id, message_index }

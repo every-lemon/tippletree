@@ -516,7 +516,7 @@ Slash commands:
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
 | `/snippet [name] [args]` | expand a prompt snippet into a new turn (`/snippets` lists them) |
-| `/fork [label]` | copy the current session into an independent branch and switch to it |
+| `/fork [label]` | copy the current session into an independent branch and switch to it; in the TUI, `f` in visual mode forks from the highlighted message into a new tab (`tipple sessions fork <id> --at-message <n>`) |
 | `/forks` | list forks of the current session with last answers and token usage |
 | `/compare <a> <b>` | show two sessions' last answers, changed files, and usage side by side |
 | `/help` | show chat help |

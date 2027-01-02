@@ -70,6 +70,10 @@ pub enum CoreCommand {
     ImportSession(String),
     NewSession,
     ForkSession(Option<String>),
+    ForkSessionAt {
+        message_index: usize,
+        label: Option<String>,
+    },
     ResumeSession(String),
     ResumeSessionAt {
         id: String,
@@ -1980,6 +1984,30 @@ impl Worker {
         }
     }
 
+    fn fork_session_at(&mut self, message_index: usize, label: Option<&str>) {
+        let Some(session) = &self.session else {
+            self.emit(AppEvent::Info(
+                "nothing to fork: no active session".to_string(),
+            ));
+            return;
+        };
+        match self
+            .store
+            .fork_session_at_message(session.id(), message_index + 1, label)
+        {
+            Ok(fork) => {
+                let label = fork.label.clone();
+                let id = fork.session.id().to_string();
+                self.resume_session(&id);
+                self.emit(AppEvent::Info(format!(
+                    "forked session as {label} from message {}",
+                    message_index + 1
+                )));
+            }
+            Err(err) => self.emit(AppEvent::TurnError(format!("fork failed: {err}"))),
+        }
+    }
+
     fn resume_session(&mut self, id: &str) {
         self.resume_session_at(id, None);
     }
@@ -2465,6 +2493,7 @@ async fn run_worker(
                         | Some(CoreCommand::SubmitTemplate(_))
                         | Some(CoreCommand::NewSession)
                         | Some(CoreCommand::ForkSession(_))
+                        | Some(CoreCommand::ForkSessionAt { .. })
                         | Some(CoreCommand::ResumeSession(_))
                         | Some(CoreCommand::ResumeSessionAt { .. })
                         | Some(CoreCommand::CreatePr { .. })
@@ -2566,6 +2595,10 @@ async fn run_worker(
                 }
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ForkSession(label)) => worker.fork_session(label.as_deref()),
+                Some(CoreCommand::ForkSessionAt {
+                    message_index,
+                    label,
+                }) => worker.fork_session_at(message_index, label.as_deref()),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::ResumeSessionAt { id, message_index }) => {
                     worker.resume_session_at(&id, Some(message_index))
