@@ -543,6 +543,11 @@ impl Sandbox {
                         .or_else(|| token.strip_prefix("&>"))
                 })
                 .or_else(|| {
+                    token
+                        .trim_start_matches(|character: char| character.is_ascii_digit())
+                        .strip_prefix("<>")
+                })
+                .or_else(|| {
                     let position = token.find('>')?;
                     let (prefix, rest) = token.split_at(position);
                     if !prefix.is_empty()
@@ -1471,6 +1476,8 @@ mod tests {
             "echo hi 2>/tmp/outside.txt",
             "echo hi 1>>/tmp/outside.txt",
             "echo hi &>/tmp/outside.txt",
+            "echo hi <>/tmp/outside.txt",
+            "echo hi 1<> /tmp/outside.txt",
             "dd if=/dev/zero of=/dev/sda",
         ] {
             assert_eq!(
