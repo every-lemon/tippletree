@@ -379,12 +379,22 @@ pub async fn send_with_policy(
             response_headers.insert(key, redact_secrets(&text, &secrets));
         }
     }
-    let bytes = response
-        .bytes()
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|err| format!("cannot read response body: {err}"))?;
-    let truncated = bytes.len() > max_body;
-    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(max_body)]).to_string();
+        .map_err(|err| format!("cannot read response body: {err}"))?
+    {
+        if bytes.len() + chunk.len() > max_body {
+            let take = max_body.saturating_sub(bytes.len());
+            bytes.extend_from_slice(&chunk[..take]);
+            truncated = true;
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&bytes).to_string();
     let body = redact_secrets(&text, &secrets);
     redacted_headers.sort();
     redacted_headers.dedup();
@@ -1007,6 +1017,44 @@ mod tests {
         assert!(response.truncated);
         assert_eq!(response.body.len(), 256);
         assert!(format_response(&response).contains("truncated to 256 bytes"));
+    }
+
+    #[tokio::test]
+    async fn body_cap_stops_reading_before_the_whole_response_arrives() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000000\r\n\r\n";
+                if stream.write_all(head.as_bytes()).is_err() {
+                    return;
+                }
+                let chunk = vec![b'x'; 4096];
+                for _ in 0..64 {
+                    if stream.write_all(&chunk).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        });
+        let config = Config::default();
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            max_body_bytes: Some(1024),
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let response = send(&spec, &config).await.unwrap();
+        let elapsed = started.elapsed();
+        assert!(response.truncated);
+        assert_eq!(response.body.len(), 1024);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the cap waited for the full body: {elapsed:?}"
+        );
     }
 
     #[test]
