@@ -4,6 +4,8 @@
 
 First release of Tipple, a terminal coding agent.
 
+- `tipple config check` rejects an empty `release.changelog_file` (like `release.version_file`): it used to pass validation and then fail at release time trying to read the repository directory as a file.
+
 - `tipple http run --allow-private` now also permits redirects to local and private hosts; the opt-in reached the first URL but not the redirect policy, so a local saved request that bounced to another local path failed with a blocked-host error.
 - Running a saved HTTP request with a run-time `body`, `json`, or `form` in the `http_request` tool now replaces the saved request's body kind instead of failing with `send only one of json, form, or body`.
 - Session file writers serialize on an advisory lock: append, compact, rewind, truncate, and the header migration on load hold `<session>.jsonl.lock` (flock) around their read and write, so a `tipple sessions compact --write` racing an append no longer drops the appended record.
