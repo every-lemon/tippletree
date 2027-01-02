@@ -1013,6 +1013,114 @@ mod tests {
     }
 
     #[test]
+    fn transport_429_honors_retry_after_seconds() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let arrived = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server_arrived = arrived.clone();
+        let server = std::thread::spawn(move || {
+            for index in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let count = stream.read(&mut buf).unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buf[..count]);
+                    if let Some(position) = data.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        let head = String::from_utf8_lossy(&data[..position]);
+                        let content_length = head
+                            .lines()
+                            .find_map(|line| {
+                                let lower = line.to_ascii_lowercase();
+                                lower
+                                    .strip_prefix("content-length:")
+                                    .and_then(|value| value.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if data.len() >= position + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                server_arrived.lock().unwrap().push(Instant::now());
+                let response = if index == 0 {
+                    let body = r#"{"error":{"message":"rate limited"}}"#;
+                    format!(
+                        "HTTP/1.1 429 Too Many Requests\r\nretry-after: 1\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    let body = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            use futures_util::StreamExt;
+
+            use crate::retry::{RetryPolicy, RetryingProvider};
+
+            let inner = OpenAiProvider::new(
+                "openai",
+                Some("key".to_string()),
+                Some(format!("http://{addr}/v1")),
+            )
+            .unwrap();
+            let provider = RetryingProvider::new(
+                Arc::new(inner),
+                RetryPolicy {
+                    max_attempts: 2,
+                    base_delay_ms: 1,
+                    max_delay_ms: 5,
+                },
+            );
+            let request = ChatRequest {
+                model: "gpt-5".to_string(),
+                messages: vec![Message::user("hello")],
+                ..ChatRequest::default()
+            };
+            let mut stream = provider.stream_chat(request).await.unwrap();
+            let mut saw_text = false;
+            while let Some(item) = stream.next().await {
+                if matches!(item.unwrap(), StreamEvent::TextDelta { text } if text == "ok") {
+                    saw_text = true;
+                }
+            }
+            assert!(saw_text);
+        });
+        server.join().unwrap();
+        let times = arrived.lock().unwrap();
+        assert_eq!(times.len(), 2);
+        let gap = times[1].duration_since(times[0]);
+        assert!(
+            gap >= Duration::from_millis(900),
+            "retry ignored Retry-After: {gap:?}"
+        );
+        assert!(
+            gap < Duration::from_millis(4000),
+            "retry waited much longer than Retry-After: {gap:?}"
+        );
+    }
+
+    #[test]
     fn finish_emits_done_without_done_marker() {
         let mut decoder = OpenAiDecoder::new();
         let _ = collect(
