@@ -98,6 +98,7 @@ Run a prompt in one shot
 | `<PROMPT>` | Prompt to send |  |
 | `-m, --model <MODEL>` | Model to use |  |
 | `--provider <PROVIDER>` | Provider to use |  |
+| `--fallback-model <MODEL>` | Model to try after the primary model fails or is rate limited (repeatable) |  |
 | `--cwd <CWD>` | Working directory for tools |  |
 | `--max-turns <MAX_TURNS>` | Maximum agent turns |  |
 | `--subagent <AGENT>` | Run as a subagent agent type (built-in or custom) |  |
