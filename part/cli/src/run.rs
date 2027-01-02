@@ -141,6 +141,13 @@ pub fn resolve_agent(
     ))
 }
 
+pub fn with_read_only(mut selection: AgentSelection, read_only: bool) -> AgentSelection {
+    if read_only {
+        selection.read_only = true;
+    }
+    selection
+}
+
 pub fn apply_agent_tools(
     tools: Arc<ToolRegistry>,
     selection: &AgentSelection,
@@ -1106,6 +1113,7 @@ mod tests {
             model,
             provider,
             max_turns,
+            read_only,
         })) = cli.command
         else {
             panic!("expected chat command");
@@ -1114,6 +1122,7 @@ mod tests {
         assert_eq!(model.as_deref(), Some("m"));
         assert_eq!(provider.as_deref(), Some("p"));
         assert_eq!(max_turns, Some(4));
+        assert!(!read_only);
         let cli = crate::Cli::try_parse_from(["tipple", "-i"]).unwrap();
         assert!(cli.interactive);
         assert!(cli.command.is_none());
@@ -1240,6 +1249,24 @@ mod tests {
             .class
             .exit_code()
         );
+    }
+
+    #[test]
+    fn read_only_session_hides_write_tools() {
+        let config = tipple_config::Config::default();
+        let general = resolve_agent(std::path::Path::new("."), None).unwrap();
+        let selection = with_read_only(general, true);
+        let tools = apply_agent_tools(tool_registry(&config), &selection);
+        let mut names = tools.names();
+        names.sort();
+        assert_eq!(names, vec!["glob", "grep", "read"]);
+
+        let unchanged = with_read_only(
+            resolve_agent(std::path::Path::new("."), None).unwrap(),
+            false,
+        );
+        let full = apply_agent_tools(tool_registry(&config), &unchanged);
+        assert!(full.names().contains(&"write".to_string()));
     }
 
     #[test]

@@ -101,6 +101,7 @@ Run a prompt in one shot
 | `--provider <PROVIDER>` | Provider to use |  |
 | `--cwd <CWD>` | Working directory for tools |  |
 | `--max-turns <MAX_TURNS>` | Maximum agent turns |  |
+| `--read-only` | Expose only read-only tools (read, glob, grep) for this session |  |
 | `--subagent <AGENT>` | Run as a subagent agent type (built-in or custom) |  |
 | `--team <TEAM>` | Run as the orchestrator of a configured agent team |  |
 | `--json` | Emit agent events as JSON lines |  |
@@ -130,6 +131,7 @@ Start a line-based interactive chat without the full TUI
 | `-m, --model <MODEL>` | Model to use |  |
 | `--provider <PROVIDER>` | Provider to use |  |
 | `--max-turns <MAX_TURNS>` | Maximum agent turns per message |  |
+| `--read-only` | Expose only read-only tools (read, glob, grep) for this session |  |
 
 ## `tipple models`
 
