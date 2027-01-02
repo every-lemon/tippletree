@@ -136,7 +136,23 @@ pub fn normalize_version(value: &str) -> Result<String, String> {
     let trimmed = value.trim();
     let (major, minor, patch) = parse_version(trimmed)
         .ok_or_else(|| format!("`{trimmed}` is not a major.minor.patch version"))?;
-    Ok(format!("{major}.{minor}.{patch}"))
+    let core = format!("{major}.{minor}.{patch}");
+    match prerelease_suffix(trimmed) {
+        Some(pre) => Ok(format!("{core}-{pre}")),
+        None => Ok(core),
+    }
+}
+
+fn prerelease_suffix(value: &str) -> Option<String> {
+    let trimmed = value.trim().trim_start_matches('v');
+    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
+    let (_, pre) = without_build.split_once('-')?;
+    let pre = pre.trim();
+    if pre.is_empty() {
+        None
+    } else {
+        Some(pre.to_string())
+    }
 }
 
 pub fn read_version(dir: &Path, version_file: &str) -> Result<String, String> {
@@ -607,6 +623,11 @@ mod tests {
         );
         assert!(bump_version("nope", VersionBump::Patch).is_err());
         assert_eq!(normalize_version(" v0.2.0 ").unwrap(), "0.2.0");
+        assert_eq!(normalize_version("v0.0.1-beta.1").unwrap(), "0.0.1-beta.1");
+        assert_eq!(
+            normalize_version("0.0.1-rc.1+build.5").unwrap(),
+            "0.0.1-rc.1"
+        );
         assert!(normalize_version("0.2").is_err());
         assert_eq!(VersionBump::parse("minor"), Some(VersionBump::Minor));
         assert_eq!(VersionBump::parse("patch"), Some(VersionBump::Patch));
@@ -802,6 +823,29 @@ mod tests {
             ..ReleaseOptions::default()
         };
         assert!(plan_release(&dir, &no_op).is_err());
+    }
+
+    #[test]
+    fn plans_a_prerelease_version_with_its_suffix() {
+        let dir = temp_dir("release-prerelease");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST.replace("0.0.1", "0.0.0")).unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.0"]);
+        commit(&dir, "a.txt", "Added for first beta");
+
+        let options = ReleaseOptions {
+            version: Some("0.0.1-beta.1".into()),
+            date: Some("2027-01-01".into()),
+            from: Some("v0.0.0".into()),
+            ..ReleaseOptions::default()
+        };
+        let plan = plan_release(&dir, &options).unwrap();
+        assert_eq!(plan.current_version, "0.0.0");
+        assert_eq!(plan.next_version, "0.0.1-beta.1");
+        assert_eq!(plan.tag, "v0.0.1-beta.1");
+        assert!(plan.changelog.starts_with("## 0.0.1-beta.1 (2027-01-01)"));
     }
 
     #[test]
