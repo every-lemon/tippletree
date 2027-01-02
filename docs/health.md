@@ -63,7 +63,7 @@ dashboard bound to `127.0.0.1`:
   auto-refreshing every 30 seconds.
 - Routes: `GET /` (page), `GET /api/dashboard`, `GET /api/stats`,
   `GET /api/health`, `GET /api/sessions`, `GET /api/tasks`, `GET /api/activity`,
-  `GET /healthz`.
+  `GET /api/swarm/queue`, `GET /healthz`.
 - `--print-url` prints the tokenised URL and exits without serving.
 
 ```sh
