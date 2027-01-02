@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Running a saved HTTP request with a run-time `body`, `json`, or `form` in the `http_request` tool now replaces the saved request's body kind instead of failing with `send only one of json, form, or body`.
 - `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
