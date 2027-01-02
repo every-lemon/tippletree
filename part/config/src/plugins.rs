@@ -409,7 +409,9 @@ mod tests {
         assert_eq!(entries.len(), 1);
         let expected = absolute_dir.join("hooks").join("stop.sh");
         assert!(
-            entries[0].command.contains(expected.to_string_lossy().as_ref()),
+            entries[0]
+                .command
+                .contains(expected.to_string_lossy().as_ref()),
             "{}",
             entries[0].command
         );
