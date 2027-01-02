@@ -205,6 +205,16 @@ Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic
 | `--format <FORMAT>` | Output format: json, md, html, cast (asciinema v2), pdf, openai, or anthropic | `md` |
 | `-o, --output <OUTPUT>` | Write to a file instead of stdout |  |
 
+### `tipple sessions compact`
+
+Rewrite a session file losslessly, dropping superseded records
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+| `--write` | Rewrite the session file in place (dry run otherwise) |  |
+| `--json` | Print the compaction result as JSON |  |
+
 ### `tipple sessions import`
 
 Import a session from JSON, OpenAI, or Anthropic messages
@@ -2437,7 +2447,7 @@ Run one prompt across several repositories with linked pull requests
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<PROMPT>` | Prompt sent to every repository |  |
-| `--repo <REPOS>` | Repository directory (repeatable; defaults to [multi_repo] repos) |  |
+| `--repo <REPOS>` | Manifest repository name or directory (repeatable; defaults to the manifest repos, then [multi_repo] repos) |  |
 | `--no-pr` | Do not open pull requests after each run |  |
 | `--json` | Emit the summary as JSON |  |
 | `--list` | List the repositories in the workspace manifest without running a prompt |  |

@@ -856,6 +856,21 @@ mod tests {
         assert!(!PAGE.contains("https://"));
     }
 
+    #[test]
+    fn spend_bars_scale_against_the_shown_window() {
+        let shown_at = PAGE
+            .find("var shown = byDay.slice(-14);")
+            .expect("the chart slices the last 14 days");
+        let max_at = PAGE
+            .find("shown.forEach(function (day) { if ((day.cost_usd || 0) > max) max = day.cost_usd; });")
+            .expect("the bar maximum comes from the rendered days");
+        assert!(
+            shown_at < max_at,
+            "the bar maximum must be taken from the sliced days, not the whole window"
+        );
+        assert!(!PAGE.contains("byDay.forEach(function (day) { if ((day.cost_usd || 0) > max)"));
+    }
+
     fn workspace_state(members: &str, user: &str) -> (DashboardServerState, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
             "tipple-dashboard-role-{}-{}",

@@ -376,6 +376,11 @@ pub async fn send_with_policy(
     let mut headers = spec.headers.clone();
     let mut secrets = Vec::new();
     apply_auth(spec, config, &mut headers, &mut secrets)?;
+    for (name, value) in &headers {
+        if is_sensitive_header(name) {
+            secrets.push(value.clone());
+        }
+    }
     validate_headers(&headers)?;
 
     let mut request = client
@@ -905,6 +910,48 @@ mod tests {
             "{err}"
         );
         assert!(!err.contains("request failed"), "{err}");
+    }
+
+    fn echo_raw_head() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 8192];
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                let body = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn sensitive_request_headers_are_redacted_in_the_response() {
+        let port = echo_raw_head();
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: BTreeMap::from([
+                ("X-API-Key".to_string(), "header-api-key-value".to_string()),
+                ("Accept".to_string(), "application/json".to_string()),
+            ]),
+            ..Default::default()
+        };
+        let response = send(&spec, &Config::default()).await.unwrap();
+        let body = response.body.to_ascii_lowercase();
+        assert!(!body.contains("header-api-key-value"), "{}", response.body);
+        assert!(body.contains("x-api-key: ***"), "{}", response.body);
+        assert!(
+            body.contains("accept: application/json"),
+            "{}",
+            response.body
+        );
+        assert!(!format_response(&response).contains("header-api-key-value"));
     }
 
     #[test]

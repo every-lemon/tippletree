@@ -20,8 +20,8 @@ pub use recovery::{
     detect_interrupted, repair_interrupted, InterruptedTurn, INTERRUPTED_TOOL_MESSAGE,
 };
 pub use store::{
-    changed_files, last_assistant_text, RewindOutcome, Session, SessionBookmark, SessionEvent,
-    SessionExport, SessionFork, SessionInspection, SessionMeta, SessionSearchFilter,
+    changed_files, last_assistant_text, CompactionOutcome, RewindOutcome, Session, SessionBookmark,
+    SessionEvent, SessionExport, SessionFork, SessionInspection, SessionMeta, SessionSearchFilter,
     SessionSearchResult, SessionState, SessionStore, SessionSummary, SessionTodo, SessionTurn,
     SESSION_SCHEMA_VERSION,
 };

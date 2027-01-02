@@ -157,7 +157,10 @@ Sessions live as JSONL files under the state directory. Each file starts with
 metadata (`id`, timestamps, cwd, model, parent id, optional title) followed by
 message, usage, custom, and compaction events. The store supports create,
 load/resume, delete, list summaries, child sessions for subagents, image
-reference persistence with bounded inline data, and title updates. File
+reference persistence with bounded inline data, and title updates. A lossless
+compaction pass (`tipple sessions compact <id> --write`) rewrites a file to
+drop records superseded by the last compaction snapshot and keeps the reloaded
+state identical. File
 checkpoints are stored per session under the checkpoints state directory and
 undo operations append a `checkpoint_revert` session event. Rewinding to an
 earlier turn truncates the transcript to that turn, reverts every checkpoint

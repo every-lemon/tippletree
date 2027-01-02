@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use glob::Pattern;
-use tipple_config::{profiles, Config, Permission, CONFIG_VERSION};
+use tipple_config::{profiles, Config, LspServerConfig, Permission, CONFIG_VERSION};
 use tipple_tui::fileopen::EditorCommand;
 use tipple_tui::keymap::{preset, Chord, Keymap, ACTIONS, PRESETS};
 
@@ -449,6 +449,34 @@ pub fn validate_config(
         }
     }
 
+    if config.routing.enabled {
+        let mut references: Vec<(String, String)> = Vec::new();
+        if let Some(tier) = config
+            .routing
+            .default_tier
+            .as_deref()
+            .map(str::trim)
+            .filter(|tier| !tier.is_empty())
+        {
+            references.push(("routing.default_tier".to_string(), tier.to_string()));
+        }
+        for (role, tier) in &config.routing.role_tiers {
+            references.push((format!("routing.role_tiers.{role}"), tier.clone()));
+        }
+        for (tool, tier) in &config.routing.tool_tiers {
+            references.push((format!("routing.tool_tiers.{tool}"), tier.clone()));
+        }
+        for (key, tier) in references {
+            let name = tier.trim();
+            if name.is_empty() || !config.routing.tiers.contains_key(name) {
+                issues.push(ConfigIssue::error(
+                    key,
+                    format!("unknown routing tier `{tier}` (define it as [routing.tiers.{name}])"),
+                ));
+            }
+        }
+    }
+
     for (index, server) in config.lsp.servers.iter().enumerate() {
         let key = format!("lsp.servers[{index}]");
         if server.command.trim().is_empty() {
@@ -530,6 +558,26 @@ pub fn validate_config(
             issues.push(ConfigIssue::error(
                 format!("{key}.timeout_ms"),
                 "timeout must be greater than 0",
+            ));
+        }
+    }
+
+    for (index, server) in config.lsp.servers.iter().enumerate() {
+        let key = format!("lsp.servers[{index}]");
+        if server.command.trim().is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("{key}.command"),
+                "LSP server needs a command",
+            ));
+        }
+        let usable_extension = server
+            .extensions
+            .iter()
+            .any(|extension| !extension.trim().trim_start_matches('.').is_empty());
+        if !usable_extension {
+            issues.push(ConfigIssue::error(
+                format!("{key}.extensions"),
+                "LSP server needs at least one file extension",
             ));
         }
     }
@@ -770,6 +818,13 @@ pub fn format_validation_report(
         ));
     }
     out
+}
+
+pub fn unknown_key_issues(contents: &str) -> Vec<ConfigIssue> {
+    tipple_config::unknown_config_keys(contents)
+        .into_iter()
+        .map(|key| ConfigIssue::warning(key, "unknown config key (ignored)"))
+        .collect()
 }
 
 pub fn redacted_config(config: &Config) -> Config {
@@ -1879,6 +1934,18 @@ mod tests {
     }
 
     #[test]
+    fn unknown_top_level_keys_are_reported_as_warnings() {
+        let issues = unknown_key_issues(
+            "config_version = 1\n[tool]\ndefault = \"allow\"\n\n[general]\ntheme = \"dark\"\n",
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].key, "tool");
+        assert_eq!(issues[0].severity, Severity::Warning);
+        assert!(issues[0].line().contains("unknown config key"));
+        assert!(unknown_key_issues("[general]\ntheme = \"dark\"\n").is_empty());
+    }
+
+    #[test]
     fn profile_set_preserves_sparse_overlay_and_only_changes_requested_key() {
         let dir = std::env::temp_dir().join(format!(
             "tipple-profile-set-{}-{}",
@@ -2082,6 +2149,52 @@ mod tests {
     }
 
     #[test]
+    fn validation_checks_routing_tier_references() {
+        let mut config = Config::default();
+        config
+            .routing
+            .tiers
+            .insert("fast".to_string(), Default::default());
+        config
+            .routing
+            .role_tiers
+            .insert("coder".to_string(), "fast".to_string());
+        config
+            .routing
+            .role_tiers
+            .insert("reviewer".to_string(), "missing".to_string());
+        config
+            .routing
+            .tool_tiers
+            .insert("shell".to_string(), "ghost".to_string());
+        config.routing.default_tier = Some("absent".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: routing.default_tier: unknown routing tier `absent`"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: routing.role_tiers.reviewer: unknown routing tier `missing`"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: routing.tool_tiers.shell: unknown routing tier `ghost`"),
+            "{joined}"
+        );
+        assert!(!joined.contains("routing.role_tiers.coder"), "{joined}");
+
+        let mut disabled = config.clone();
+        disabled.routing.enabled = false;
+        let issues = validate_config(&disabled, THEMES, known_providers(), &providers_ok);
+        assert!(!issues.iter().any(|issue| issue.key.starts_with("routing.")));
+    }
+
+    #[test]
     fn validation_checks_lsp_servers() {
         let mut config = Config::default();
         config.lsp.servers.push(tipple_config::LspServerConfig {
@@ -2255,6 +2368,55 @@ mod tests {
             "{joined}"
         );
         assert!(!joined.contains("mcp.servers.good"), "{joined}");
+    }
+
+    #[test]
+    fn validation_checks_lsp_server_entries() {
+        let mut config = Config::default();
+        config.lsp.servers = vec![
+            LspServerConfig {
+                command: "   ".to_string(),
+                extensions: vec!["rs".to_string()],
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "rust-analyzer".to_string(),
+                extensions: Vec::new(),
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "pyright-langserver".to_string(),
+                extensions: vec![" . ".to_string(), "".to_string()],
+                ..Default::default()
+            },
+            LspServerConfig {
+                command: "gopls".to_string(),
+                extensions: vec!["go".to_string()],
+                ..Default::default()
+            },
+        ];
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: lsp.servers[0].command: LSP server needs a command"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                "error: lsp.servers[1].extensions: LSP server needs at least one file extension"
+            ),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("error: lsp.servers[2].extensions:"),
+            "{joined}"
+        );
+        assert!(!joined.contains("lsp.servers[3]"), "{joined}");
+        assert!(!joined.contains("lsp.servers[0].extensions"), "{joined}");
     }
 
     #[test]

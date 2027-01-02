@@ -96,6 +96,13 @@ Tokens are accepted from `Authorization: Bearer <token>`,
 output, tool output, paths, and diffs are written with DOM text nodes; the
 client never injects model output through `innerHTML`.
 
+When the server is bound to a loopback address, a request must arrive with a
+loopback `Host` for the server's port (`127.0.0.1`, `localhost`, or `[::1]`)
+and, if it carries an `Origin` header, that origin must be the same loopback
+origin; anything else is refused with `403` `host not allowed` or
+`origin not allowed`, so a page served from another site cannot drive the API
+even though it can reach the local port.
+
 ### Headless tasks
 
 `POST /tasks` turns `tipple serve --web` into a small HTTP job service for
@@ -105,9 +112,13 @@ the record from `queued` to `running` to `completed`, `failed`, or `canceled`.
 Prompts over 64 KiB are rejected with `413`, and up to 32 tasks may wait in the
 queue before `POST /tasks` returns `429`. An optional `cwd` must resolve to an
 existing directory inside the server's working directory; paths outside the
-workspace are rejected with `400`. The same confinement applies to
-`session/new` calls sent through `POST /api/rpc`, so web clients cannot open a
-session in a directory outside the workspace. `DELETE /tasks/<id>` cancels a queued
+workspace are rejected with `400`. The same confinement applies to any `cwd`
+parameter sent through `POST /api/rpc` (for example `session/new`,
+`commit/scan`, `pr/create`, or `issue/list`), so web clients cannot open a
+session or run a repository operation in a directory outside the workspace. If
+a queued task's `cwd` is deleted before the worker starts it, the task is marked
+`failed` with a "cwd is no longer available" error instead of running in a
+missing directory. `DELETE /tasks/<id>` cancels a queued
 task immediately (the worker skips it), or interrupts a running task by sending
 `session/cancel` to its session and marking it `canceled` once the turn stops;
 finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
@@ -144,12 +155,14 @@ approval triggers a push so the phone can answer without a terminal:
 Opening the link on the phone renders `/approve`, a small mobile page that
 fetches the pending approval through `/api/approval` and offers **Approve
 once**, **Always allow**, and **Deny**. The response is relayed to the same
-app-server approval gate, so the waiting tool call continues immediately and
-the desktop modal closes. SSE events `approval/pending`, `approval/pushed`,
-and `approval/resolved` carry the same state to connected clients; the
-`approval/resolved` params carry the `source` that answered it (`phone` for
-the approval page, `web` for the browser client, `timeout` for the expiry
-deny, or the source passed on the request).
+app-server approval gate, so the waiting tool call continues immediately, the
+desktop modal closes, and the tool output gains an `approval answered from
+phone` note (`approval answered from the web client` when the browser client
+answered, `approval expired and was denied` for an expiry). SSE events
+`approval/pending`, `approval/pushed`, and `approval/resolved` carry the same
+state to connected clients; the `approval/resolved` params carry the `source`
+that answered it (`phone`, `web`, `timeout`, or the source passed on the
+request).
 
 ```toml
 [approval_push]

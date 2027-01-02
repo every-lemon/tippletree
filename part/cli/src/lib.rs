@@ -901,6 +901,15 @@ pub enum SessionsAction {
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
     },
+    #[command(about = "Rewrite a session file losslessly, dropping superseded records")]
+    Compact {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(long, help = "Rewrite the session file in place (dry run otherwise)")]
+        write: bool,
+        #[arg(long, help = "Print the compaction result as JSON")]
+        json: bool,
+    },
     #[command(about = "Import a session from JSON, OpenAI, or Anthropic messages")]
     Import {
         #[arg(help = "Path to an exported JSON or message file")]
@@ -2630,7 +2639,7 @@ pub struct MultiArgs {
     pub prompt: Vec<String>,
     #[arg(
         long = "repo",
-        help = "Repository directory (repeatable; defaults to [multi_repo] repos)"
+        help = "Manifest repository name or directory (repeatable; defaults to the manifest repos, then [multi_repo] repos)"
     )]
     pub repos: Vec<PathBuf>,
     #[arg(long, help = "Do not open pull requests after each run")]
@@ -6512,7 +6521,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         .map(|state| tipple_tui::export_pdf::render_session_pdf(&state))
                         .map_err(|err| err.to_string()),
                     other => {
-                        return Output::error(format!(
+                        return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, anthropic, or pdf)"
                         ))
                     }
@@ -6537,13 +6546,53 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     },
                 }
             }
+            SessionsAction::Compact { id, write, json } => match store.compact(&id, write) {
+                Ok(outcome) => {
+                    if json {
+                        let body = serde_json::json!({
+                            "id": outcome.id,
+                            "messages": outcome.messages,
+                            "lines_before": outcome.lines_before,
+                            "lines_after": outcome.lines_after,
+                            "bytes_before": outcome.bytes_before,
+                            "bytes_after": outcome.bytes_after,
+                            "written": outcome.written,
+                        });
+                        Output::ok(format!("{body}\n"))
+                    } else if outcome.written {
+                        Output::ok(format!(
+                            "compacted session {}: {} lines -> {} lines ({} -> {} bytes)\n",
+                            outcome.id,
+                            outcome.lines_before,
+                            outcome.lines_after,
+                            outcome.bytes_before,
+                            outcome.bytes_after
+                        ))
+                    } else if outcome.lines_after < outcome.lines_before {
+                        Output::ok(format!(
+                            "session {} can shrink from {} to {} lines ({} -> {} bytes); pass --write to rewrite it\n",
+                            outcome.id,
+                            outcome.lines_before,
+                            outcome.lines_after,
+                            outcome.bytes_before,
+                            outcome.bytes_after
+                        ))
+                    } else {
+                        Output::ok(format!(
+                            "session {} has no superseded records to drop\n",
+                            outcome.id
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
             SessionsAction::Import { file, format } => {
                 let lower = format.trim().to_ascii_lowercase();
                 let result = match lower.as_str() {
                     "json" | "native" | "tippletree" => store.import_json_from(&file),
                     "auto" | "openai" | "anthropic" => store.import_messages_from(&file, &lower),
                     other => {
-                        return Output::error(format!(
+                        return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use auto, json, openai, or anthropic)"
                         ))
                     }
@@ -8884,12 +8933,15 @@ fn config_command(args: ConfigArgs) -> Output {
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
         Some(ConfigAction::Validate) => {
             let themes = tipple_tui::theme::theme_names();
-            let issues = config_commands::validate_config(
+            let mut issues = config_commands::validate_config(
                 &config,
                 &themes,
                 known_providers(),
                 &editor_program_exists,
             );
+            if let Ok(contents) = std::fs::read_to_string(&paths.config_file) {
+                issues.extend(config_commands::unknown_key_issues(&contents));
+            }
             let report = config_commands::format_validation_report(
                 &paths.config_file,
                 exists,
@@ -9932,6 +9984,25 @@ mod tests {
         let output = run(["tipple", "--nope"]);
         assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--nope"));
+    }
+
+    #[test]
+    fn unknown_session_format_reports_usage_exit_code() {
+        let export = run([
+            "tipple", "sessions", "export", "missing", "--format", "bogus",
+        ]);
+        assert_eq!(export.code, 2);
+        assert!(export.stderr.contains("unknown format"));
+        let import = run([
+            "tipple",
+            "sessions",
+            "import",
+            "missing.json",
+            "--format",
+            "bogus",
+        ]);
+        assert_eq!(import.code, 2);
+        assert!(import.stderr.contains("unknown format"));
     }
 
     #[test]
