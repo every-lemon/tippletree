@@ -1629,6 +1629,23 @@ impl AgentLoop {
                         ladder.escalate_now(class)
                     };
                     self.record_ladder_step(&step, &mut messages, sink);
+                    let mut partial_blocks = Vec::new();
+                    if !assistant_thinking.is_empty() {
+                        partial_blocks.push(Content::Thinking {
+                            thinking: assistant_thinking.clone(),
+                            signature: None,
+                        });
+                    }
+                    if !assistant_text.is_empty() {
+                        partial_blocks.push(Content::Text {
+                            text: assistant_text.clone(),
+                        });
+                    }
+                    if !partial_blocks.is_empty() {
+                        let partial = Message::new(Role::Assistant, partial_blocks);
+                        messages.push(partial.clone());
+                        self.persist_message(sink, &partial);
+                    }
                     let _ = sink.send(AgentEvent::Error {
                         message: stream_error_message.unwrap_or_else(|| error.to_string()),
                     });
@@ -3434,6 +3451,45 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| matches!(event, AgentEvent::Error { message } if message == "boom")));
+    }
+
+    #[tokio::test]
+    async fn keeps_partial_assistant_text_when_the_stream_fails() {
+        let failing = vec![
+            Ok(StreamEvent::TextDelta {
+                text: "half an answer".to_string(),
+            }),
+            Ok(StreamEvent::Error {
+                message: "boom".to_string(),
+                retryable: false,
+            }),
+        ];
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![failing.clone(), failing.clone(), failing],
+        ));
+        let agent = AgentLoop::new(
+            provider,
+            Arc::new(ToolRegistry::new()),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("err")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+        let partial: Vec<String> = outcome
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::Assistant)
+            .filter_map(|message| match message.content.first() {
+                Some(Content::Text { text }) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(partial, vec!["half an answer".to_string()]);
     }
 
     #[tokio::test]
