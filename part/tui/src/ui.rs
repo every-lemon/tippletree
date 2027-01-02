@@ -3,6 +3,7 @@ use crate::canvas::{
     Style,
 };
 
+use crate::keymap::Action;
 use crate::state::{
     CachedMessage, Focus, Hit, HitKind, Message, MessageCacheKey, OnboardingStep, PaneRects, Part,
     Role, SearchFocus, SideTab, ToolCall, ToolStatus, TuiState, COMMANDS, UPDATE_CHANNELS,
@@ -248,6 +249,29 @@ fn fade_color(target: Color, progress: f32) -> Color {
     let g = base.1 + (tg as f32 - base.1) * progress;
     let b = base.2 + (tb as f32 - base.2) * progress;
     Color::Rgb(r as u8, g as u8, b as u8)
+}
+
+fn key_label(raw: &str) -> String {
+    raw.split('+')
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "Ctrl".to_string(),
+            "shift" => "Shift".to_string(),
+            "alt" | "opt" | "option" => "Alt".to_string(),
+            "tab" => "Tab".to_string(),
+            "enter" | "return" => "Enter".to_string(),
+            "esc" | "escape" => "Esc".to_string(),
+            "up" => "Up".to_string(),
+            "down" => "Down".to_string(),
+            "left" => "Left".to_string(),
+            "right" => "Right".to_string(),
+            "pageup" | "pgup" => "PgUp".to_string(),
+            "pagedown" | "pgdn" => "PgDn".to_string(),
+            "space" => "Space".to_string(),
+            other if other.chars().count() == 1 => other.to_ascii_uppercase(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
@@ -4446,47 +4470,74 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     }
 
     if state.help_open {
+        let key = |action: Action| key_label(&state.keymap.display_for(action));
         let entries = [
-            ("Enter", "send prompt (or pick command)"),
-            ("Shift+Enter", "insert newline"),
-            ("Up / Down", "history (single line) or move cursor"),
-            ("Left / Right", "move cursor"),
-            ("Ctrl+W", "delete previous word"),
-            ("Ctrl+A / Ctrl+E", "line start / end"),
-            ("Ctrl+U / Ctrl+K", "kill line / kill to end"),
-            ("/", "slash command palette"),
-            ("Ctrl+P", "open command palette"),
-            ("Ctrl+X p", "leader chord for command palette"),
-            ("Tab", "complete command / toggle focus"),
-            ("y / a / n", "approve once / always / deny tool"),
-            ("j k / PgUp PgDn", "scroll transcript"),
-            ("g / G", "top / follow tail"),
-            ("Ctrl+F", "find in transcript (n/N jump)"),
-            ("Ctrl+Shift+F", "search workspace files"),
-            ("Ctrl+T / Ctrl+W", "new session tab / close current tab"),
-            ("Ctrl+Tab", "switch to the next session tab"),
-            ("Ctrl+L", "clear the visible transcript"),
-            ("v / c", "visual copy selection / copy last code block"),
-            ("b / B", "bookmark last reply / jump to next bookmark"),
-            ("r / t / s", "toggle reasoning / tool / subagent"),
-            ("1 - 8", "side panel tab (focus transcript)"),
-            ("?", "toggle this help overlay"),
-            ("Ctrl+B", "toggle side panel"),
+            ("Enter".to_string(), "send prompt (or pick command)"),
+            ("Shift+Enter".to_string(), "insert newline"),
             (
-                "Ctrl+G",
+                "Up / Down".to_string(),
+                "history (single line) or move cursor",
+            ),
+            ("Left / Right".to_string(), "move cursor"),
+            ("Ctrl+W".to_string(), "delete previous word"),
+            ("Ctrl+A / Ctrl+E".to_string(), "line start / end"),
+            ("Ctrl+U / Ctrl+K".to_string(), "kill line / kill to end"),
+            ("/".to_string(), "slash command palette"),
+            (key(Action::CommandPalette), "open command palette"),
+            (
+                format!("{} p", key(Action::Leader)),
+                "leader chord for command palette",
+            ),
+            (key(Action::FocusToggle), "complete command / toggle focus"),
+            ("y / a / n".to_string(), "approve once / always / deny tool"),
+            ("j k / PgUp PgDn".to_string(), "scroll transcript"),
+            ("g / G".to_string(), "top / follow tail"),
+            (key(Action::Find), "find in transcript (n/N jump)"),
+            (key(Action::WorkspaceSearch), "search workspace files"),
+            (
+                format!("{} / {}", key(Action::NewTab), key(Action::CloseTab)),
+                "new session tab / close current tab",
+            ),
+            (key(Action::NextTab), "switch to the next session tab"),
+            (key(Action::ClearTranscript), "clear the visible transcript"),
+            (
+                format!("{} / {}", key(Action::VisualMode), key(Action::CopyCode)),
+                "visual copy selection / copy last code block",
+            ),
+            (
+                "b / B".to_string(),
+                "bookmark last reply / jump to next bookmark",
+            ),
+            (
+                format!(
+                    "{} / {} / {}",
+                    key(Action::ExpandReasoning),
+                    key(Action::ExpandTools),
+                    key(Action::ExpandSubagents)
+                ),
+                "toggle reasoning / tool / subagent",
+            ),
+            (
+                format!("{} - {}", key(Action::FilesTab), key(Action::MapTab)),
+                "side panel tab (focus transcript)",
+            ),
+            (key(Action::Help), "toggle this help overlay"),
+            (key(Action::ToggleSidebar), "toggle side panel"),
+            (
+                key(Action::CycleAgent),
                 "cycle agent mode (general / plan / explore / testgen)",
             ),
-            ("Ctrl+Shift+Y", "copy the last assistant reply"),
+            (key(Action::CopyLastReply), "copy the last assistant reply"),
             (
-                "Ctrl+Shift+E",
+                key(Action::ExplainSelection),
                 "explain selected text, draft, or last command",
             ),
             (
-                "Ctrl+,",
+                key(Action::Settings),
                 "open settings (theme, motion, wrap, notifications, modes)",
             ),
-            ("Esc", "clear, interrupt, then quit"),
-            ("Ctrl+C", "cancel turn, press twice to quit"),
+            ("Esc".to_string(), "clear, interrupt, then quit"),
+            (key(Action::Quit), "cancel turn, press twice to quit"),
         ];
         let width = area.width.saturating_sub(4).clamp(24, 76);
         let key_width = entries
@@ -5732,6 +5783,21 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("Help"));
         assert!(text.contains("Shift+Enter"));
+    }
+
+    #[test]
+    fn help_overlay_uses_remapped_keys() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.keymap = crate::keymap::Keymap::from_config(&std::collections::BTreeMap::from([(
+            "preset".to_string(),
+            "emacs".to_string(),
+        )]));
+        state.help_open = true;
+        let text = render(&mut state, 100, 50);
+        assert!(text.contains("Ctrl+S"), "{text}");
+        assert!(!text.contains("Ctrl+F"), "{text}");
+        assert!(text.contains("Ctrl+H"), "{text}");
     }
 
     #[test]
