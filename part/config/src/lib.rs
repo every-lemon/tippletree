@@ -195,6 +195,7 @@ pub struct ProviderConfig {
     pub project: Option<String>,
     pub location: Option<String>,
     pub credentials: Option<String>,
+    pub region: Option<String>,
     pub max_concurrent: Option<usize>,
 }
 
@@ -210,6 +211,7 @@ impl Default for ProviderConfig {
             project: None,
             location: None,
             credentials: None,
+            region: None,
             max_concurrent: None,
         }
     }
@@ -2401,6 +2403,21 @@ mod tests {
     }
 
     #[test]
+    fn bedrock_provider_config_parses_region_and_credentials() {
+        let dir = TempDir::new("bedrock-config");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[providers.bedrock]\napi_key = \"AKIA:SECRET:TOKEN\"\nregion = \"eu-central-1\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let bedrock = loaded.providers.get("bedrock").unwrap();
+        assert_eq!(bedrock.api_key.as_deref(), Some("AKIA:SECRET:TOKEN"));
+        assert_eq!(bedrock.region.as_deref(), Some("eu-central-1"));
+    }
+
+    #[test]
     fn mcp_servers_parse() {
         let dir = TempDir::new("mcp");
         let path = dir.path.join("config.toml");
@@ -2630,6 +2647,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -2730,6 +2748,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -2761,6 +2780,7 @@ mod tests {
         config.providers.insert(
             "openai".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -2790,6 +2810,7 @@ mod tests {
         config.providers.insert(
             "gemini".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,

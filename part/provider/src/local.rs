@@ -332,6 +332,43 @@ pub async fn probe_local(runtime: LocalRuntime, root: &str) -> LocalServerStatus
     status
 }
 
+pub fn discovered_model(status: &LocalServerStatus) -> Option<String> {
+    status
+        .loaded
+        .first()
+        .map(|model| model.name.clone())
+        .or_else(|| status.models.first().map(|model| model.id.clone()))
+}
+
+pub async fn discover_local(config: &Config) -> LocalServerStatus {
+    let runtime = resolve_runtime(config);
+    let status = probe_local(runtime, &local_root_url(config, runtime)).await;
+    if status.reachable {
+        return status;
+    }
+    let configured = config.local.runtime.trim();
+    let auto = configured.is_empty() || configured.eq_ignore_ascii_case("auto");
+    let custom_base = config
+        .local
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty());
+    if !auto || custom_base {
+        return status;
+    }
+    let alternative = match runtime {
+        LocalRuntime::Ollama => LocalRuntime::LlamaCpp,
+        LocalRuntime::LlamaCpp => LocalRuntime::Ollama,
+    };
+    let alternative_status = probe_local(alternative, &local_root_url(config, alternative)).await;
+    if alternative_status.reachable {
+        alternative_status
+    } else {
+        status
+    }
+}
+
 fn parse_ollama_tags(payload: &serde_json::Value) -> Vec<LocalModelInfo> {
     let mut models = Vec::new();
     let Some(items) = payload.get("models").and_then(serde_json::Value::as_array) else {
@@ -544,6 +581,99 @@ mod tests {
         let loaded = parse_ollama_ps(&ps);
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].vram_bytes, 3_500_000_000);
+    }
+
+    #[test]
+    fn discovered_model_prefers_loaded_models() {
+        let mut status = LocalServerStatus {
+            runtime: LocalRuntime::Ollama,
+            endpoint: "http://localhost:11434".to_string(),
+            reachable: true,
+            version: None,
+            models: vec![LocalModelInfo {
+                id: "qwen2.5-coder:7b".to_string(),
+                size_bytes: None,
+                details: None,
+            }],
+            loaded: Vec::new(),
+            error: None,
+        };
+        assert_eq!(
+            discovered_model(&status).as_deref(),
+            Some("qwen2.5-coder:7b")
+        );
+        status.loaded.push(LocalLoadedModel {
+            name: "llama3:8b".to_string(),
+            size_bytes: 0,
+            vram_bytes: 0,
+            context: None,
+        });
+        assert_eq!(discovered_model(&status).as_deref(), Some("llama3:8b"));
+        status.loaded.clear();
+        status.models.clear();
+        assert_eq!(discovered_model(&status), None);
+    }
+
+    async fn serve_once(body: &'static str) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock server");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf).await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).await.expect("write");
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn auto_discovers_running_runtime_and_model() {
+        let (url, handle) = serve_once(r#"{"data":[{"id":"qwen-coder"}]}"#).await;
+        let mut config = Config::default();
+        config.local.runtime = "auto".to_string();
+        config.providers.insert(
+            "ollama".to_string(),
+            tipple_config::ProviderConfig {
+                base_url: Some("http://127.0.0.1:9".to_string()),
+                ..Default::default()
+            },
+        );
+        config.providers.insert(
+            "llamacpp".to_string(),
+            tipple_config::ProviderConfig {
+                base_url: Some(format!("{url}/v1")),
+                ..Default::default()
+            },
+        );
+        let status = discover_local(&config).await;
+        assert!(status.reachable);
+        assert_eq!(status.runtime, LocalRuntime::LlamaCpp);
+        assert_eq!(discovered_model(&status).as_deref(), Some("qwen-coder"));
+        handle.await.expect("mock server");
+    }
+
+    #[tokio::test]
+    async fn explicit_runtime_does_not_fall_back() {
+        let mut config = Config::default();
+        config.local.runtime = "llamacpp".to_string();
+        config.providers.insert(
+            "llamacpp".to_string(),
+            tipple_config::ProviderConfig {
+                base_url: Some("http://127.0.0.1:9/v1".to_string()),
+                ..Default::default()
+            },
+        );
+        let status = discover_local(&config).await;
+        assert!(!status.reachable);
+        assert_eq!(status.runtime, LocalRuntime::LlamaCpp);
     }
 
     #[test]

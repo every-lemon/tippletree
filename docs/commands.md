@@ -89,7 +89,7 @@ The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what com
 
 `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|picker|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/status`, `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -481,7 +481,7 @@ Slash commands:
 | --- | --- |
 | `/model <name>` | switch model (`/model` shows the current one) |
 | `/agent <name>` | switch agent (`general`, `plan`, `explore`, `testgen`, or custom) |
-| `/compact [preview]` | compact the conversation history, or preview the summary without applying it |
+| `/compact [preview | <summary text>]` | compact the conversation history, preview the summary without applying it, or pin your own edited summary text instead of the model's |
 | `/git <action>` | interactive Git actions on the workspace (`status`, `stage`, `unstage`, `discard --yes`, `commit`, `branch`, `stash`, `fetch`, `pull`, `push`, `pr`, `log`, `blame`, `conflicts`, `resolve`) |
 | `/pr [title]` | commit, push, and open a pull request for workspace changes |
 | `/pr narrative [--issue ref] [--base ref]` | generate a PR narrative from the diff |
@@ -1570,14 +1570,16 @@ tipple sessions import anthropic.json --format anthropic
 
 ### `tipple sessions fork <id>`
 
-Copy a session into an independent fork up to a chosen user turn (the whole
-transcript by default), keeping the cwd, model, and agent mode. The fork gets
-its own id and label and records its origin; the parent transcript gets a
-`fork` custom event naming the child, turn, and label.
+Copy a session into an independent fork up to a chosen user turn or message
+(the whole transcript by default), keeping the cwd, model, and agent mode. The
+fork gets its own id and label and records its origin; the parent transcript
+gets a `fork` custom event naming the child, turn, message index (for
+`--at-message`), and label.
 
 | Flag | Meaning |
 | --- | --- |
 | `--at-turn <n>` | keep only the first `n` user turns (default: all turns) |
+| `--at-message <n>` | fork after message `n` (1-based) to branch from any point in the transcript; conflicts with `--at-turn` |
 | `--name <label>` | label for the fork (alias `--label`; default `fork-<n>`) |
 
 ### `tipple sessions forks <id>`
@@ -1592,6 +1594,7 @@ id, label, last assistant answer, files changed, token usage, and cost.
 
 ```sh
 tipple sessions fork 1a2cd91e9c3f34405 --at-turn 2 --name plan-b
+tipple sessions fork 1a2cd91e9c3f34405 --at-message 5 --name try-other-patch
 tipple sessions forks 1a2cd91e9c3f34405
 tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
 ```
@@ -2639,12 +2642,16 @@ Job records and output logs live under `<state dir>/jobs/`; see
 tipple jobs list [--json]
 tipple jobs show <id> [--tail N] [--json]
 tipple jobs attach <id> [--lines N]
+tipple jobs logs <id> [--lines N]
 tipple jobs kill <id>
 tipple jobs wait <id> [--timeout N] [--json]
 tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
-`list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
+`logs` follows the log like `tail -f`: it prints the last `--lines` lines
+(default 10) and then streams new output until the job ends, printing
+`[log rotated]` and re-reading from the start when the log file is truncated
+or replaced. `list --json` emits an array of job records (`id`, `command`, `cwd`, `pid`,
 `status`, `exitCode`, `startedAtMs`, `endedAtMs`, `elapsedMs`, `logPath`,
 `running`), or `[]` when there are no jobs. `show` prints the job metadata and the last `--tail` lines of output
 (default 30, read from the last 512 KiB of the log); `--json` emits the job

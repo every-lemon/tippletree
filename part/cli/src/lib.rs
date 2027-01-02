@@ -885,6 +885,13 @@ pub enum SessionsAction {
         tags: Vec<String>,
         #[arg(long, help = "Only show sessions in this folder")]
         folder: Option<String>,
+        #[arg(long, help = "Only show sessions that have no folder")]
+        unfiled: bool,
+        #[arg(
+            long,
+            help = "Only show sessions whose id, title, label, model, cwd, folder, or tags contain this text"
+        )]
+        search: Option<String>,
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
@@ -955,6 +962,13 @@ pub enum SessionsAction {
             help = "Fork after this user turn (defaults to the current end)"
         )]
         at_turn: Option<usize>,
+        #[arg(
+            long,
+            value_name = "N",
+            conflicts_with = "at_turn",
+            help = "Fork after this message index, counted from 1"
+        )]
+        at_message: Option<usize>,
         #[arg(
             long = "name",
             alias = "label",
@@ -1092,6 +1106,8 @@ pub struct SessionsArgs {
     pub tags: Vec<String>,
     #[arg(long, help = "Only show sessions in this folder")]
     pub folder: Option<String>,
+    #[arg(long, help = "Only show sessions that have no folder")]
+    pub unfiled: bool,
     #[arg(long, help = "Only show pinned sessions")]
     pub pinned: bool,
 }
@@ -2482,7 +2498,7 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
-    #[command(about = "List, show, attach to, wait for, or kill background jobs")]
+    #[command(about = "List, show, follow, wait for, or kill background jobs")]
     Jobs(JobsArgs),
     #[command(about = "Map the repository: ranked files with their symbols and dependencies")]
     Map(MapArgs),
@@ -3437,6 +3453,13 @@ pub enum JobsAction {
         #[arg(long, help = "Emit the job as JSON")]
         json: bool,
     },
+    #[command(about = "Follow a job's log like tail -f, handling rotation")]
+    Logs {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 10, help = "Lines to print before following")]
+        lines: usize,
+    },
     #[command(about = "Wait for running jobs to finish and report each completion")]
     Watch {
         #[arg(long, default_value_t = 1000, help = "Poll interval in milliseconds")]
@@ -4217,6 +4240,58 @@ fn jobs_wait(registry: &tipple_jobs::JobRegistry, id: &str, timeout: u64, json: 
     }
 }
 
+fn jobs_logs(registry: &tipple_jobs::JobRegistry, id: &str, lines: usize) -> Output {
+    match registry.get(id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Output::error(format!("tipple jobs: no background job with id {id}")),
+        Err(err) => return Output::error(format!("tipple jobs: {err}")),
+    }
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    let raw = registry.tail(id, 512 * 1024).unwrap_or_default();
+    let prefix = tail_job_lines(&raw, lines);
+    if !prefix.is_empty() {
+        let _ = writeln!(handle, "{prefix}");
+        let _ = handle.flush();
+    }
+    let path = registry.log_path(id);
+    let mut follower = tipple_jobs::LogFollower::open(&path);
+    follower.start_at_end();
+    loop {
+        match follower.poll(64 * 1024) {
+            Ok((chunk, rotated)) => {
+                if rotated {
+                    let _ = writeln!(handle, "\n[log rotated]\n");
+                    let _ = handle.flush();
+                }
+                if !chunk.is_empty() {
+                    let _ = handle.write_all(chunk.as_bytes());
+                    let _ = handle.flush();
+                }
+            }
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        }
+        let record = match registry.get(id) {
+            Ok(Some(record)) => record,
+            Ok(None) => break,
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        };
+        if !record.status.is_running() {
+            if let Ok((chunk, _)) = follower.poll(64 * 1024) {
+                if !chunk.is_empty() {
+                    let _ = handle.write_all(chunk.as_bytes());
+                    let _ = handle.flush();
+                }
+            }
+            let _ = writeln!(handle, "\njob {} {}", record.id, job_status_text(&record));
+            let _ = handle.flush();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Output::ok(String::new())
+}
+
 fn jobs_command(args: JobsArgs) -> Output {
     let registry = tipple_jobs::JobRegistry::from_env();
     match args.action.unwrap_or(JobsAction::List { json: false }) {
@@ -4265,6 +4340,7 @@ fn jobs_command(args: JobsArgs) -> Output {
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
         JobsAction::Wait { id, timeout, json } => jobs_wait(&registry, &id, timeout, json),
+        JobsAction::Logs { id, lines } => jobs_logs(&registry, &id, lines),
         JobsAction::Watch {
             interval_ms,
             notify,
@@ -6254,10 +6330,30 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
     out
 }
 
+fn session_matches_text(summary: &tipple_session::SessionSummary, needle: &str) -> bool {
+    let contains = |value: &str| value.to_ascii_lowercase().contains(needle);
+    if [
+        summary.id.as_str(),
+        summary.model.as_str(),
+        summary.cwd.as_str(),
+        summary.title.as_deref().unwrap_or(""),
+        summary.label.as_deref().unwrap_or(""),
+        summary.folder.as_deref().unwrap_or(""),
+    ]
+    .iter()
+    .any(|value| contains(value))
+    {
+        return true;
+    }
+    summary.tags.iter().any(|tag| contains(tag.as_str()))
+}
+
 fn filter_sessions(
     summaries: Vec<tipple_session::SessionSummary>,
     tags: &[String],
     folder: Option<&str>,
+    unfiled: bool,
+    search: Option<&str>,
     pinned: bool,
 ) -> Vec<tipple_session::SessionSummary> {
     let wanted_tags: Vec<String> = tags
@@ -6266,10 +6362,16 @@ fn filter_sessions(
         .filter(|tag| !tag.is_empty())
         .collect();
     let wanted_folder = folder.map(str::trim).filter(|value| !value.is_empty());
+    let needle = search
+        .map(|text| text.trim().to_ascii_lowercase())
+        .filter(|text| !text.is_empty());
     summaries
         .into_iter()
         .filter(|summary| {
             if pinned && !summary.pinned {
+                return false;
+            }
+            if unfiled && summary.folder.is_some() {
                 return false;
             }
             if let Some(folder) = wanted_folder {
@@ -6279,6 +6381,11 @@ fn filter_sessions(
                     .map(|value| value.eq_ignore_ascii_case(folder))
                     .unwrap_or(false);
                 if !matches {
+                    return false;
+                }
+            }
+            if let Some(needle) = &needle {
+                if !session_matches_text(summary, needle) {
                     return false;
                 }
             }
@@ -6632,6 +6739,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 live,
                 tags,
                 folder,
+                unfiled,
+                search,
                 pinned,
             } => {
                 if live {
@@ -6643,6 +6752,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                                 summaries,
                                 &tags,
                                 folder.as_deref(),
+                                unfiled,
+                                search.as_deref(),
                                 pinned,
                             )));
                             output.stderr = skipped_session_warnings(&skipped);
@@ -6835,8 +6946,17 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     Err(err) => sessions_error(err),
                 };
             }
-            SessionsAction::Fork { id, at_turn, name } => {
-                match store.fork_session(&id, at_turn, name.as_deref()) {
+            SessionsAction::Fork {
+                id,
+                at_turn,
+                at_message,
+                name,
+            } => {
+                let forked = match at_message {
+                    Some(index) => store.fork_session_at_message(&id, index, name.as_deref()),
+                    None => store.fork_session(&id, at_turn, name.as_deref()),
+                };
+                match forked {
                     Ok(fork) => Output::ok(format!(
                         "forked session {id} -> {} ({}, turn {}, {} message{})\n",
                         fork.session.id(),
@@ -6948,6 +7068,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             summaries,
             &args.tags,
             args.folder.as_deref(),
+            args.unfiled,
+            None,
             args.pinned,
         ))),
         Err(err) => sessions_error(err),
@@ -10732,6 +10854,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -10854,6 +10977,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -11212,14 +11336,32 @@ mod tests {
         assert!(text.contains("* Fix compile  aaa"));
         assert!(text.contains("[release]"));
         assert!(text.contains("#bug #ui"));
-        let pinned = filter_sessions(summaries.clone(), &[], None, true);
+        let pinned = filter_sessions(summaries.clone(), &[], None, false, None, true);
         assert_eq!(pinned.len(), 1);
         assert_eq!(pinned[0].id, "aaa");
-        let tagged = filter_sessions(summaries.clone(), &["#bug".to_string()], None, false);
+        let tagged = filter_sessions(
+            summaries.clone(),
+            &["#bug".to_string()],
+            None,
+            false,
+            None,
+            false,
+        );
         assert_eq!(tagged.len(), 1);
-        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false);
+        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false, None, false);
         assert_eq!(foldered.len(), 1);
-        let ui = filter_sessions(summaries, &["ui".to_string()], None, false);
+        let unfiled = filter_sessions(summaries.clone(), &[], None, true, None, false);
+        assert_eq!(unfiled.len(), 1);
+        assert_eq!(unfiled[0].id, "bbb");
+        let by_title = filter_sessions(summaries.clone(), &[], None, false, Some("COMPILE"), false);
+        assert_eq!(by_title.len(), 1);
+        assert_eq!(by_title[0].id, "aaa");
+        let by_tag = filter_sessions(summaries.clone(), &[], None, false, Some("ui"), false);
+        assert_eq!(by_tag.len(), 2);
+        let by_id = filter_sessions(summaries.clone(), &[], None, false, Some("bbb"), false);
+        assert_eq!(by_id.len(), 1);
+        assert_eq!(by_id[0].id, "bbb");
+        let ui = filter_sessions(summaries, &["ui".to_string()], None, false, None, false);
         assert_eq!(ui.len(), 2);
     }
 
@@ -11961,6 +12103,50 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn sessions_fork_accepts_an_at_message_index() {
+        match Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "fork",
+            "abc",
+            "--at-message",
+            "5",
+            "--name",
+            "mid",
+        ])
+        .expect("parse fork")
+        .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Fork {
+                    id,
+                    at_turn,
+                    at_message,
+                    name,
+                }) => {
+                    assert_eq!(id, "abc");
+                    assert_eq!(at_turn, None);
+                    assert_eq!(at_message, Some(5));
+                    assert_eq!(name.as_deref(), Some("mid"));
+                }
+                _ => panic!("expected fork"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        assert!(Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "fork",
+            "abc",
+            "--at-turn",
+            "1",
+            "--at-message",
+            "2",
+        ])
+        .is_err());
+    }
+
     fn sessions_diff_subcommand_parses_and_formats() {
         match Cli::try_parse_from([
             "tipple",

@@ -503,6 +503,9 @@ theme persists the name in `[general] theme`.
 
 ### Theme editor
 
+`/theme picker` (or the "Browse themes" command-palette entry) opens a list of every
+built-in and custom theme that previews each one live as you move with
+up/down: Enter applies and saves the choice, Esc restores the previous theme.
 `/theme editor` (or the "Edit theme" command-palette entry) opens an
 interactive overlay over the 16 colour tokens with live preview. `↑`/`↓`
 select a token, `←`/`→` darken or lighten it, `Enter` applies an exact
@@ -609,8 +612,32 @@ are local server runtimes and need no API key; see
 | `project` | string | `GOOGLE_CLOUD_PROJECT` | Vertex AI project id |
 | `location` | string | `us-central1` | Vertex AI location (`global` uses the global endpoint) |
 | `credentials` | string | Google ADC path | path to a Google service-account or authorized_user JSON credentials file |
+| `region` | string | `AWS_REGION` / `us-east-1` | AWS region for `bedrock` (the runtime and control endpoints are built from it) |
+
+Cloud back-ends read their credentials from the environment first, then from
+the provider table:
+
+- **AWS Bedrock** (`bedrock`): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+  optional `AWS_SESSION_TOKEN`, and `AWS_REGION` (or `AWS_DEFAULT_REGION`).
+  Instead of the environment, set `[providers.bedrock] api_key =
+  "ACCESS_KEY:SECRET_KEY"` (a third `:SESSION_TOKEN` part is optional) and
+  `region`. `base_url` overrides the `bedrock-runtime` endpoint (for example a
+  VPC endpoint or local gateway).
+- **Google Vertex AI** (`vertex`): `GOOGLE_ACCESS_TOKEN`, or a credentials file
+  set as `credentials` / `GOOGLE_APPLICATION_CREDENTIALS` (service-account or
+  authorized-user JSON; gcloud ADC is picked up when present), plus `project`
+  (`GOOGLE_CLOUD_PROJECT`) and `location` (`GOOGLE_CLOUD_LOCATION`,
+  `us-central1` by default).
 
 ```toml
+[providers.bedrock]
+api_key = "AKIA...:SECRET..."
+region = "eu-central-1"
+
+[providers.vertex]
+project = "my-gcp-project"
+location = "europe-west4"
+
 [providers.anthropic]
 api_key = "sk-ant-..."
 max_concurrent = 2
@@ -618,6 +645,23 @@ max_concurrent = 2
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"
 ```
+
+### Prompt caching
+
+Anthropic requests carry `cache_control: {"type": "ephemeral"}` markers on the
+system prompt, the last tool definition, and the final content block of the
+last message, so the stable prefix is a cache write on the first request and a
+cache read afterwards. The markers follow the provider catalog's `prompt_cache`
+flag, which is on by default; when it is off the request sends a plain
+`system` string and no tool mark.
+
+OpenAI (Chat Completions and Responses) and Gemini cache the prompt on their
+side, so nothing is added to their requests. Every provider records the cache
+numbers its response carries — `cache_creation_input_tokens` and
+`cache_read_input_tokens` from Anthropic and Bedrock, `cached_tokens` from
+OpenAI's `prompt_tokens_details` / `input_tokens_details` — in the usage
+ledger, so `tipple usage --json` reports `total.cache_creation_input_tokens`
+and `total.cache_read_input_tokens` next to the input and output counts.
 
 ### `[databases.<name>]`
 

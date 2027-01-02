@@ -50,7 +50,11 @@ transport for editors and IDEs.
   Always allow, and Deny; the response is relayed to the same app-server
   approval gate used by the TUI. Concurrent requests arrive as one
   `permission/batchRequest` and open a per-item modal whose decisions are
-  posted together as `{"decisions": {...}}`.
+  posted together as `{"decisions": {...}}`. The Approvals panel
+  (Ctrl+Shift+A) lists all forwarded approvals queued across sessions from
+  `GET /api/approvals`, with inline **Approve once** and **Deny** buttons
+  that post to `POST /api/approval`; pending and resolved SSE events update
+  the list live.
 - **Review mode** — when `[review].enabled = true` and `auto_approve = false`,
   `write` and `edit` changes arrive as `review/request` events with hunk
   approve/reject controls before the change lands.
@@ -63,7 +67,7 @@ transport for editors and IDEs.
 
 Keyboard shortcuts: `Enter` sends, `Shift+Enter` newlines, `Ctrl+B` toggles
 the sessions sidebar, `Ctrl+Shift+D` opens Changes, `Ctrl+Shift+J` opens Jobs,
-and `Esc` closes overlays. The layout works from 420 px wide upward and uses
+`Ctrl+Shift+A` opens Approvals, and `Esc` closes overlays. The layout works from 420 px wide upward and uses
 the Tipple palette: Ink (`#0D1F1A`), Snow (`#EAF4EE`), Canopy Green
 (`#1F7A4C`), and Deep Canopy (`#14523B`).
 

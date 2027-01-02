@@ -182,6 +182,7 @@ List, search, export, import, or prune saved sessions
 | `--live` | Only show sessions currently hosted by a running server |  |
 | `--tag <TAGS>` | Only show sessions with this tag (repeatable) |  |
 | `--folder <FOLDER>` | Only show sessions in this folder |  |
+| `--unfiled` | Only show sessions that have no folder |  |
 | `--pinned` | Only show pinned sessions |  |
 
 ### `tipple sessions list`
@@ -193,6 +194,8 @@ List saved sessions, optionally only live ones
 | `--live` | Only show sessions currently hosted by a running server |  |
 | `--tag <TAGS>` | Only show sessions with this tag (repeatable) |  |
 | `--folder <FOLDER>` | Only show sessions in this folder |  |
+| `--unfiled` | Only show sessions that have no folder |  |
+| `--search <SEARCH>` | Only show sessions whose id, title, label, model, cwd, folder, or tags contain this text |  |
 | `--pinned` | Only show pinned sessions |  |
 
 ### `tipple sessions export`
@@ -253,6 +256,7 @@ Fork a session into an independent branch
 | --- | --- | --- |
 | `<ID>` | Session id to fork |  |
 | `--at-turn <N>` | Fork after this user turn (defaults to the current end) |  |
+| `--at-message <N>` | Fork after this message index, counted from 1 |  |
 | `--name <LABEL>` | Label for the fork |  |
 
 ### `tipple sessions forks`
@@ -1677,7 +1681,7 @@ Run git commands in the workspace
 
 ## `tipple jobs`
 
-List, show, attach to, wait for, or kill background jobs
+List, show, follow, wait for, or kill background jobs
 
 ### `tipple jobs list`
 
@@ -1723,6 +1727,15 @@ Wait for a background job to finish
 | `<ID>` | Job id |  |
 | `--timeout <TIMEOUT>` | Seconds to wait before giving up | `60` |
 | `--json` | Emit the job as JSON |  |
+
+### `tipple jobs logs`
+
+Follow a job's log like tail -f, handling rotation
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Job id |  |
+| `--lines <LINES>` | Lines to print before following | `10` |
 
 ### `tipple jobs watch`
 

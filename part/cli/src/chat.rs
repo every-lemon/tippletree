@@ -60,6 +60,7 @@ pub enum ChatCommand {
     Agent(Option<String>),
     Compact,
     CompactPreview,
+    CompactWithSummary(String),
     Git(Option<String>),
     Pr(Option<String>),
     Ci(Option<String>),
@@ -103,7 +104,8 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "agent" => ChatCommand::Agent(arg),
         "compact" => match arg.as_deref() {
             Some("preview") => ChatCommand::CompactPreview,
-            _ => ChatCommand::Compact,
+            Some(text) => ChatCommand::CompactWithSummary(text.to_string()),
+            None => ChatCommand::Compact,
         },
         "git" => ChatCommand::Git(arg),
         "pr" => ChatCommand::Pr(arg),
@@ -455,6 +457,15 @@ impl ChatRuntime {
     }
 
     async fn compact(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
+        self.compact_with_summary(out, err, None).await;
+    }
+
+    async fn compact_with_summary(
+        &mut self,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+        summary: Option<&str>,
+    ) {
         let (loop_config, tools) = self.build_loop();
         let mut agent = AgentLoop::new(self.provider.clone(), tools, loop_config, self.cwd.clone())
             .with_mcp_config(self.config.clone());
@@ -462,7 +473,15 @@ impl ChatRuntime {
             agent = agent.with_session(session.clone());
         }
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
-        match agent.compact_now(&mut self.history, &sink).await {
+        let outcome = match summary {
+            Some(text) => {
+                agent
+                    .compact_now_with_summary(&mut self.history, &sink, text)
+                    .await
+            }
+            None => agent.compact_now(&mut self.history, &sink).await,
+        };
+        match outcome {
             Ok(outcome) if outcome.compacted => {
                 let _ = writeln!(
                     out,
@@ -821,6 +840,10 @@ impl ChatRuntime {
             }
             ChatCommand::Compact => {
                 self.compact(out, err).await;
+                true
+            }
+            ChatCommand::CompactWithSummary(summary) => {
+                self.compact_with_summary(out, err, Some(&summary)).await;
                 true
             }
             ChatCommand::Pr(title) => {
@@ -1558,6 +1581,10 @@ mod tests {
         assert_eq!(
             parse_chat_input("/agent plan"),
             ChatCommand::Agent(Some("plan".to_string()))
+        );
+        assert_eq!(
+            parse_chat_input("/compact edited summary"),
+            ChatCommand::CompactWithSummary("edited summary".to_string())
         );
         assert_eq!(parse_chat_input("/compact"), ChatCommand::Compact);
         assert_eq!(

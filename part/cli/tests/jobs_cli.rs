@@ -208,3 +208,25 @@ fn jobs_cli_show_json_tails_and_caps_the_log() {
     assert_eq!(payload["output"].as_str().unwrap(), "line 49999");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn jobs_cli_logs_follows_output_until_the_job_finishes() {
+    let root = temp_root("logs");
+    let work = root.join("work");
+    let jobs_dir = root.join("state").join("tippletree").join("jobs");
+    let registry = JobRegistry::new(&jobs_dir);
+    let record = registry
+        .start("echo logs-first; sleep 0.3; echo logs-second", &work)
+        .unwrap();
+    let output = run_tipple(&root, &["jobs", "logs", &record.id, "--lines", "5"]);
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("logs-first"), "logs: {text}");
+    assert!(text.contains("logs-second"), "logs: {text}");
+    assert!(text.contains("exited (code 0)"), "logs: {text}");
+
+    let missing = run_tipple(&root, &["jobs", "logs", "job-missing", "--lines", "5"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no background job"));
+    let _ = fs::remove_dir_all(&root);
+}

@@ -463,6 +463,7 @@ mod tests {
             (
                 "anthropic",
                 ProviderConfig {
+                    region: None,
                     project: None,
                     location: None,
                     credentials: None,
@@ -478,6 +479,7 @@ mod tests {
             (
                 "openrouter",
                 ProviderConfig {
+                    region: None,
                     project: None,
                     location: None,
                     credentials: None,
@@ -493,6 +495,7 @@ mod tests {
             (
                 "ollama",
                 ProviderConfig {
+                    region: None,
                     project: None,
                     location: None,
                     credentials: None,
@@ -536,6 +539,7 @@ mod tests {
         let config = config_with(vec![(
             "azure",
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -562,6 +566,7 @@ mod tests {
         let config = config_with(vec![(
             "local-llm",
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -600,6 +605,7 @@ mod tests {
         let config = config_with(vec![(
             "custom",
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -704,6 +710,7 @@ mod tests {
         let config = config_with(vec![(
             "bedrock",
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -725,6 +732,7 @@ mod tests {
         let config = config_with(vec![(
             "Anthropic",
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -749,6 +757,7 @@ mod tests {
         let config = config_with(vec![(
             "anthropic",
             ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
