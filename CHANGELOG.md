@@ -141,6 +141,10 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Non-UTF-8 HTTP response bodies are summarised: a binary body is returned as
+  `[binary body: N bytes; not valid UTF-8]` instead of being decoded into
+  replacement characters in the transcript, while a UTF-8 body truncated in the
+  middle of a character keeps its valid prefix.
 - Sensitive request header values are redacted: a credential sent as
   `Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or `API-Key`
   in `headers` is now replaced with `***` in the response headers, body, and
@@ -686,6 +690,7 @@ approval gate.
 
 ### TUI
 
+- Refreshing the diff panel now resets the sidebar scroll so a shrunken diff no longer leaves the view offset past its end.
 - Reloading the model list now clamps the model picker selection when the list shrinks.
 - Refreshing session search results now clamps the highlighted row instead of leaving a stale selection past the end of the list.
 - Starting a new user turn clears the previous friendly error card so a retry no longer leaves the old error visible in the status area.
@@ -980,5 +985,7 @@ approval gate.
 - Pending approval order: the approval relay now bumps a new approval's `createdAt` past the latest pending one, so `list_pending()` keeps insertion order even when several approvals arrive inside the same millisecond (previously a flaky HashMap order); covered by `pending_approvals_keep_insertion_order_within_one_millisecond`.
 - Archive extraction limits: updater and marketplace `.tar.gz` extraction refuses archives whose inflated size passes 256 MiB instead of unpacking them without a cap; documented in docs/hardening.md.
 - tipple multi now drives a workspace manifest: the run targets every manifest repository (or the ones named by --repo <name>), checks out each repository branch (creating it from workspace.base when missing), and opens the pull request against workspace.base; a repository whose branch cannot be checked out is reported and skipped.
+- Workspace manifest repo names, paths, roles and branches are trimmed on load, so a padded name like  api  now matches --repo api instead of failing to resolve and slipping past the duplicate-name check.
 - The AST file walker (`part/tools/src/ast.rs`) skips symlinks the way the glob, grep and repo walkers already do, so `ast_search` and `ast_edit` no longer read or rewrite files reached through a symlinked directory or file link inside the workspace.
 - `toolchain_bootstrap` runs its installers with a cleared environment plus the scrubbed pairs from `tipple_sandbox::scrubbed_env`, so a remote install script can no longer read provider keys or tokens from the Tippletree process.
+- `secret_scan` no longer leaves the workspace: its walker skips symlinks and every supplied path is resolved through `check_path`, so a symlinked directory or an absolute path outside the workspace can no longer be scanned and reported.

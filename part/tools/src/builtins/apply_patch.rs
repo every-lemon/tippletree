@@ -182,6 +182,7 @@ pub(crate) fn apply_hunks(
     force_trailing_newline: bool,
 ) -> Result<String, String> {
     let mut had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
+    let mut delta: i64 = 0;
     let mut lines: Vec<String> = if content.is_empty() {
         Vec::new()
     } else {
@@ -210,12 +211,16 @@ pub(crate) fn apply_hunks(
             })
             .collect();
         let preferred = if expected.is_empty() {
-            hunk.old_start
+            (hunk.old_start as i64 + delta).max(0) as usize
         } else {
-            hunk.old_start.saturating_sub(1)
+            (hunk.old_start as i64 - 1 + delta).max(0) as usize
         };
         let position = if expected.is_empty() {
-            Some(preferred.min(lines.len()))
+            if preferred > lines.len() {
+                None
+            } else {
+                Some(preferred)
+            }
         } else if expected.len() > lines.len() {
             None
         } else {
@@ -235,6 +240,7 @@ pub(crate) fn apply_hunks(
         };
         let start = position.ok_or_else(|| "hunk context not found".to_string())?;
         let ends_at_eof = start + expected.len() == lines.len();
+        delta += replacement.len() as i64 - expected.len() as i64;
         lines.splice(start..start + expected.len(), replacement);
         if hunk.no_trailing_newline {
             had_trailing = false;
@@ -481,6 +487,27 @@ mod tests {
         let top = parse_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1 @@\n+first\n").unwrap();
         let updated = apply_hunks("a\nb\n", &top[0].hunks, false).unwrap();
         assert_eq!(updated, "first\na\nb\n");
+    }
+
+    #[test]
+    fn later_hunks_use_original_line_numbers_after_an_earlier_shift() {
+        let patch = parse_patch(
+            "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,2 @@\n alpha\n+inserted\n@@ -8,1 +9,1 @@\n-alpha\n+ALPHA\n",
+        )
+        .unwrap();
+        let original = "alpha\nbeta\ngamma\npad\npad\npad\npad\nalpha\nbeta\ngamma\n";
+        let updated = apply_hunks(original, &patch[0].hunks, false).unwrap();
+        assert_eq!(
+            updated,
+            "alpha\ninserted\nbeta\ngamma\npad\npad\npad\npad\nALPHA\nbeta\ngamma\n"
+        );
+    }
+
+    #[test]
+    fn rejects_an_insertion_past_the_end_of_the_file() {
+        let patch = parse_patch("--- a/f.txt\n+++ b/f.txt\n@@ -9,0 +10,1 @@\n+X\n").unwrap();
+        let error = apply_hunks("a\nb\n", &patch[0].hunks, false).unwrap_err();
+        assert!(error.contains("hunk context not found"), "{error}");
     }
 
     #[tokio::test]

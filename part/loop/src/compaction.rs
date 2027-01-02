@@ -85,7 +85,13 @@ pub fn plan_compaction(messages: &[Message], keep_recent_turns: usize) -> Option
             }
         }
     }
-    let keep_start = keep_start.unwrap_or_else(|| messages.len().saturating_sub(2));
+    let keep_start = keep_start.unwrap_or_else(|| {
+        let fallback = messages.len().saturating_sub(2);
+        (1..=fallback)
+            .rev()
+            .find(|index| is_turn_boundary(&messages[*index]))
+            .unwrap_or(0)
+    });
     let keep_start = keep_start.min(messages.len() - 1);
     if keep_start == 0 {
         return None;
@@ -629,6 +635,30 @@ mod tests {
         assert_ne!(messages[plan.keep_start].role, Role::Tool);
         assert_eq!(plan.pinned.task.as_deref(), Some("fix the failing tests"));
         assert!(plan.kept_tokens < plan.before_tokens);
+    }
+
+    #[test]
+    fn fallback_compaction_never_starts_on_a_tool_result() {
+        let messages = vec![
+            Message::user("run the tool"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "ls"}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_1", "ok", false)],
+            ),
+            Message::assistant("done"),
+        ];
+        assert_eq!(plan_compaction(&messages, 4), Some(1));
+        let plan = plan_budgeted_compaction(&messages, 1000, 0.5, 4, None).expect("plan");
+        assert_eq!(plan.keep_start, 1);
+        assert_ne!(messages[plan.keep_start].role, Role::Tool);
     }
 
     #[test]

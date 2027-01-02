@@ -438,4 +438,34 @@ mod tests {
             vec!["git status".to_string()]
         );
     }
+
+    #[test]
+    fn stronger_layer_allowlist_replaces_weaker_list() {
+        let layers = vec![
+            PolicyLayer {
+                source: PolicySource::Org,
+                origin: "org.toml".to_string(),
+                overlay: PolicyOverlay {
+                    shell_allowlist: Some(vec![
+                        "cargo test".to_string(),
+                        "cargo build".to_string(),
+                    ]),
+                    ..PolicyOverlay::default()
+                },
+            },
+            PolicyLayer {
+                source: PolicySource::Project,
+                origin: ".tippletree/policy.toml".to_string(),
+                overlay: PolicyOverlay {
+                    shell_allowlist: Some(vec!["git status".to_string()]),
+                    ..PolicyOverlay::default()
+                },
+            },
+        ];
+        let effective = effective_policy(&layers, &PolicyConfig::default());
+        assert_eq!(
+            effective.policy.shell_allowlist,
+            vec!["git status".to_string()]
+        );
+    }
 }
