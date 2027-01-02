@@ -4,8 +4,10 @@
 # Usage: scripts/release-notes.sh <tag> [changelog]
 #
 # Prints the "## <version>" section, heading included, and exits 0 when the
-# changelog has one. Exits 1 with no output when it does not, so a caller can
-# fall back to generated notes. Exits 2 when the tag argument is missing.
+# changelog has one. A prerelease tag such as v0.0.1-beta.1 falls back to the
+# base "## 0.0.1" section when no exact prerelease heading exists. Exits 1 with
+# no output when it does not, so a caller can fall back to generated notes.
+# Exits 2 when the tag argument is missing.
 set -euo pipefail
 
 tag="${1:-}"
@@ -21,11 +23,15 @@ if [ ! -f "$changelog" ]; then
 fi
 
 notes="$(awk -v tag="$tag" '
-  BEGIN { version = tag; sub(/^v/, "", version) }
+  BEGIN {
+    version = tag; sub(/^v/, "", version)
+    base = version; sub(/-.*/, "", base)
+  }
   /^## / {
     heading = $0; sub(/^## /, "", heading)
     split(heading, parts, " ")
-    if (parts[1] == version) { found = 1; print; next }
+    if (!exact && parts[1] == version) { exact = 1; found = 1; print; next }
+    if (!exact && parts[1] == base) { found = 1; print; next }
     if (found) exit
   }
   found { print }
