@@ -312,17 +312,6 @@ fn value_text(value: &Value) -> String {
     }
 }
 
-fn normalize_url(url: &str) -> &str {
-    url.trim_end_matches('/')
-}
-
-fn context_switching(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("execution context was destroyed")
-        || lower.contains("cannot find context")
-        || lower.contains("cannot find default execution context")
-}
-
 fn js_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
@@ -597,28 +586,11 @@ impl BrowserSession {
             .unwrap_or(Value::Null))
     }
 
-    async fn wait_ready(
-        &mut self,
-        timeout_ms: u64,
-        target: &str,
-        previous: Option<&str>,
-    ) -> Result<(), String> {
+    async fn wait_ready(&mut self, timeout_ms: u64) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
         loop {
-            let state = self.evaluate("document.readyState").await.ok();
-            let href = self.evaluate("location.href").await.ok();
-            let complete = state.as_ref().and_then(Value::as_str) == Some("complete");
-            let arrived = match href.as_ref().and_then(Value::as_str) {
-                Some(current) => match previous {
-                    Some(before) if normalize_url(before) == normalize_url(target) => {
-                        normalize_url(current) == normalize_url(target)
-                    }
-                    Some(before) => current != before,
-                    None => true,
-                },
-                None => false,
-            };
-            if complete && arrived {
+            let state = self.evaluate("document.readyState").await?;
+            if state.as_str() == Some("complete") {
                 return Ok(());
             }
             if tokio::time::Instant::now() >= deadline {
@@ -813,15 +785,8 @@ impl Tool for BrowserTool {
                     .and_then(Value::as_str)
                     .ok_or_else(|| "missing url".to_string())?;
                 validate_browser_url(url)?;
-                let previous = session
-                    .evaluate("location.href")
-                    .await
-                    .ok()
-                    .and_then(|value| value.as_str().map(str::to_string));
                 session.call("Page.navigate", json!({"url": url})).await?;
-                session
-                    .wait_ready(timeout_ms, url, previous.as_deref())
-                    .await?;
+                session.wait_ready(timeout_ms).await?;
                 let current = session
                     .evaluate("location.href")
                     .await
@@ -915,22 +880,13 @@ impl Tool for BrowserTool {
                 let quoted = js_string(selector);
                 let script = format!("document.querySelector({quoted}) !== null");
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
-                let mut navigating = false;
                 loop {
-                    match session.evaluate(&script).await {
-                        Ok(Value::Bool(true)) => break,
-                        Ok(_) => navigating = false,
-                        Err(message) if context_switching(&message) => navigating = true,
-                        Err(message) => return Err(message),
+                    if session.evaluate(&script).await? == Value::Bool(true) {
+                        break;
                     }
                     if tokio::time::Instant::now() >= deadline {
-                        let suffix = if navigating {
-                            " (the page kept navigating)"
-                        } else {
-                            ""
-                        };
                         return Err(format!(
-                            "selector not found within {timeout_ms} ms: {selector}{suffix}"
+                            "selector not found within {timeout_ms} ms: {selector}"
                         ));
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1097,27 +1053,6 @@ mod tests {
             "{script}"
         );
         assert!(script.contains("HTMLTextAreaElement.prototype"), "{script}");
-    }
-
-    #[test]
-    fn navigation_context_errors_are_recognized_and_urls_normalized() {
-        assert!(context_switching(
-            "Runtime.evaluate failed: Execution context was destroyed."
-        ));
-        assert!(context_switching(
-            "page script error: Cannot find context with specified id"
-        ));
-        assert!(context_switching(
-            "Runtime.evaluate failed: Cannot find default execution context"
-        ));
-        assert!(!context_switching(
-            "page script error: SyntaxError: Unexpected token"
-        ));
-        assert_eq!(
-            normalize_url("http://127.0.0.1:8080/"),
-            "http://127.0.0.1:8080"
-        );
-        assert_eq!(normalize_url("about:blank"), "about:blank");
     }
 
     #[test]
