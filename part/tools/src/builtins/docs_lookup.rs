@@ -175,6 +175,19 @@ fn check_policy(ctx: &ToolContext, url: &str) -> Result<(), ToolError> {
     result.map_err(|err| ToolError::Denied(err.to_string()))
 }
 
+fn describe_error(err: reqwest::Error) -> String {
+    let mut message = err.to_string();
+    let mut source = std::error::Error::source(&err);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !message.contains(&text) {
+            message.push_str(&format!(": {text}"));
+        }
+        source = cause.source();
+    }
+    message
+}
+
 async fn fetch_doc(ctx: &ToolContext, candidates: &[String]) -> Result<(String, String), String> {
     let policy = ctx
         .sandbox
@@ -207,7 +220,7 @@ async fn fetch_doc(ctx: &ToolContext, candidates: &[String]) -> Result<(String, 
         {
             Ok(response) => response,
             Err(err) => {
-                last_error = format!("{url}: {err}");
+                last_error = format!("{url}: {}", describe_error(err));
                 continue;
             }
         };
@@ -223,7 +236,7 @@ async fn fetch_doc(ctx: &ToolContext, candidates: &[String]) -> Result<(String, 
         let body = match response.text().await {
             Ok(body) => body,
             Err(err) => {
-                last_error = format!("{url}: {err}");
+                last_error = format!("{url}: {}", describe_error(err));
                 continue;
             }
         };
