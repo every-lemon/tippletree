@@ -820,6 +820,13 @@ pub fn format_validation_report(
     out
 }
 
+pub fn unknown_key_issues(contents: &str) -> Vec<ConfigIssue> {
+    tipple_config::unknown_config_keys(contents)
+        .into_iter()
+        .map(|key| ConfigIssue::warning(key, "unknown config key (ignored)"))
+        .collect()
+}
+
 pub fn redacted_config(config: &Config) -> Config {
     let mut redacted = config.clone();
     for provider in redacted.providers.values_mut() {
@@ -1848,10 +1855,41 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
                 return profile_error(format!("invalid profile name `{name}`"));
             }
             let path = profiles::profile_path(&paths, &name);
-            match std::fs::remove_file(&path) {
-                Ok(()) => profile_ok(format!("deleted profile {name}\n")),
-                Err(err) => profile_error(format!("cannot delete {}: {err}", path.display())),
+            if let Err(err) = std::fs::remove_file(&path) {
+                return profile_error(format!("cannot delete {}: {err}", path.display()));
             }
+            let mut cleared_project = false;
+            for candidate in profiles::project_profile_candidates(&cwd) {
+                if profiles::read_project_profile(&candidate).as_deref() == Some(name.as_str()) {
+                    match std::fs::remove_file(&candidate) {
+                        Ok(()) => cleared_project = true,
+                        Err(err) => {
+                            return profile_error(format!(
+                                "deleted profile {name}, but could not clear {}: {err}",
+                                candidate.display()
+                            ));
+                        }
+                    }
+                }
+            }
+            let mut cleared_global = false;
+            if base.general.profile.as_deref() == Some(name.as_str()) {
+                let mut updated = base;
+                updated.general.profile = None;
+                if let Err(err) = tipple_config::save_to(&updated, &paths.config_file) {
+                    return profile_error(format!(
+                        "deleted profile {name}, but could not clear the global default: {err}"
+                    ));
+                }
+                cleared_global = true;
+            }
+            let suffix = match (cleared_project, cleared_global) {
+                (true, true) => " (cleared project and global selections)",
+                (true, false) => " (cleared project selection)",
+                (false, true) => " (cleared global default)",
+                (false, false) => "",
+            };
+            profile_ok(format!("deleted profile {name}{suffix}\n"))
         }
         Some(ProfileAction::Set { name, key, value }) => {
             if !profiles::valid_profile_name(&name) {
@@ -1893,6 +1931,18 @@ mod tests {
 
     fn providers_ok(_: &str) -> bool {
         true
+    }
+
+    #[test]
+    fn unknown_top_level_keys_are_reported_as_warnings() {
+        let issues = unknown_key_issues(
+            "config_version = 1\n[tool]\ndefault = \"allow\"\n\n[general]\ntheme = \"dark\"\n",
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].key, "tool");
+        assert_eq!(issues[0].severity, Severity::Warning);
+        assert!(issues[0].line().contains("unknown config key"));
+        assert!(unknown_key_issues("[general]\ntheme = \"dark\"\n").is_empty());
     }
 
     #[test]

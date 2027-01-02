@@ -740,6 +740,15 @@ impl SessionTab {
                     _ => message.parts.push(Part::Reasoning(text)),
                 }
             }
+            AppEvent::StreamReset => {
+                if let Some(message) = self.messages.last_mut() {
+                    if message.role == Role::Assistant && message.streaming {
+                        message
+                            .parts
+                            .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                    }
+                }
+            }
             AppEvent::ToolCallStarted { name, summary } => {
                 let message = self.current_message();
                 message.parts.push(Part::Tool(ToolCall {
@@ -1032,6 +1041,7 @@ pub enum AppEvent {
     MessageStarted(Role),
     Delta(String),
     ReasoningDelta(String),
+    StreamReset,
     ToolCallStarted {
         name: String,
         summary: String,
@@ -1403,6 +1413,7 @@ pub struct TuiState {
     pub reduced_motion: bool,
     pub prefs_dirty: bool,
     pub pane_rects: Option<PaneRects>,
+    pub terminal_size: (u16, u16),
     pub hits: Vec<Hit>,
     pub drag: Option<DragState>,
     pub overlay_since: Option<u64>,
@@ -1575,6 +1586,7 @@ impl TuiState {
             reduced_motion: false,
             prefs_dirty: false,
             pane_rects: None,
+            terminal_size: (0, 0),
             hits: Vec::new(),
             drag: None,
             overlay_since: None,
@@ -2995,7 +3007,11 @@ impl TuiState {
             .as_ref()
             .map(|picker| picker.selected)
             .unwrap_or(0);
-        selected.min(self.sessions.len())
+        if self.session_search.is_empty() {
+            selected.min(self.sessions.len())
+        } else {
+            selected.min(self.session_search_results.len().saturating_sub(1))
+        }
     }
 
     pub fn set_models(&mut self, models: Vec<ModelOption>) {
@@ -3251,7 +3267,15 @@ impl TuiState {
                 }
                 Vec::new()
             }
-            Event::Resize(_, _) => Vec::new(),
+            Event::Resize(width, height) => {
+                let width = width.max(1);
+                let height = height.max(1);
+                self.terminal_size = (width, height);
+                if self.pane_rects.is_some() {
+                    self.update_layout(Rect::new(0, 0, width, height));
+                }
+                Vec::new()
+            }
             Event::Focus(focused) => {
                 self.focused = focused;
                 if focused {
@@ -3299,6 +3323,15 @@ impl TuiState {
                 }
                 self.status = Status::Streaming;
                 self.scroll_from_bottom = 0;
+            }
+            AppEvent::StreamReset => {
+                if let Some(message) = self.messages.last_mut() {
+                    if message.role == Role::Assistant && message.streaming {
+                        message
+                            .parts
+                            .retain(|part| !matches!(part, Part::Text(_) | Part::Reasoning(_)));
+                    }
+                }
             }
             AppEvent::ToolCallStarted { name, summary } => {
                 let started_ms = self.elapsed_ms;
@@ -7429,6 +7462,24 @@ mod tests {
     }
 
     #[test]
+    fn stream_reset_drops_partial_assistant_text_and_reasoning() {
+        let mut state = TuiState::new();
+        state.apply_app(AppEvent::MessageStarted(Role::Assistant));
+        state.apply_app(AppEvent::ReasoningDelta("thinking".to_string()));
+        state.apply_app(AppEvent::Delta("partial answer".to_string()));
+        state.apply_app(AppEvent::StreamReset);
+        let message = state.messages.last().expect("assistant message kept");
+        assert!(
+            message.parts.is_empty(),
+            "partial parts cleared: {:?}",
+            message.parts
+        );
+        state.apply_app(AppEvent::Delta("complete".to_string()));
+        let message = state.messages.last().expect("assistant message kept");
+        assert_eq!(message.parts, vec![Part::Text("complete".to_string())]);
+    }
+
+    #[test]
     fn esc_clears_input_then_interrupts_then_quits() {
         let mut state = TuiState::new();
         typed(&mut state, "draft");
@@ -8053,6 +8104,24 @@ mod tests {
         assert_eq!(state.output_tokens, 300);
         assert_eq!(state.tokens(), 1500);
         assert_eq!(state.cost_micros, 30000);
+    }
+
+    #[test]
+    fn resize_event_stores_size_and_relayouts_panes() {
+        let mut state = TuiState::new();
+        assert_eq!(state.terminal_size, (0, 0));
+        state.apply(Event::Resize(120, 40));
+        assert_eq!(state.terminal_size, (120, 40));
+        assert!(state.pane_rects.is_none());
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        state.apply(Event::Resize(70, 20));
+        assert_eq!(state.terminal_size, (70, 20));
+        let rects = state.pane_rects.unwrap();
+        assert_eq!(rects.status_bar.y, 19);
+        assert_eq!(rects.status_bar.height, 1);
+        assert_eq!(rects.transcript.width, 70);
+        state.apply(Event::Resize(0, 0));
+        assert_eq!(state.terminal_size, (1, 1));
     }
 
     #[test]
@@ -9708,6 +9777,62 @@ mod tests {
         );
         assert!(state.session_picker.is_none());
         assert!(state.session_search.is_empty());
+    }
+
+    #[test]
+    fn session_picker_search_selection_uses_result_count() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: Some("Cache pass".to_string()),
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        for ch in "cache".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(Event::App(AppEvent::SessionSearchResults(vec![
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "first".to_string(),
+                last_used: 10,
+                message_index: 0,
+            },
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "second".to_string(),
+                last_used: 10,
+                message_index: 2,
+            },
+            SessionSearchEntry {
+                session_id: "def".to_string(),
+                title: None,
+                snippet: "third".to_string(),
+                last_used: 9,
+                message_index: 4,
+            },
+        ])));
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.session_picker_index(), 2);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ResumeSessionAt {
+                id: "def".to_string(),
+                message_index: 4,
+            }]
+        );
     }
 
     #[test]

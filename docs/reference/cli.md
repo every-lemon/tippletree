@@ -1100,7 +1100,7 @@ List or revert file checkpoints
 
 ## `tipple policy`
 
-Dry-run the [policy] permission rules for an action and target
+Show the merged [policy] layers, diff what they change, or dry-run one action
 
 ### `tipple policy check`
 
@@ -1111,6 +1111,24 @@ Evaluate the configured policy rules for one action and target
 | `<ACTION>` | Action to evaluate: read, write, or exec |  |
 | `<TARGET>` | Path for read/write, or the command string for exec |  |
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy layers`
+
+Show the org, project, and user policy layers and the merged rule set
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory used to find .tippletree/policy.toml (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
+### `tipple policy diff`
+
+Dry-run what the org and project policy layers would change
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory used to find .tippletree/policy.toml (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
 ## `tipple undo-tree`

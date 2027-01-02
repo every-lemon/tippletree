@@ -139,7 +139,9 @@ a request that sets `authorization` in `headers` and also `auth` sends one
 Secrets never reach the transcript, tool output, or logs:
 
 - every resolved secret value is replaced with `***` in the response headers,
-  the response body, and the final URL;
+  the response body, and the final URL, along with the value of every sensitive
+  request header (`Authorization`, `Cookie`, `Proxy-Authorization`,
+  `X-API-Key`, `API-Key`) the request sent;
 - `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`,
   and `API-Key` response headers are always replaced with `***` and listed in
   `redacted_headers`;

@@ -59,7 +59,7 @@ impl Logger {
             level,
             max_bytes,
             backups,
-            secrets: known_secrets(&Config::default()),
+            secrets: crash_secrets(&Config::default()),
         }
     }
 
@@ -302,7 +302,7 @@ pub fn init(level: LogLevel, path: PathBuf, config: &Config) -> Option<PathBuf> 
         level,
         max_bytes: DEFAULT_MAX_BYTES,
         backups: DEFAULT_BACKUPS,
-        secrets: known_secrets(config),
+        secrets: crash_secrets(config),
     };
     if let Ok(mut slot) = global_slot().lock() {
         *slot = Some(logger);
@@ -696,6 +696,24 @@ mod tests {
         assert!(report.contains("backtrace:"));
         assert!(report.contains("tipple_cli::run"));
         assert_eq!(last_crash_file(&dir), Some(report_path));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_scrubber_redacts_sensitive_env_values() {
+        std::env::set_var("TIPPLE_TEST_LOG_SECRET_KEY", "log-secret-value-123");
+        let dir = temp_dir("env-secret");
+        let path = dir.join("logs").join("tippletree.log");
+        let logger = Logger::new(path.clone(), LogLevel::Info, DEFAULT_MAX_BYTES, 3);
+        logger.log(
+            LogLevel::Info,
+            "cli",
+            "provider call failed with log-secret-value-123 in the body",
+        );
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("log-secret-value-123"), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
+        std::env::remove_var("TIPPLE_TEST_LOG_SECRET_KEY");
         let _ = fs::remove_dir_all(&dir);
     }
 

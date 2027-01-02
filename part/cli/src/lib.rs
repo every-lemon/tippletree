@@ -1814,6 +1814,26 @@ pub enum PolicyCheckAction {
         #[arg(long, help = "Emit JSON instead of text")]
         json: bool,
     },
+    #[command(about = "Show the org, project, and user policy layers and the merged rule set")]
+    Layers {
+        #[arg(
+            long,
+            help = "Workspace directory used to find .tippletree/policy.toml (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(about = "Dry-run what the org and project policy layers would change")]
+    Diff {
+        #[arg(
+            long,
+            help = "Workspace directory used to find .tippletree/policy.toml (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2368,7 +2388,7 @@ pub enum Command {
     Undo(UndoArgs),
     #[command(
         name = "policy",
-        about = "Dry-run the [policy] permission rules for an action and target"
+        about = "Show the merged [policy] layers, diff what they change, or dry-run one action"
     )]
     Policy(PolicyCheckArgs),
     #[command(
@@ -3397,7 +3417,7 @@ impl Output {
 
 pub fn splash() -> String {
     format!(
-        "{}\nTippleTree interactive terminal UI\nThis placeholder will become the live TUI.\nRun `tipple --help` for available commands.",
+        "{}\nTippleTree interactive terminal UI\nRun `tipple` in a terminal for the TUI, or `tipple --help` for available commands.",
         tipple_tui::banner()
     )
 }
@@ -6521,7 +6541,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         .map(|state| tipple_tui::export_pdf::render_session_pdf(&state))
                         .map_err(|err| err.to_string()),
                     other => {
-                        return Output::error(format!(
+                        return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, anthropic, or pdf)"
                         ))
                     }
@@ -6592,7 +6612,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     "json" | "native" | "tippletree" => store.import_json_from(&file),
                     "auto" | "openai" | "anthropic" => store.import_messages_from(&file, &lower),
                     other => {
-                        return Output::error(format!(
+                        return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use auto, json, openai, or anthropic)"
                         ))
                     }
@@ -7460,35 +7480,44 @@ fn undo_command(args: UndoArgs) -> Output {
 
 fn policy_command(args: PolicyCheckArgs) -> Output {
     let config = load_config().unwrap_or_default();
-    let rules = match tipple_sandbox::PolicyRuleSet::from_config(&config.policy.rules) {
-        Ok(rules) => rules,
-        Err(err) => return Output::error(format!("tipple policy: {err}")),
-    };
     match args.action {
+        PolicyCheckAction::Layers { cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            policy_layers_report(&config, &workspace, json)
+        }
+        PolicyCheckAction::Diff { cwd, json } => {
+            let workspace = policy_workspace(cwd);
+            policy_diff_report(&config, &workspace, json)
+        }
         PolicyCheckAction::Check {
             action,
             target,
             cwd,
             json,
         } => {
+            let workspace = policy_workspace(cwd);
+            let effective = match policy_effective(&config, &workspace) {
+                Ok(effective) => effective,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
+            let rules = match tipple_sandbox::PolicyRuleSet::from_config(&effective.policy.rules) {
+                Ok(rules) => rules,
+                Err(err) => return Output::error(format!("tipple policy: {err}")),
+            };
             let Some(parsed) = tipple_sandbox::PolicyAction::parse(&action) else {
                 return Output::error(format!(
                     "tipple policy: unknown action `{action}` (use read, write, or exec)"
                 ));
             };
-            let workspace = cwd
-                .map(PathBuf::from)
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or_else(|| PathBuf::from("."));
             let home = std::env::var_os("HOME").map(PathBuf::from);
             let mut evaluation =
                 rules.evaluate_with_home(parsed, &target, &workspace, home.as_deref());
             if parsed == tipple_sandbox::PolicyAction::Exec
                 && evaluation.decision.is_none()
-                && config.policy.shell_allowlist_mode
+                && effective.policy.shell_allowlist_mode
             {
                 let allowlist =
-                    tipple_sandbox::ShellAllowlist::new(true, &config.policy.shell_allowlist);
+                    tipple_sandbox::ShellAllowlist::new(true, &effective.policy.shell_allowlist);
                 evaluation = allowlist.evaluate(&target);
             }
             if json {
@@ -7527,6 +7556,211 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
             Output::ok(out)
         }
     }
+}
+
+fn policy_workspace(cwd: Option<String>) -> PathBuf {
+    cwd.map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn policy_effective(
+    config: &Config,
+    workspace: &Path,
+) -> Result<tipple_config::EffectivePolicy, String> {
+    let paths = tipple_config::paths();
+    let layers = tipple_config::load_layers(&paths.config_dir, workspace)?;
+    Ok(tipple_config::effective_policy(&layers, &config.policy))
+}
+
+fn policy_layers_report(config: &Config, workspace: &Path, json: bool) -> Output {
+    let paths = tipple_config::paths();
+    let layers = match tipple_config::load_layers(&paths.config_dir, workspace) {
+        Ok(layers) => layers,
+        Err(err) => return Output::error(format!("tipple policy: {err}")),
+    };
+    let effective = tipple_config::effective_policy(&layers, &config.policy);
+    if json {
+        let mut layer_rows: Vec<serde_json::Value> = layers
+            .iter()
+            .map(|layer| {
+                serde_json::json!({
+                    "source": layer.source.label(),
+                    "origin": layer.origin,
+                    "rules": layer.overlay.rules.len(),
+                })
+            })
+            .collect();
+        layer_rows.push(serde_json::json!({
+            "source": "user",
+            "origin": paths.config_file.display().to_string(),
+            "rules": config.policy.rules.len(),
+        }));
+        let rules: Vec<serde_json::Value> = effective
+            .rules
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "source": entry.source.label(),
+                    "origin": entry.origin,
+                    "name": entry.rule.name,
+                    "action": entry.rule.action,
+                    "pattern": entry.rule.pattern,
+                    "decision": entry.rule.decision,
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "layers": layer_rows,
+            "preset": effective.policy.preset.label(),
+            "shell_allowlist_mode": effective.policy.shell_allowlist_mode,
+            "shell_allowlist": effective.policy.shell_allowlist,
+            "rules": rules,
+        });
+        return Output::ok(format!("{body}\n"));
+    }
+    let mut out = String::new();
+    for layer in &layers {
+        out.push_str(&format!(
+            "{}: {} ({} rules)\n",
+            layer.source.label(),
+            layer.origin,
+            layer.overlay.rules.len()
+        ));
+    }
+    out.push_str(&format!(
+        "user: {} ({} rules)\n",
+        paths.config_file.display(),
+        config.policy.rules.len()
+    ));
+    out.push_str(&format!(
+        "preset: {}\nshell_allowlist_mode: {}\neffective rules: {}\n",
+        effective.policy.preset.label(),
+        effective.policy.shell_allowlist_mode,
+        effective.policy.rules.len()
+    ));
+    for entry in &effective.rules {
+        out.push_str(&format!(
+            "  {:<5} {:<5} {:<28} {:<18} [{}]\n",
+            entry.rule.decision,
+            entry.rule.action,
+            entry.rule.pattern,
+            entry.rule.name.clone().unwrap_or_else(|| "-".to_string()),
+            entry.source.label()
+        ));
+    }
+    Output::ok(out)
+}
+
+fn policy_diff_report(config: &Config, workspace: &Path, json: bool) -> Output {
+    let layers = match tipple_config::load_layers(&tipple_config::paths().config_dir, workspace) {
+        Ok(layers) => layers,
+        Err(err) => return Output::error(format!("tipple policy: {err}")),
+    };
+    let effective = tipple_config::effective_policy(&layers, &config.policy);
+    let mut layer_rules: std::collections::BTreeMap<
+        String,
+        (tipple_config::PolicySource, tipple_config::PolicyRuleConfig),
+    > = std::collections::BTreeMap::new();
+    for layer in &layers {
+        for rule in &layer.overlay.rules {
+            layer_rules.insert(tipple_config::rule_key(rule), (layer.source, rule.clone()));
+        }
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut changes: Vec<serde_json::Value> = Vec::new();
+    for entry in &effective.rules {
+        let key = tipple_config::rule_key(&entry.rule);
+        match layer_rules.get(&key) {
+            Some((weaker_source, weaker)) if entry.source == tipple_config::PolicySource::User => {
+                if weaker.decision != entry.rule.decision {
+                    lines.push(format!(
+                        "override {key}: {} -> {} [user, was {}]",
+                        weaker.decision,
+                        entry.rule.decision,
+                        weaker_source.label()
+                    ));
+                    changes.push(serde_json::json!({
+                        "kind": "override",
+                        "key": key,
+                        "layer": "user",
+                        "was": weaker.decision,
+                        "now": entry.rule.decision,
+                        "replaced": weaker_source.label(),
+                    }));
+                }
+            }
+            Some(_) => {}
+            None => {
+                lines.push(format!(
+                    "add {key}: {} {} [{}, {}]",
+                    entry.rule.action,
+                    entry.rule.decision,
+                    entry.source.label(),
+                    entry.origin
+                ));
+                changes.push(serde_json::json!({
+                    "kind": "add",
+                    "key": key,
+                    "layer": entry.source.label(),
+                    "decision": entry.rule.decision,
+                }));
+            }
+        }
+    }
+    if effective.policy.preset != config.policy.preset {
+        lines.push(format!(
+            "preset: {} -> {}",
+            config.policy.preset.label(),
+            effective.policy.preset.label()
+        ));
+        changes.push(serde_json::json!({
+            "kind": "preset",
+            "was": config.policy.preset.label(),
+            "now": effective.policy.preset.label(),
+        }));
+    }
+    if effective.policy.shell_allowlist_mode != config.policy.shell_allowlist_mode {
+        lines.push(format!(
+            "shell_allowlist_mode: {} -> {}",
+            config.policy.shell_allowlist_mode, effective.policy.shell_allowlist_mode
+        ));
+        changes.push(serde_json::json!({
+            "kind": "shell_allowlist_mode",
+            "was": config.policy.shell_allowlist_mode,
+            "now": effective.policy.shell_allowlist_mode,
+        }));
+    }
+    if effective.policy.shell_allowlist != config.policy.shell_allowlist {
+        lines.push(format!(
+            "shell_allowlist: {:?} -> {:?}",
+            config.policy.shell_allowlist, effective.policy.shell_allowlist
+        ));
+        changes.push(serde_json::json!({
+            "kind": "shell_allowlist",
+            "was": config.policy.shell_allowlist,
+            "now": effective.policy.shell_allowlist,
+        }));
+    }
+    if json {
+        let body = serde_json::json!({
+            "layers": layers.iter().map(|layer| layer.source.label()).collect::<Vec<_>>(),
+            "changes": changes,
+            "unchanged": changes.is_empty(),
+        });
+        return Output::ok(format!("{body}\n"));
+    }
+    if lines.is_empty() {
+        return Output::ok(
+            "no changes: the user policy already matches the layered policy\n".to_string(),
+        );
+    }
+    let mut out = String::new();
+    for line in lines {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    Output::ok(out)
 }
 
 fn format_undo_tree_turns(snapshots: &[tipple_tools::TurnSnapshot]) -> String {
@@ -8933,12 +9167,15 @@ fn config_command(args: ConfigArgs) -> Output {
         Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
         Some(ConfigAction::Validate) => {
             let themes = tipple_tui::theme::theme_names();
-            let issues = config_commands::validate_config(
+            let mut issues = config_commands::validate_config(
                 &config,
                 &themes,
                 known_providers(),
                 &editor_program_exists,
             );
+            if let Ok(contents) = std::fs::read_to_string(&paths.config_file) {
+                issues.extend(config_commands::unknown_key_issues(&contents));
+            }
             let report = config_commands::format_validation_report(
                 &paths.config_file,
                 exists,
@@ -9936,6 +10173,8 @@ mod tests {
         assert_eq!(output.code, 0);
         assert!(output.stdout.contains("TippleTree"));
         assert!(output.stdout.contains("protocol v"));
+        assert!(output.stdout.contains("tipple --help"));
+        assert!(!output.stdout.contains("placeholder"));
     }
 
     #[test]
@@ -9981,6 +10220,25 @@ mod tests {
         let output = run(["tipple", "--nope"]);
         assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--nope"));
+    }
+
+    #[test]
+    fn unknown_session_format_reports_usage_exit_code() {
+        let export = run([
+            "tipple", "sessions", "export", "missing", "--format", "bogus",
+        ]);
+        assert_eq!(export.code, 2);
+        assert!(export.stderr.contains("unknown format"));
+        let import = run([
+            "tipple",
+            "sessions",
+            "import",
+            "missing.json",
+            "--format",
+            "bogus",
+        ]);
+        assert_eq!(import.code, 2);
+        assert!(import.stderr.contains("unknown format"));
     }
 
     #[test]

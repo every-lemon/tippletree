@@ -477,15 +477,19 @@ pub fn render_transcript(events: &[AgentEvent]) -> String {
 
 pub fn transcript_text(events: &[AgentEvent]) -> String {
     let mut out = String::new();
+    let mut text_start = 0usize;
     for event in events {
         match event {
             AgentEvent::TextDelta { text } => out.push_str(text),
+            AgentEvent::StreamReset => out.truncate(text_start),
             AgentEvent::ToolOutput { content, .. } => {
                 out.push_str(content);
                 out.push('\n');
+                text_start = out.len();
             }
             AgentEvent::Error { message } => {
                 out.push_str(&format!("error: {message}\n"));
+                text_start = out.len();
             }
             _ => {}
         }
