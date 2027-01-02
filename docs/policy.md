@@ -107,11 +107,14 @@ defaults apply. Paths are normalized against the workspace root (so
 `src/**`). Invalid rules are reported by `tipple config validate`.
 
 For `exec`, an `allow` rule only covers a plain command: when the command
-contains shell operators (`&&`, `||`, `;`, `|`, `>`/`<`, backticks, or `$(…)`)
-the allow rule is skipped unless the pattern itself names an operator. So
-`cargo test*` allows `cargo test --all` but not `cargo test && rm -rf /`, and an
-explicit pattern such as `cargo test && *` covers the chained form. `deny`
-rules still match the whole command string.
+contains shell operators (`&&`, `||`, `;`, `|`, `&`, `(`, `)`, `>`/`<`,
+backticks, or `$(…)`) the allow rule is skipped unless the pattern itself
+names an operator. So `cargo test*` allows `cargo test --all` but not
+`cargo test && rm -rf /`, and an explicit pattern such as `cargo test && *`
+covers the chained form. Leading environment assignments are ignored when
+matching, so `cargo test*` also covers `FOO=1 cargo test --all`, while
+`FOO=1 rm -rf /` does not match a `cargo test*` allow rule and a `rm -rf *`
+deny rule still catches it. `deny` rules still match the whole command string.
 
 An `exec` allow rule also inspects path-like arguments in the command. If any path matches a `read` or `write` deny rule, the shell call is denied. Paths that expand outside the workspace through `$HOME`, `${HOME}`, or `~`, and paths with unresolved variable expansions, ask for approval instead of running under an exec allow rule.
 
