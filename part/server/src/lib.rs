@@ -692,6 +692,20 @@ impl RpcError {
     }
 }
 
+fn attach_client(list: &mut Vec<Value>, client: &Value) -> usize {
+    if !list.iter().any(|item| item == client) {
+        list.push(client.clone());
+    }
+    list.len()
+}
+
+fn detach_client(list: &mut Vec<Value>, client: &Value) -> usize {
+    if let Some(index) = list.iter().position(|item| item == client) {
+        list.remove(index);
+    }
+    list.len()
+}
+
 fn session_load_error(err: tipple_session::SessionError, id: &str) -> RpcError {
     match err {
         tipple_session::SessionError::NotFound(_) => {
@@ -1042,8 +1056,7 @@ impl Server {
         let client = Self::client_info(&params);
         let label = Self::client_label(&params);
         let attached = self.attached.entry(session_id.clone()).or_default();
-        attached.push(client.clone());
-        let count = attached.len();
+        let count = attach_client(attached, &client);
         let note = format!(
             "client {label} attached to this session (owner pid {} on {}); prompts are last-writer-wins",
             std::process::id(),
@@ -1216,16 +1229,11 @@ impl Server {
         };
         let client = Self::client_info(&params);
         let label = Self::client_label(&params);
-        let count = if let Some(list) = self.attached.get_mut(&session_id) {
-            if let Some(index) = list.iter().position(|item| item == &client) {
-                list.remove(index);
-            } else if !list.is_empty() {
-                list.pop();
-            }
-            list.len()
-        } else {
-            0
-        };
+        let count = self
+            .attached
+            .get_mut(&session_id)
+            .map(|list| detach_client(list, &client))
+            .unwrap_or(0);
         let note = format!("client {label} detached; session left running");
         self.append_note(&session_id, &note);
         self.send_notification(
@@ -3351,6 +3359,21 @@ mod tests {
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn attach_client_keeps_one_entry_per_client_and_detach_only_removes_that_client() {
+        let first = json!({"label": "tui", "pid": 1, "host": "test"});
+        let second = json!({"label": "attach", "pid": 2, "host": "test"});
+        let stranger = json!({"label": "ghost", "pid": 3, "host": "test"});
+        let mut list = Vec::new();
+        assert_eq!(attach_client(&mut list, &first), 1);
+        assert_eq!(attach_client(&mut list, &first), 1);
+        assert_eq!(attach_client(&mut list, &second), 2);
+        assert_eq!(detach_client(&mut list, &stranger), 2);
+        assert_eq!(list, vec![first.clone(), second.clone()]);
+        assert_eq!(detach_client(&mut list, &first), 1);
+        assert_eq!(list, vec![second]);
     }
 
     #[tokio::test]
