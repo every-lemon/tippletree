@@ -788,7 +788,13 @@ impl Server {
             self.gate.resolve(&message);
             self.review_gate.resolve(&message);
             self.second_opinion_gate.resolve(&message);
+            return;
         }
+        self.send_value(json!({
+            "jsonrpc": "2.0",
+            "id": id.unwrap_or(Value::Null),
+            "error": {"code": -32600, "message": "invalid request"}
+        }));
     }
 
     async fn handle_request(&mut self, method: &str, params: Value) -> RequestOutcome {
@@ -3098,6 +3104,27 @@ mod tests {
 
         drop(client);
         let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn invalid_jsonrpc_values_answer_with_invalid_request() {
+        let dir = temp_dir("invalid-request");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(Vec::new()));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.send(&json!([1, 2])).await;
+        let reply = client.read().await;
+        assert_eq!(reply["id"], Value::Null);
+        assert_eq!(reply["error"]["code"], -32600);
+        client.send(&json!({"jsonrpc": "2.0", "id": 7})).await;
+        let reply = client.read().await;
+        assert_eq!(reply["id"], 7);
+        assert_eq!(reply["error"]["code"], -32600);
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("invalid request"));
+        server.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -4,7 +4,8 @@
 
 First release of TippleTree, a terminal coding agent.
 
-- `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
+- - The app-server answers a JSON line that is neither a request nor a response with JSON-RPC error `-32600` invalid request (echoing the `id` when one was supplied) instead of ignoring it, so a caller waiting on that id no longer hangs forever.
+`tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
   command being skipped now exits 2 instead of `checked 0 commands, 0
