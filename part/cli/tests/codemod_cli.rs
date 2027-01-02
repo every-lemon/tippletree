@@ -114,7 +114,7 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     let project = root.join("project");
     fs::write(
         project.join("main.rs"),
-        "fn main() {\n    todo!();\n    std::todo!();\n}\n",
+        "fn main() {\n    todo!();\n    std::todo!();\n    let _ = vec![todo!(); 2];\n}\n",
     )
     .unwrap();
     let output = run_tipple(
@@ -133,7 +133,7 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(
         fs::read_to_string(project.join("main.rs")).unwrap(),
-        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n}\n"
+        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n    let _ = vec![unimplemented!(); 2];\n}\n"
     );
 
     let root = temp_root("methods");
@@ -242,5 +242,34 @@ fn codemod_leaves_strings_comments_and_prose_untouched() {
     assert_eq!(
         fs::read_to_string(project.join("notes.py")).unwrap(),
         "# old_api in a comment\nlabel = 'old_api'\ndef new_api():\n    return 'old_api'\n"
+    );
+}
+
+#[test]
+fn codemod_renames_go_struct_fields_and_selectors() {
+    let root = temp_root("go-fields");
+    let project = root.join("project");
+    fs::write(
+        project.join("user.go"),
+        "package main\n\ntype User struct {\n\told_field int\n}\n\nfunc f(u User) int {\n\t_ = User{old_field: 1}\n\treturn u.old_field\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_field",
+            "--arg",
+            "to=new_field",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("user.go")).unwrap(),
+        "package main\n\ntype User struct {\n\tnew_field int\n}\n\nfunc f(u User) int {\n\t_ = User{new_field: 1}\n\treturn u.new_field\n}\n"
     );
 }

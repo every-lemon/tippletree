@@ -16,8 +16,7 @@ captures.
 | `path` | optional workspace-relative file or directory to limit the search |
 | `glob` | optional workspace-relative glob filter, e.g. `src/**/*.ts` |
 
-Each match reports `file`, 1-based `line` and character-based `column` (multi-byte
-characters count once), `capture`, node `kind`,
+Each match reports `file`, 1-based `line` and `column`, `capture`, node `kind`,
 and the captured `text`. Results are capped at 400 matches, and files in
 `.git`, `node_modules`, `target`, `.tipple`, and `.venv` are skipped.
 
@@ -57,7 +56,7 @@ Renames identifier nodes whose text matches `from` to `to`, either in one
 ```
 
 Both modes accept `"write": false` to preview the changes without touching
-files; results list every change with 1-based line and character-based column. `ast_edit` uses
+files; results list every change with 1-based line and column. `ast_edit` uses
 the default tool permission (like `write` and `edit`), while `ast_search` is
 allowed by default.
 

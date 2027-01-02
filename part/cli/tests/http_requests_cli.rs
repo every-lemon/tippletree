@@ -136,3 +136,25 @@ fn http_run_saved_request_against_mock_server() {
     assert_eq!(records[0].method, "GET");
     assert_eq!(records[0].path, "/users/42");
 }
+
+#[test]
+fn http_list_finds_project_requests_from_a_subdirectory() {
+    let root = temp_root("nested");
+    let work = root.join("work");
+    fs::write(
+        work.join(".tippletree")
+            .join("http-requests")
+            .join("api.toml"),
+        "[health]\nurl = \"https://api.example.test/health\"\n",
+    )
+    .unwrap();
+    let nested = work.join("src").join("deep");
+    fs::create_dir_all(&nested).unwrap();
+    let list = run_tipple(&root, &nested, &["http", "list"]);
+    assert!(list.status.success());
+    let stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(
+        stdout.contains("health\tGET\thttps://api.example.test/health"),
+        "{stdout}"
+    );
+}
