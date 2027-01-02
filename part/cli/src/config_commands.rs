@@ -1554,19 +1554,23 @@ fn set_toml_path(root: &mut toml::Value, path: &[String], value: toml::Value) {
         if !current.is_table() {
             *current = toml::Value::Table(toml::Table::new());
         }
-        let table = current.as_table_mut().expect("table");
+        let Some(table) = current.as_table_mut() else {
+            return;
+        };
         if !table.contains_key(key) {
             table.insert(key.clone(), toml::Value::Table(toml::Table::new()));
         }
-        current = table.get_mut(key).expect("profile key");
+        let Some(next) = table.get_mut(key) else {
+            return;
+        };
+        current = next;
     }
     if !current.is_table() {
         *current = toml::Value::Table(toml::Table::new());
     }
-    current
-        .as_table_mut()
-        .expect("table")
-        .insert(last.clone(), value);
+    if let Some(table) = current.as_table_mut() {
+        table.insert(last.clone(), value);
+    }
 }
 
 fn remove_toml_path(root: &mut toml::Value, path: &[String]) {
