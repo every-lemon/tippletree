@@ -4,6 +4,14 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Subagents now inherit the safeguard mode from config when the parent loop uses default safeguard settings, and they keep the parent audit path, so a strict policy preset no longer falls back to standard safeguard mode inside `task` or `parallel_tasks`.
+- Local mock HTTP server: `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` answers requests from a `.tippletree/mock-routes.toml` table (method, path, status, headers, body, description; `*` method wildcard, query ignored) and returns a 404 body naming the known routes when nothing matches, while `tipple mock check [routes] [--json]` validates the table without binding a socket.
+- A model-supplied `command` override passed to `lint`, `coverage`,
+  `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
+  command: `[policy]` `exec` rules and safe mode's network and install denial
+  apply to it, so those tools can no longer run an arbitrary command past the
+  approval gate.
+
 - Dashboard HTML escapes everything it renders from a report: a dependency
   lockfile path or a coverage tool name containing `<`, `>` or `&` is written
   as escaped text instead of markup, so a repository path can no longer inject
