@@ -1399,6 +1399,7 @@ commit_message = "Release {tag}"
 | `session_usd` | float | unset | per-session spend cap in USD; turns stop once the cap is reached |
 | `daily_usd` | float | unset | per-day spend cap in USD across all sessions |
 | `warn_at` | array of floats | `[0.8]` | cap fractions that trigger threshold alerts, each at most once per session (e.g. `[0.5, 0.8, 0.95]`) |
+| `ask_at` | float | unset | fraction of `session_usd` at which the turn stops and asks before continuing (between 0 and 1) |
 
 ```toml
 [budget]
@@ -1408,10 +1409,14 @@ warn_at = [0.5, 0.8, 0.95]
 ```
 
 Each time spend crosses a `warn_at` fraction of a configured cap the TUI
-prints a warning notice and tints the status-bar cost; at the cap the running
+prints a warning notice and tints the status-bar cost. When `ask_at` is set,
+the turn stops once spend crosses that fraction of `session_usd` and asks the
+user to confirm or raise the budget before continuing; at the cap the running
 turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 `daily_usd` in `config.toml` to lift it. `tipple config set budget.warn_at
-0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`).
+0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`), and
+`tipple config set budget.ask_at 0.85` sets the ask threshold (`none` clears
+it).
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 

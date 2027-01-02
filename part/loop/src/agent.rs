@@ -987,6 +987,11 @@ impl AgentLoop {
             }
         }
 
+        let mut budget_asked = match (budget.session_usd, budget.ask_at) {
+            (Some(cap), Some(fraction)) if has_cost && total_cost >= cap * fraction => true,
+            _ => false,
+        };
+
         if last_todos.is_empty() {
             last_todos = self.tools.todo_list().items();
         }
@@ -1778,6 +1783,7 @@ impl AgentLoop {
                 let session_spent = if has_cost { total_cost } else { 0.0 };
                 let mut warnings: Vec<(String, f64, f64)> = Vec::new();
                 let mut exceeded: Option<(String, f64, f64)> = None;
+                let mut ask: Option<(String, f64, f64, f64)> = None;
                 if let Some(cap) = budget.session_usd {
                     if cap > 0.0 {
                         if session_spent >= cap {
@@ -1789,6 +1795,20 @@ impl AgentLoop {
                                 {
                                     warnings.push(("session".to_string(), session_spent, cap));
                                     budget_warned.push(key);
+                                }
+                            }
+                            if !budget_asked {
+                                if let Some(fraction) = budget.ask_at {
+                                    let threshold_usd = cap * fraction;
+                                    if session_spent >= threshold_usd {
+                                        budget_asked = true;
+                                        ask = Some((
+                                            "session".to_string(),
+                                            session_spent,
+                                            cap,
+                                            threshold_usd,
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -1833,6 +1853,16 @@ impl AgentLoop {
                         ),
                     });
                     stop_reason = StopReason::Unknown;
+                    break 'turns;
+                }
+                if let Some((scope, spent_usd, cap_usd, threshold_usd)) = ask {
+                    let _ = sink.send(AgentEvent::BudgetAsk {
+                        scope,
+                        spent_usd,
+                        cap_usd,
+                        threshold_usd,
+                    });
+                    stop_reason = StopReason::PauseTurn;
                     break 'turns;
                 }
 
@@ -4855,6 +4885,7 @@ mod tests {
             session_usd: Some(1.2),
             daily_usd: None,
             warn_at: vec![0.25, 0.8],
+            ask_at: None,
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&warning_ledger)
@@ -4886,6 +4917,7 @@ mod tests {
             session_usd: Some(0.5),
             daily_usd: None,
             warn_at: vec![0.8],
+            ask_at: None,
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&stop_ledger)
@@ -4905,6 +4937,43 @@ mod tests {
             event,
             AgentEvent::Error { message } if message.contains("budget exceeded")
         )));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn session_budget_ask_stops_at_threshold_before_cap() {
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-ask-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry = Arc::new(registry_with(&["echo"]));
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("done")]));
+        let budget = tipple_config::BudgetConfig {
+            session_usd: Some(2.0),
+            daily_usd: None,
+            warn_at: vec![0.8],
+            ask_at: Some(0.25),
+        };
+        let config = LoopConfig::new("model")
+            .with_ledger_path(dir.join("ledger.jsonl"))
+            .with_pricing(0.5, 0.5)
+            .with_budget(&budget);
+        let agent = AgentLoop::new(provider, registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::PauseTurn);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::BudgetAsk { scope, threshold_usd, cap_usd, .. }
+                if scope == "session"
+                    && (*threshold_usd - 0.5).abs() < 1e-9
+                    && (*cap_usd - 2.0).abs() < 1e-9
+        )));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::BudgetExceeded { .. })));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4944,6 +5013,7 @@ mod tests {
             session_usd: Some(2.5),
             daily_usd: None,
             warn_at: vec![0.5],
+            ask_at: None,
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&warn_ledger)
@@ -5000,6 +5070,7 @@ mod tests {
             session_usd: Some(2.0),
             daily_usd: None,
             warn_at: vec![0.8],
+            ask_at: None,
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&stop_ledger)

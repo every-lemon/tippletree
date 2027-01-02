@@ -356,6 +356,14 @@ pub fn validate_config(
             ));
         }
     }
+    if let Some(fraction) = config.budget.ask_at {
+        if !fraction.is_finite() || fraction <= 0.0 || fraction >= 1.0 {
+            issues.push(ConfigIssue::error(
+                "budget.ask_at",
+                format!("ask threshold must be a fraction between 0 and 1, got {fraction}"),
+            ));
+        }
+    }
     if let (Some(session), Some(daily)) = (config.budget.session_usd, config.budget.daily_usd) {
         if session.is_finite()
             && daily.is_finite()
@@ -1483,6 +1491,19 @@ pub fn apply_config_set(
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "(unset)".to_string())
             ))
+        }
+        "budget.ask_at" => {
+            if is_unset(value) {
+                config.budget.ask_at = None;
+                Ok("budget.ask_at = (unset)".to_string())
+            } else {
+                let parsed = parse_thresholds(key, value)?;
+                if parsed.len() != 1 {
+                    return Err(format!("{key}: expected a single fraction between 0 and 1"));
+                }
+                config.budget.ask_at = Some(parsed[0]);
+                Ok(format!("budget.ask_at = {}", parsed[0]))
+            }
         }
         "budget.warn_at" => {
             let parsed = parse_thresholds(key, value)?;
