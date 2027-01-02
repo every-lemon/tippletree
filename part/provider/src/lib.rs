@@ -42,7 +42,9 @@ pub use provider::{
     normalize_error, parse_retry_after, sse_response_stream, status_error, ChatStream, Provider,
     StreamDecoder,
 };
-pub use registry::{known_providers, ProviderCatalog, ProviderRegistry, KNOWN_PROVIDERS};
+pub use registry::{
+    known_providers, validate_base_url, ProviderCatalog, ProviderRegistry, KNOWN_PROVIDERS,
+};
 pub use responses::ResponsesDecoder;
 pub use retry::{RetryPolicy, RetryingProvider};
 pub use sigv4::{sign_headers, AwsCredentials};

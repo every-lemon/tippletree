@@ -49,6 +49,7 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
   </div>
   <div>
     <span class="muted" id="updated"></span>
+    <button id="export" type="button" hidden>Export report</button>
     <button id="refresh" type="button">Refresh</button>
   </div>
 </header>
@@ -250,6 +251,7 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
     var activity = await response[3].json();
     var whoamiResponse = await fetch("/api/whoami", { credentials: "same-origin" });
     var whoami = whoamiResponse.ok ? await whoamiResponse.json() : {};
+    document.getElementById("export").hidden = !whoami.can_act;
     var workspace = (dashboard.workspaces || [])[0] || {};
     document.getElementById("workspace").textContent = (workspace.repo || "workspace") + " " + (workspace.workspace || workspace.path || "") + (whoami.role ? " · " + whoami.role : "");
     document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
@@ -261,6 +263,13 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
     renderSessions(dashboard);
   }
   document.getElementById("refresh").addEventListener("click", function () { load(); });
+  document.getElementById("export").addEventListener("click", async function () {
+    var response = await fetch("/api/actions/report", { method: "POST", credentials: "same-origin" });
+    var payload = await response.json().catch(function () { return {}; });
+    document.getElementById("updated").textContent = response.ok
+      ? "Report written: " + (payload.path || "")
+      : "Export failed: " + (payload.error || response.status);
+  });
   load().catch(function (error) { document.getElementById("updated").textContent = "Error: " + error; });
   window.setInterval(function () { load().catch(function () {}); }, 30000);
 })();
