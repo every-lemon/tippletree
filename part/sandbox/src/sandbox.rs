@@ -68,6 +68,18 @@ impl Sandbox {
         }
     }
 
+    pub fn with_permission_overrides(&self, overrides: &BTreeMap<String, Permission>) -> Self {
+        let mut view = self.subagent_view();
+        view.ask_as_deny = self.ask_as_deny;
+        if !overrides.is_empty() {
+            let mut permissions = view.permissions.write().unwrap();
+            for (tool, permission) in overrides {
+                permissions.insert(tool.clone(), *permission);
+            }
+        }
+        view
+    }
+
     pub fn with_web_policy(mut self, policy: WebPolicy) -> Self {
         self.web = policy;
         self

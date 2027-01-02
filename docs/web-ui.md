@@ -87,7 +87,7 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /tasks` | required | Queue a headless task with `{"prompt", "cwd"}`; returns `202` with a `queued` task record |
 | `GET /tasks` | required | List queued and finished headless tasks |
 | `GET /tasks/<id>` | required | Read one task: `status`, `sessionId`, `result`, or `error` |
-| `DELETE /tasks/<id>` | required | Cancel a queued task (`409` once it is running or finished) |
+| `DELETE /tasks/<id>` | required | Cancel a queued or running task (`409` once it is finished) |
 | `GET /tasks/<id>/events` | required | SSE stream of that task's session events, with `Last-Event-ID` replay |
 
 Tokens are accepted from `Authorization: Bearer <token>`,
@@ -101,16 +101,24 @@ client never injects model output through `innerHTML`.
 `POST /tasks` turns `tipple serve --web` into a small HTTP job service for
 callers without a browser. Tasks run FIFO with one concurrent worker: each
 creates a fresh session and sends its `prompt` through the app-server, updating
-the record from `queued` to `running` to `completed` or `failed`. Prompts over
-64 KiB are rejected with `413`, and up to 32 tasks may wait in the queue before
-`POST /tasks` returns `429`. `DELETE /tasks/<id>` cancels a task that is still
-`queued` (marked `canceled`, and skipped by the worker); running or finished
-tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
+the record from `queued` to `running` to `completed`, `failed`, or `canceled`.
+Prompts over 64 KiB are rejected with `413`, and up to 32 tasks may wait in the
+queue before `POST /tasks` returns `429`. An optional `cwd` must resolve to an
+existing directory inside the server's working directory; paths outside the
+workspace are rejected with `400`. `DELETE /tasks/<id>` cancels a queued
+task immediately (the worker skips it), or interrupts a running task by sending
+`session/cancel` to its session and marking it `canceled` once the turn stops;
+finished tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
 `GET /tasks/<id>/events`, which filters the shared event stream to the task's
 session and replays missed events from `Last-Event-ID`. `GET /api/status`
 reports `tasks` counts by state. The server binds to `127.0.0.1` by default and
 every `/tasks` route requires a bearer token, so exposing it beyond localhost
 follows the same rules as the UI.
+
+On `Ctrl-C` (or when the `WebHandle` shuts down), the server stops accepting
+connections and cancels all headless work: queued tasks are marked `canceled`,
+a running task receives `session/cancel`, and shutdown waits briefly for the
+turn to stop before forcing any remaining running task to `canceled`.
 
 ## Approval forwarding to a phone
 
