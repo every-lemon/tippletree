@@ -12,6 +12,7 @@ newlines intact: the value is now escaped on save and unescaped on load, so
 saving the settings no longer strips the quoting from a command such as
 `notify-send "Build done"` or splits it across extra lines.
 
+- `tipple session unbookmark` now fails when the message has no bookmark (`invalid bookmark: message 0 has no bookmark in session ...`) instead of appending a removal for a bookmark that never existed.
 - `tipple config list` and `config list --json` now redact like `config show`: MCP `env` and `headers` values, database URL passwords, and the other secret fields are masked instead of only keys whose name looks secret.
 - `scripts/check-exit-codes.sh` no longer reports success when nothing was
   surveyed: a failing `tipple --help`, an empty command listing, or every
