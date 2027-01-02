@@ -1,4 +1,4 @@
-[0m[1;38;2;31;122;76m ✻ Tipple [0m[38;2;62;143;108m│ [0m[1;38;2;234;244;238;48;2;31;122;76m●1 Add an asciinema v2 export to `… [0m  [0m    [38;2;62;143;108m [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar [0m
+[0m[1;38;2;31;122;76m ✻ Tipple [0m[38;2;62;143;108m│ [0m[1;38;2;234;244;238;48;2;31;122;76m●1 Add an asciinema v2 export to `… [0m      [0m[38;2;62;143;108m [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar [0m
 [0m[1;38;2;111;207;151m› [0mAdd an asciinema v2 export to [0m[38;2;158;216;184;48;2;16;44;36mtipple sessions export[0m, and document the flag.[0m
 [0m[3;38;2;62;143;108mthinking:[0m
 [0m[38;2;62;143;108m  │ [0m[3;38;2;234;244;238mThe exporter already walks the transcript; the cast writer needs a header line and one event per[0m

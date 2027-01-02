@@ -1,4 +1,4 @@
- ✻ Tipple │ ●1 Which format does sessions expo…    [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+ ✻ Tipple │ ●1 Which format does sessions expo…        [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 › Which format does sessions export default to?
 JSON. Pass --format cast for the asciinema v2 recording.
 

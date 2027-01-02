@@ -1,4 +1,4 @@
- ✻ Tipple │ ●1 Add an asciinema v2 export to `…    [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+ ✻ Tipple │ ●1 Add an asciinema v2 export to `…        [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
 › Add an asciinema v2 export to tipple sessions export, and document the flag.
 thinking:
   │ The exporter already walks the transcript; the cast writer needs a header line and one event per
