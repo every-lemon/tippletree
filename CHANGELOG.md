@@ -11,6 +11,11 @@ the segment separators and says what the glob match compares against, and a
 Shell allowlist mode now asks for commands that use variable expansion
 (`$NAME`, `${NAME}`) outside single quotes, since the expanded text is not what
 the entries matched, and it looks through `busybox` applet prefixes.
+The TUI notification hook (`notify_command` / `TIPPLETREE_NOTIFY_COMMAND`) now
+runs on a waiter thread, so every notification no longer leaves an unreaped
+child behind for the rest of the session; the hook still gets the message only
+through `TIPPLETREE_NOTIFY_BODY`.
+
 `tipple bug bundle` now scrubs the log tail it packs: configured provider keys,
 sensitive environment values, and `Bearer` tokens in `log.txt` are replaced by
 `[REDACTED]`, matching what the bundle's own README promises.
