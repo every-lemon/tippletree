@@ -116,6 +116,9 @@ pub fn collect_sessions_from(
         entry.2 += 1;
     }
     let mut summaries = store.list().unwrap_or_default();
+    let window_start_ms = first.max(0) as u64 * 86_400_000;
+    summaries
+        .retain(|summary| summary.updated_at >= window_start_ms && summary.updated_at <= now_ms);
     summaries.sort_by(|left, right| {
         right
             .updated_at
@@ -578,6 +581,39 @@ mod tests {
         let (_, _, all_rows) = collect_sessions_from(&store, &ledger, 10, 30, now_ms);
         assert_eq!(all_rows.len(), 2);
         assert_eq!(all_rows[1]["cost_usd"], rows[1]["cost_usd"]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn sessions_outside_the_window_are_dropped() {
+        let root = fixture_root("window");
+        let day = 86_400_000u64;
+        let today = 20_000u64;
+        let now_ms = today * day + 43_200_000;
+        let old = (today - 45) * day + 1_000;
+        let fresh = (today - 2) * day + 5_000;
+
+        write_session(&root, "old", "/work/repo", "Ancient", &[message_event(old)]);
+        write_session(
+            &root,
+            "fresh",
+            "/work/repo",
+            "Fresh",
+            &[message_event(fresh)],
+        );
+        let ledger = UsageLedger::new(root.join("ledger.jsonl"));
+        let store = SessionStore::new(root.join("sessions"));
+
+        let (summaries, _, rows) = collect_sessions_from(&store, &ledger, 10, 7, now_ms);
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].id, "fresh");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], "fresh");
+
+        let (wide, _, wide_rows) = collect_sessions_from(&store, &ledger, 10, 90, now_ms);
+        assert_eq!(wide.len(), 2);
+        assert_eq!(wide_rows[0]["id"], "fresh");
+        assert_eq!(wide_rows[1]["id"], "old");
         std::fs::remove_dir_all(&root).ok();
     }
 }

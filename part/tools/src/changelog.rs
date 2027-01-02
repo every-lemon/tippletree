@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tipple_config::ChangelogConfig;
 
 use crate::git_ops;
+use crate::release::compare_versions;
 
 const FIELD_SEPARATOR: char = '\u{1f}';
 
@@ -441,22 +443,27 @@ fn merge_sections(body: &str, section: &str, version: &str) -> String {
         return section.to_string();
     }
     let lines: Vec<&str> = body.lines().collect();
-    let Some(rank) = version_rank(version) else {
+    if version_rank(version).is_none() {
         return format!("{section}\n\n{body}");
-    };
-    let headings: Vec<(usize, (u64, u64, u64))> = lines
+    }
+    let headings: Vec<(usize, String)> = lines
         .iter()
         .enumerate()
         .filter_map(|(index, line)| {
-            heading_version(line).and_then(|other| version_rank(&other).map(|rank| (index, rank)))
+            heading_version(line)
+                .filter(|other| version_rank(other).is_some())
+                .map(|other| (index, other))
         })
         .collect();
-    if !headings.iter().any(|(_, other)| *other > rank) {
+    if !headings
+        .iter()
+        .any(|(_, other)| compare_versions(other, version) == Some(Ordering::Greater))
+    {
         return format!("{section}\n\n{body}");
     }
     let insert_at = headings
         .iter()
-        .find(|(_, other)| *other < rank)
+        .find(|(_, other)| compare_versions(other, version) == Some(Ordering::Less))
         .map(|(index, _)| *index)
         .unwrap_or(lines.len());
     let mut out = String::new();
@@ -772,6 +779,25 @@ mod tests {
         );
         assert!(newest.starts_with("# Changelog\n\n## 0.3.0 (2027-03-01)"));
         assert!(newest.contains("## 0.2.0 (2027-02-01)"));
+    }
+
+    #[test]
+    fn orders_prerelease_sections_below_their_release() {
+        let existing = "# Changelog\n\n## 0.0.1 (2027-02-01)\n\n### Added\n\n- Final\n\n## 0.0.1-beta.1 (2027-01-01)\n\n### Added\n\n- First beta\n";
+        let updated = insert_section(
+            existing,
+            "## 0.0.1-beta.2 (2027-01-15)\n\n### Fixed\n\n- Beta fix\n",
+            "0.0.1-beta.2",
+        );
+        let expected = "# Changelog\n\n## 0.0.1 (2027-02-01)\n\n### Added\n\n- Final\n\n## 0.0.1-beta.2 (2027-01-15)\n\n### Fixed\n\n- Beta fix\n\n## 0.0.1-beta.1 (2027-01-01)\n\n### Added\n\n- First beta\n";
+        assert_eq!(updated, expected);
+
+        let release = insert_section(
+            existing,
+            "## 0.0.1 (2027-02-05)\n\n### Added\n\n- Final again\n",
+            "0.0.1",
+        );
+        assert!(release.starts_with("# Changelog\n\n## 0.0.1 (2027-02-05)"));
     }
 
     #[test]

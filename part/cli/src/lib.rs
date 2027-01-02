@@ -6521,7 +6521,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         .map(|state| tipple_tui::export_pdf::render_session_pdf(&state))
                         .map_err(|err| err.to_string()),
                     other => {
-                        return Output::error(format!(
+                        return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, anthropic, or pdf)"
                         ))
                     }
@@ -6593,7 +6593,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     "auto" | "" => store.import_auto_from(&file),
                     "openai" | "anthropic" => store.import_messages_from(&file, &lower),
                     other => {
-                        return Output::error(format!(
+                        return Output::usage(format!(
                             "tipple sessions: unknown format: {other} (use auto, json, openai, or anthropic)"
                         ))
                     }
@@ -9982,6 +9982,25 @@ mod tests {
         let output = run(["tipple", "--nope"]);
         assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--nope"));
+    }
+
+    #[test]
+    fn unknown_session_format_reports_usage_exit_code() {
+        let export = run([
+            "tipple", "sessions", "export", "missing", "--format", "bogus",
+        ]);
+        assert_eq!(export.code, 2);
+        assert!(export.stderr.contains("unknown format"));
+        let import = run([
+            "tipple",
+            "sessions",
+            "import",
+            "missing.json",
+            "--format",
+            "bogus",
+        ]);
+        assert_eq!(import.code, 2);
+        assert!(import.stderr.contains("unknown format"));
     }
 
     #[test]

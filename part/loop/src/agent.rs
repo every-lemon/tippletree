@@ -2476,6 +2476,9 @@ impl AgentLoop {
                                 let _ = sink.send(AgentEvent::Error { message: warning });
                             }
                             hook_context.extend(outcome.context);
+                            if let Some(tool_result) = outcome.tool_result {
+                                output.content = tool_result;
+                            }
                         }
                         let mut content = output.content;
                         if output.is_error {
@@ -2538,7 +2541,7 @@ impl AgentLoop {
                         }
                         stop_reason = StopReason::PauseTurn;
                     }
-                    Execution::Denied { tool, reason } => {
+                    Execution::Denied { tool, mut reason } => {
                         self.audit_tool_call(
                             &call.name,
                             "deny",
@@ -2567,6 +2570,9 @@ impl AgentLoop {
                                 let _ = sink.send(AgentEvent::Error { message: warning });
                             }
                             hook_context.extend(outcome.context);
+                            if let Some(tool_result) = outcome.tool_result {
+                                reason = tool_result;
+                            }
                         }
                         let message = format!("permission denied for tool {tool}: {reason}");
                         let display = ToolDisplay::new(ToolKind::Other, call.name.clone())
