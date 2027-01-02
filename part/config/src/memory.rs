@@ -294,13 +294,17 @@ fn preserved_lines(path: &Path) -> Vec<String> {
 }
 
 pub fn normalize_entry(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_start_matches('-')
-        .trim_start_matches('*')
-        .trim()
-        .to_string()
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = joined
+        .strip_prefix("- ")
+        .or_else(|| joined.strip_prefix("* "))
+        .unwrap_or(&joined)
+        .trim();
+    if trimmed == "-" || trimmed == "*" {
+        String::new()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 pub fn prompt_from_entries(
@@ -504,6 +508,29 @@ mod tests {
         assert!(store.add(MemoryScope::Global, "   ").is_err());
         let huge = "x".repeat(MAX_MEMORY_ENTRY_CHARS + 1);
         assert!(store.add(MemoryScope::Global, &huge).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_entry_strips_only_bullet_markers() {
+        assert_eq!(normalize_entry("- use tabs"), "use tabs");
+        assert_eq!(normalize_entry("* use spaces"), "use spaces");
+        assert_eq!(
+            normalize_entry("  -   multiple   spaces  "),
+            "multiple spaces"
+        );
+        assert_eq!(normalize_entry("-1 means unknown"), "-1 means unknown");
+        assert_eq!(
+            normalize_entry("**Important** always run tests"),
+            "**Important** always run tests"
+        );
+        assert_eq!(normalize_entry("-"), "");
+        assert_eq!(normalize_entry("   "), "");
+        let (store, dir) = temp_store("markers");
+        let entry = store.add(MemoryScope::Global, "-1 means unknown").unwrap();
+        assert_eq!(entry.text, "-1 means unknown");
+        let entries = store.list_scope(MemoryScope::Global).unwrap();
+        assert_eq!(entries[0].text, "-1 means unknown");
         let _ = fs::remove_dir_all(&dir);
     }
 

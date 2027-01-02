@@ -1,30 +1,30 @@
  ✻ TippleTree │ ●1 Add an asciinema v2 export to `…    [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
-┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────┐
-│you ▸ Add an asciinema v2 export to tipple sessions export, and document the flag.                │
-│tipple ▸ thinking:                                                                                │
-│           │ The exporter already walks the transcript; the cast writer needs a header line and   │
-│           │ one event per message.                                                               │
-│         Added the cast writer and wired it into the export command.                              │
-│                                                                                                  │
-│         • SessionStore::export_cast emits the v2 header and one event per message                │
-│         • tipple sessions export <id> --format cast writes <id>.cast                             │
-│         • docs/commands.md documents the new format                                              │
-│                                                                                                  │
-│         ┌─ rust                                                                                  │
-│         │ let cast = store.export_cast(&id)?;                                                    │
-│         │ std::fs::write(&path, cast)?;                                                          │
-│         └────                                                                                    │
-│                                                                                                  │
-│         Next: run cargo test -p tipple-session.                                                  │
-│         ✓ edit_file part/session/src/export_cast.rs · done  (click/t expands)                    │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ Prompt ──────────────────────────────────────────────────────────────────────────────────────────┐
-│▸ ask TippleTree…  / commands  @ files  Ctrl+V image                                              │
-│ Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus                  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
- ○ idle  anthropic/claude-sonnet general auto s:new tippletree main ±2     15.2k/200.0k ctx  $0.0186
+› Add an asciinema v2 export to tipple sessions export, and document the flag.
+thinking:
+  │ The exporter already walks the transcript; the cast writer needs a header line and one event per
+  │ message.
+Added the cast writer and wired it into the export command.
+
+• SessionStore::export_cast emits the v2 header and one event per message
+• tipple sessions export <id> --format cast writes <id>.cast
+• docs/commands.md documents the new format
+
+┌─ rust
+│ let cast = store.export_cast(&id)?;
+│ std::fs::write(&path, cast)?;
+└────
+
+Next: run cargo test -p tipple-session.
+✓ Called edit_file(part/session/src/export_cast.rs) · done  (click/t expands)
+
+
+
+
+
+
+
+
+
+› Ask Tippletree to do anything
+  ? for shortcuts                                                                 92% context left
+ ○ idle anthropic/claude-sonnet general auto s:new tippletree main ±2      15.2k/200.0k ctx $0.0186

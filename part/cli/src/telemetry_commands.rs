@@ -117,7 +117,8 @@ fn write_bundle(out: Option<&Path>) -> Result<(PathBuf, Vec<String>), String> {
     });
     let environment_text =
         serde_json::to_string_pretty(&environment).unwrap_or_else(|_| "{}".to_string());
-    let log_text = recent_log_tail(&paths.state_dir.join("logs"), 200);
+    let secrets = crate::logging::crash_secrets(&config);
+    let log_text = recent_log_tail(&paths.state_dir.join("logs"), 200, &secrets);
     let readme = "TippleTree bug bundle\n\nContents:\n- doctor.txt: tipple doctor report\n- config.toml: effective configuration with secrets redacted\n- environment.json: version, platform, and paths\n- telemetry.txt: local telemetry summary\n- log.txt: tail of the newest log file (secrets scrubbed)\n\nNo session transcripts, shell history, or credentials are included.\n";
     let mut files: Vec<(String, Vec<u8>)> = vec![
         ("README.txt".to_string(), readme.as_bytes().to_vec()),
@@ -162,7 +163,7 @@ fn write_bundle(out: Option<&Path>) -> Result<(PathBuf, Vec<String>), String> {
     Ok((target, names))
 }
 
-fn recent_log_tail(dir: &Path, lines: usize) -> Option<String> {
+fn recent_log_tail(dir: &Path, lines: usize, secrets: &[String]) -> Option<String> {
     let entries = fs::read_dir(dir).ok()?;
     let mut newest: Option<(SystemTime, PathBuf)> = None;
     for entry in entries.flatten() {
@@ -184,7 +185,8 @@ fn recent_log_tail(dir: &Path, lines: usize) -> Option<String> {
     }
     let (_, path) = newest?;
     let content = fs::read_to_string(path).ok()?;
-    let collected: Vec<&str> = content.lines().collect();
+    let scrubbed = crate::logging::scrub_secrets(&content, secrets);
+    let collected: Vec<&str> = scrubbed.lines().collect();
     let start = collected.len().saturating_sub(lines);
     Some(format!("{}\n", collected[start..].join("\n")))
 }
@@ -206,6 +208,31 @@ mod tests {
         assert!(files.contains(&"telemetry.txt".to_string()));
         let raw = fs::read(&target).unwrap();
         assert!(raw.len() > 32);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_tail_is_scrubbed_before_it_enters_the_bundle() {
+        let dir = std::env::temp_dir().join(format!("tipple-bug-log-{}", std::process::id()));
+        let logs = dir.join("logs");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(
+            logs.join("tippletree.log"),
+            "first line\nrequest failed with tok-bundle-secret-value\nauthorization: Bearer abc123\nlast line\n",
+        )
+        .unwrap();
+        std::env::set_var(
+            "TIPPLE_TEST_BUG_BUNDLE_SECRET_TOKEN",
+            "tok-bundle-secret-value",
+        );
+        let secrets = crate::logging::crash_secrets(&tipple_config::Config::default());
+        std::env::remove_var("TIPPLE_TEST_BUG_BUNDLE_SECRET_TOKEN");
+        let tail = recent_log_tail(&logs, 50, &secrets).unwrap();
+        assert!(!tail.contains("tok-bundle-secret-value"), "{tail}");
+        assert!(!tail.contains("abc123"), "{tail}");
+        assert!(tail.contains("[REDACTED]"), "{tail}");
+        assert!(tail.contains("last line"), "{tail}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -89,6 +89,54 @@ pub fn parse_index(text: &str, label: &str) -> Result<MarketplaceIndex, String> 
     Ok(index)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LenientIndex {
+    pub index: MarketplaceIndex,
+    pub valid: MarketplaceIndex,
+    pub invalid: Vec<(String, String)>,
+}
+
+pub fn parse_index_lenient(text: &str, label: &str) -> Result<LenientIndex, String> {
+    let index: MarketplaceIndex = serde_json::from_str(text)
+        .map_err(|err| format!("cannot parse marketplace index {label}: {err}"))?;
+    if index.version > MARKETPLACE_INDEX_VERSION {
+        return Err(format!(
+            "marketplace index {label} uses version {} but this build supports {MARKETPLACE_INDEX_VERSION}",
+            index.version
+        ));
+    }
+    let mut valid = MarketplaceIndex {
+        version: index.version,
+        updated: index.updated.clone(),
+        plugins: Vec::new(),
+        signature: index.signature.clone(),
+    };
+    let mut invalid: Vec<(String, String)> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for entry in &index.plugins {
+        let key = entry.name.to_ascii_lowercase();
+        if !seen.insert(key) {
+            invalid.push((
+                entry.name.clone(),
+                format!(
+                    "marketplace index {label} lists `{}` more than once",
+                    entry.name
+                ),
+            ));
+            continue;
+        }
+        match validate_entry(entry, label) {
+            Ok(()) => valid.plugins.push(entry.clone()),
+            Err(err) => invalid.push((entry.name.clone(), err)),
+        }
+    }
+    Ok(LenientIndex {
+        index,
+        valid,
+        invalid,
+    })
+}
+
 pub fn validate_index(index: &MarketplaceIndex, label: &str) -> Result<(), String> {
     if index.version > MARKETPLACE_INDEX_VERSION {
         return Err(format!(
@@ -323,6 +371,26 @@ pub fn is_remote_source(source: &str) -> bool {
     source.starts_with("https://") || source.starts_with("http://")
 }
 
+fn plain_http_host(source: &str) -> Option<&str> {
+    let rest = source.strip_prefix("http://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if let Some(inner) = host_port.strip_prefix('[') {
+        return inner.split(']').next();
+    }
+    Some(host_port.split(':').next().unwrap_or(host_port))
+}
+
+pub fn is_plain_http_source(source: &str) -> bool {
+    match plain_http_host(source.trim()) {
+        Some(host) => !matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "::1"
+        ),
+        None => false,
+    }
+}
+
 pub fn local_index_path(source: &str) -> Option<std::path::PathBuf> {
     let source = source.trim();
     if let Some(rest) = source.strip_prefix("file://") {
@@ -377,6 +445,50 @@ mod tests {
         assert_eq!(index.plugins.len(), 2);
         assert_eq!(index.plugins[0].kind, "plugin");
         assert_eq!(index.plugins[1].kind, "skill");
+    }
+
+    #[test]
+    fn flags_plain_http_sources_except_loopback() {
+        assert!(is_plain_http_source("http://example.test/demo.tar.gz"));
+        assert!(is_plain_http_source("http://user:pass@example.test:8080/x"));
+        assert!(!is_plain_http_source("https://example.test/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://localhost:8080/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://127.0.0.1:9/demo.tar.gz"));
+        assert!(!is_plain_http_source("http://[::1]:8080/demo.tar.gz"));
+        assert!(!is_plain_http_source("file:///tmp/demo.tar.gz"));
+        assert!(!is_plain_http_source("/tmp/demo.tar.gz"));
+    }
+
+    #[test]
+    fn lenient_parse_keeps_valid_entries_and_reports_the_rest() {
+        let mut index = sample_index();
+        index.plugins[0].sha256 = "xyz".to_string();
+        let text = serde_json::to_string(&index).unwrap();
+        let parsed = parse_index_lenient(&text, "lenient").unwrap();
+        assert_eq!(parsed.index.plugins.len(), 2);
+        assert_eq!(parsed.valid.plugins.len(), 1);
+        assert_eq!(parsed.valid.plugins[0].name, "commit-style");
+        assert_eq!(parsed.invalid.len(), 1);
+        assert_eq!(parsed.invalid[0].0, "rust-review");
+        assert!(parsed.invalid[0].1.contains("invalid sha256"), "{parsed:?}");
+
+        let mut duplicate = sample_index();
+        duplicate.plugins[1].name = "Rust-Review".to_string();
+        let text = serde_json::to_string(&duplicate).unwrap();
+        let parsed = parse_index_lenient(&text, "dupe").unwrap();
+        assert_eq!(parsed.valid.plugins.len(), 1);
+        assert_eq!(parsed.invalid.len(), 1);
+        assert!(parsed.invalid[0].1.contains("more than once"));
+
+        let mut future = sample_index();
+        future.version = 99;
+        let text = serde_json::to_string(&future).unwrap();
+        assert!(parse_index_lenient(&text, "v99")
+            .unwrap_err()
+            .contains("supports 1"));
+        assert!(parse_index_lenient("{not json", "broken")
+            .unwrap_err()
+            .contains("cannot parse marketplace index"));
     }
 
     #[test]

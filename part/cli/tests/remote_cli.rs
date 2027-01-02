@@ -296,6 +296,24 @@ fn remote_cli_json_outputs_and_failure_paths() {
 }
 
 #[test]
+fn remote_json_errors_emit_a_json_error_object() {
+    let root = temp_root("json-error");
+    write_config(&root, "[remote]\ntarget = \"ssh\"\n");
+    let output = run_tipple(&root, &["remote", "run", "--json", "echo", "hi"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).is_empty(), "stderr: {}", stderr(&output));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert!(
+        parsed["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("remote.ssh.host"),
+        "{parsed}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn remote_ssh_profile_drives_run_copy_and_reports_missing_profiles() {
     let root = temp_root("ssh-profile");
     fake_programs(&root);

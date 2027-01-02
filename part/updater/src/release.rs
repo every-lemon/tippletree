@@ -107,6 +107,16 @@ fn is_checksum_name(name: &str) -> bool {
         || name.ends_with(".sig")
 }
 
+fn is_installer_name(name: &str) -> bool {
+    let base = name.strip_suffix(".sha256").unwrap_or(name);
+    base.ends_with(".deb")
+        || base.ends_with(".rpm")
+        || base.ends_with(".msi")
+        || base.ends_with(".pkg")
+        || base.ends_with(".dmg")
+        || base.ends_with("-setup.exe")
+}
+
 pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     let (os, arch) = host_platform();
     select_binary_asset_for(assets, &os, &arch)
@@ -148,6 +158,9 @@ fn pick_binary_asset<'a>(
     for asset in assets {
         let name = asset.name.to_ascii_lowercase();
         if is_checksum_name(&name) {
+            continue;
+        }
+        if is_installer_name(&name) {
             continue;
         }
         if !asset_matches_platform(&name, os, arch) {
@@ -207,6 +220,9 @@ fn pick_checksum_asset<'a>(
         let name = asset.name.to_ascii_lowercase();
         let is_checksum = is_checksum_name(&name) || name.ends_with(".sha256");
         if !is_checksum {
+            continue;
+        }
+        if is_installer_name(&name) {
             continue;
         }
         if let Some(musl) = musl {
@@ -298,37 +314,31 @@ pub trait ReleaseClient {
     async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError>;
 }
 
+fn github_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    matches!(
+        host.as_str(),
+        "github.com" | "api.github.com" | "codeload.github.com"
+    ) || host.ends_with(".githubusercontent.com")
+}
+
 fn redirect_allowed(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" && url.host_str().is_some_and(github_host)
+}
+
+fn accepts_token(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
     if url.scheme() != "https" {
         return false;
     }
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
-        return false;
-    }
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(ip) => {
-                !(ip.is_loopback()
-                    || ip.is_private()
-                    || ip.is_link_local()
-                    || ip.is_unspecified()
-                    || ip.is_multicast()
-                    || ip.is_broadcast())
-            }
-            std::net::IpAddr::V6(ip) => {
-                !(ip.is_loopback()
-                    || ip.is_unspecified()
-                    || ip.is_multicast()
-                    || (ip.segments()[0] & 0xfe00) == 0xfc00
-                    || (ip.segments()[0] & 0xffc0) == 0xfe80)
-            }
-        };
-    }
-    true
+    matches!(
+        url.host_str()
+            .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+            .as_deref(),
+        Some("github.com" | "api.github.com")
+    )
 }
 
 const MAX_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
@@ -387,7 +397,9 @@ impl GitHubClient {
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/vnd.github+json");
         if let Some(token) = &self.token {
-            builder = builder.header("Authorization", format!("Bearer {token}"));
+            if accepts_token(url) {
+                builder = builder.header("Authorization", format!("Bearer {token}"));
+            }
         }
         builder
     }
@@ -590,6 +602,40 @@ mod tests {
         assert_eq!(
             select_binary_asset(&release.assets).unwrap().name,
             "tipple-linux-x86_64"
+        );
+    }
+
+    #[test]
+    fn ignores_installer_packages_when_picking_the_binary() {
+        let assets = vec![
+            asset("tipple-windows-x86_64-setup.exe"),
+            asset("tipple-windows-x86_64-setup.exe.sha256"),
+            asset("tipple-windows-x86_64.zip"),
+            asset("tipple-windows-x86_64.zip.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-windows-x86_64.zip"
+        );
+        assert_eq!(
+            select_checksum_asset_for(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-windows-x86_64.zip.sha256"
+        );
+        let linux = vec![
+            asset("tipple_0.0.1_amd64.deb"),
+            asset("tipple-0.0.1.x86_64.rpm"),
+            asset("tipple-linux-x86_64.tar.gz"),
+            asset("tipple-linux-x86_64.tar.gz.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for(&linux, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64.tar.gz"
         );
     }
 
@@ -817,6 +863,65 @@ mod tests {
             other => panic!("unexpected error: {other}"),
         }
         server.abort();
+    }
+
+    #[test]
+    fn redirects_are_limited_to_github_hosts() {
+        let github = reqwest::Url::parse(
+            "https://github.com/every-lemon/tippletree/releases/download/v1/tipple-linux-x86_64.tar.gz",
+        )
+        .unwrap();
+        let assets =
+            reqwest::Url::parse("https://release-assets.githubusercontent.com/asset?sig=1")
+                .unwrap();
+        let other = reqwest::Url::parse("https://example.test/asset.tar.gz").unwrap();
+        let plain = reqwest::Url::parse("http://github.com/asset.tar.gz").unwrap();
+        assert!(redirect_allowed(&github));
+        assert!(redirect_allowed(&assets));
+        assert!(!redirect_allowed(&other));
+        assert!(!redirect_allowed(&plain));
+    }
+
+    #[test]
+    fn github_token_is_only_sent_to_github_hosts() {
+        assert!(accepts_token(
+            "https://api.github.com/repos/every-lemon/tippletree/releases/latest"
+        ));
+        assert!(accepts_token(
+            "https://github.com/every-lemon/tippletree/releases/download/v1/a"
+        ));
+        assert!(!accepts_token(
+            "https://release-assets.githubusercontent.com/asset"
+        ));
+        assert!(!accepts_token("https://example.test/asset"));
+        assert!(!accepts_token("http://github.com/asset"));
+    }
+
+    #[tokio::test]
+    async fn download_does_not_send_the_github_token_to_other_hosts() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 2048];
+            let read = socket.read(&mut buf).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&buf[..read]).to_ascii_lowercase();
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata")
+                .await;
+            request
+        });
+        let client = GitHubClient {
+            client: reqwest::Client::new(),
+            token: Some("secret-token".to_string()),
+        };
+        let url = format!("http://{addr}/asset");
+        let _ = client.download(&url).await;
+        let request = server.await.unwrap();
+        assert!(!request.contains("authorization"), "{request}");
     }
 
     #[tokio::test]

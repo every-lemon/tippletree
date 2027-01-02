@@ -206,10 +206,13 @@ impl TaskStore {
                 return;
             }
         };
-        let count = records.len();
+        let mut interrupted = 0;
         for mut task in records {
-            task.status = TaskStatus::Failed;
-            task.error = Some("server restarted before the task finished".to_string());
+            if matches!(task.status, TaskStatus::Queued | TaskStatus::Running) {
+                task.status = TaskStatus::Failed;
+                task.error = Some("server restarted before the task finished".to_string());
+                interrupted += 1;
+            }
             if let Some(number) = task
                 .id
                 .strip_prefix("task-")
@@ -219,8 +222,10 @@ impl TaskStore {
             }
             self.tasks.insert(task.id.clone(), task);
         }
-        if count > 0 {
-            eprintln!("tipple: marked {count} interrupted headless task(s) failed after restart");
+        if interrupted > 0 {
+            eprintln!(
+                "tipple: marked {interrupted} interrupted headless task(s) failed after restart"
+            );
         }
         self.persist_pending();
     }
@@ -3153,6 +3158,61 @@ mod tests {
         assert!(!path.exists());
         let next = store.enqueue("new task".to_string(), None).unwrap();
         assert_eq!(next.id, "task-3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn task_store_recovery_keeps_canceled_records_canceled() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-task-recovery-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pending.json");
+        let records = vec![
+            TaskRecord {
+                id: "task-5".to_string(),
+                prompt: "canceled".to_string(),
+                cwd: None,
+                status: TaskStatus::Canceled,
+                session_id: None,
+                result: None,
+                error: Some("canceled while running".to_string()),
+                created_at: 1,
+            },
+            TaskRecord {
+                id: "task-7".to_string(),
+                prompt: "interrupted".to_string(),
+                cwd: None,
+                status: TaskStatus::Running,
+                session_id: None,
+                result: None,
+                error: None,
+                created_at: 2,
+            },
+        ];
+        std::fs::write(&path, serde_json::to_string(&records).unwrap()).unwrap();
+        let store = TaskStore::with_pending_path(Some(path.clone()));
+        assert_eq!(store.tasks["task-5"].status, TaskStatus::Canceled);
+        assert_eq!(store.tasks["task-7"].status, TaskStatus::Failed);
+        assert_eq!(
+            store.tasks["task-7"].error.as_deref(),
+            Some("server restarted before the task finished")
+        );
+        assert_eq!(
+            store
+                .tasks
+                .values()
+                .filter(|task| task.status == TaskStatus::Queued)
+                .count(),
+            0
+        );
+        assert_eq!(store.next_id, 7);
+        assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

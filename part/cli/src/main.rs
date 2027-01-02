@@ -13,6 +13,15 @@ fn main() {
             _ => {}
         }
     }
+    if let Ok(exe) = std::env::current_exe() {
+        match tipple_updater::recover_on_startup(&exe) {
+            Some(true) => eprintln!(
+                "tipple: the installed binary failed its startup check; restored the previous binary, run the command again"
+            ),
+            Some(false) => eprintln!("tipple: interrupted update cleaned up"),
+            None => {}
+        }
+    }
     tipple_cli::logging::install_panic_hook();
     let output = tipple_cli::run(std::env::args_os());
     let mut stdout = std::io::stdout().lock();

@@ -1751,7 +1751,7 @@ the pull requests linked to one another.
 | --- | --- |
 | `--repo <name|path>` | manifest repository name or repository directory (repeatable; defaults to every manifest repository, then `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
-| `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
+| `--json` | emit per-repository outcomes (`repo`, `branch`, `base`, `commit`, `run_exit`, `pr_url`, `error`) |
 | `--list` | list the repositories in the workspace manifest instead of running a prompt |
 | `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
 
@@ -1773,6 +1773,14 @@ by name. Before the prompt runs, each repository checks out its manifest
 branch (creating it from `workspace.base` when it does not exist yet), and the
 pull request targets that branch on top of `workspace.base`. A repository
 whose branch cannot be checked out is reported and skipped.
+
+After the run tipple multi prints one combined report table: repository,
+manifest branch, base branch, the short commit each repository ended on,
+the run state, the pull request URL, and any error. The same table is written
+to the state dir at multi/multi-report.md (usually
+~/.local/state/tippletree/multi/multi-report.md), and the printed output ends
+with a report: line naming that file; --json keeps the per-repository array
+with the same fields.
 
 ### Workspace manifest
 
@@ -2065,6 +2073,7 @@ recorded in `installed.json`.
 | `tipple plugins disable <name>` | Keep the files but stop contributing skills, hooks, and WASM tools |
 | `tipple plugins remove <name>` | Delete the plugin folder and its record |
 | `tipple plugins search [query] [--index <src>] [--json]` | Search the marketplace index over names, descriptions, authors, and tags |
+| `tipple plugins verify [--index <src>] [--public-key <hex>] [--json]` | Verify the marketplace index Ed25519 signatures (index-level or per-entry) against the configured or given public key |
 | `tipple plugins install <name> [--index <src>] [--force] [--json]` | Install a marketplace entry after verifying its archive sha256 and manifest |
 | `tipple plugins update [name] [--index <src>] [--json]` | Reinstall installed plugins whose index entry has a newer version |
 | `tipple plugins validate <dir> [--json]` | Check a plugin directory before publishing: manifest, skills directory, hook scripts, WASM modules |
@@ -2525,12 +2534,20 @@ extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
-binary fails verification the previous binary is restored. Because
+binary fails verification, or the apply process exits non-zero (a signal or a
+panic included), `tipple update` restores the backup it finds beside the
+binary and reports `previous binary restored`. Because
 `--apply-update` runs the installed binary itself, a replace the operating
 system refuses (Windows locks the running `.exe`) is retried by moving the
 running binary to `tipple.old` beside the target first, clearing any leftover
 `tipple.old` from an earlier update before the swap and after a healthy
 verification, and restoring the previous binary if the install fails.
+
+On the next start after an update that never finished, `tipple` looks for a
+`<binary>.backup` beside itself: a binary that answers `--version` drops the
+leftover backup (`interrupted update cleaned up`), and one that fails the
+check has the previous binary restored over it and asks you to rerun the
+command.
 
 `--check` (and the legacy `--check-only` alias) reports the current and latest
 versions plus the release asset without downloading anything. Already-latest,
@@ -2717,7 +2734,7 @@ List and run tree-sitter migration recipes that rewrite AST nodes instead of
 raw text. `tipple codemod run` prints a unified diff per changed file by
 default and only writes files when `--apply` is passed. Built-in recipes are
 `rename-identifier` (Rust, Python, TypeScript, Go), `rename-macro` (Rust
-macro invocations), and `rename-method` (method calls in all four languages).
+macro invocations), and `rename-method` (methods and their call sites in all four languages).
 Overlapping targets or unknown placeholders fail without writing anything.
 
 ```sh
