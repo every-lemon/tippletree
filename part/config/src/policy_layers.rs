@@ -63,7 +63,15 @@ pub struct EffectivePolicy {
 }
 
 pub fn parse_policy_document(text: &str) -> Result<PolicyDocument, String> {
-    toml::from_str::<PolicyDocument>(text).map_err(|err| err.to_string())
+    let document = toml::from_str::<PolicyDocument>(text).map_err(|err| err.to_string())?;
+    if let Some(preset) = document.policy.preset.as_deref() {
+        if crate::PolicyPreset::parse(preset).is_none() {
+            return Err(format!(
+                "unknown policy preset `{preset}`: expected strict, balanced, or yolo"
+            ));
+        }
+    }
+    Ok(document)
 }
 
 pub fn parse_policy_overlay(text: &str) -> Result<PolicyOverlay, String> {
@@ -454,6 +462,8 @@ mod tests {
         assert_eq!(document.policy.rules.len(), 1);
         assert_eq!(document.policy.rules[0].pattern, "**/.env");
         assert!(parse_policy_document("[policy]\npreset = ").is_err());
+        let err = parse_policy_document("[policy]\npreset = \"strcit\"\n").unwrap_err();
+        assert!(err.contains("unknown policy preset `strcit`"), "{err}");
     }
 
     #[test]
