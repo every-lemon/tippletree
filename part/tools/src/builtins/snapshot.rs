@@ -180,7 +180,8 @@ mod tests {
             std::env::temp_dir().join(format!("tipple-snapshot-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("state")).unwrap();
-        std::fs::write(root.join("notes.txt"), "hello\n").unwrap();
+        std::fs::create_dir_all(root.join("ws")).unwrap();
+        std::fs::write(root.join("ws").join("notes.txt"), "hello\n").unwrap();
         root
     }
 
@@ -194,7 +195,7 @@ mod tests {
     #[tokio::test]
     async fn missing_action_lists_and_reports_no_snapshots() {
         let root = temp_workspace("empty");
-        let ctx = ToolContext::new(&root);
+        let ctx = ToolContext::new(root.join("ws"));
         let output = tool_for(&root).execute(json!({}), &ctx).await.unwrap();
         assert!(!output.is_error);
         assert_eq!(output.content, "no snapshots");
@@ -204,7 +205,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_action_returns_an_error_output() {
         let root = temp_workspace("unknown");
-        let ctx = ToolContext::new(&root);
+        let ctx = ToolContext::new(root.join("ws"));
         let output = tool_for(&root)
             .execute(json!({"action": "explode"}), &ctx)
             .await
@@ -221,7 +222,7 @@ mod tests {
     #[tokio::test]
     async fn restore_and_delete_require_an_id() {
         let root = temp_workspace("needs-id");
-        let ctx = ToolContext::new(&root);
+        let ctx = ToolContext::new(root.join("ws"));
         for (action, expected) in [
             ("restore", "id is required for restore"),
             ("delete", "id is required for delete"),
@@ -243,7 +244,7 @@ mod tests {
     #[tokio::test]
     async fn create_list_and_delete_round_trip() {
         let root = temp_workspace("round-trip");
-        let ctx = ToolContext::new(&root);
+        let ctx = ToolContext::new(root.join("ws"));
         let tool = tool_for(&root);
         let created = tool
             .execute(json!({"action": "create", "label": "before edit"}), &ctx)
