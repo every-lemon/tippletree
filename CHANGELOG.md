@@ -14,6 +14,11 @@ same report as JSON.
 
 - `apply_patch` and `patch` reject a patch that touches the same file twice: two `---`/`+++` sections for one path now fail with `patch touches <path> more than once; split it into separate patches` instead of the second write silently discarding the first hunk.
 ### CLI and commands
+Hook stdout and stderr are now cleaned of terminal control sequences before
+they become a block reason, warning, or injected context, so a hook that
+prints ANSI colour codes, cursor moves, or OSC titles can no longer corrupt
+the TUI render or the CLI report.
+
 The shell allowlist section of `docs/policy.md` now names `&` and `&&` among
 the segment separators and says what the glob match compares against, and a
 `documented_allowlist_guarantees_hold` test pins every documented guarantee.
