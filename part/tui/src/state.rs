@@ -3657,6 +3657,10 @@ impl TuiState {
             }
             AppEvent::SessionSearchResults(results) => {
                 self.session_search_results = results;
+                if let Some(picker) = self.session_picker.as_mut() {
+                    let max = self.session_search_results.len().saturating_sub(1);
+                    picker.selected = picker.selected.min(max);
+                }
             }
             AppEvent::JumpToTurn(index) => {
                 self.jump_target = Some(index);
@@ -9686,6 +9690,43 @@ mod tests {
         assert_eq!(state.jump_target, Some(3));
         assert_eq!(state.scroll_from_bottom, 0);
         assert_eq!(state.focus, Focus::Transcript);
+    }
+
+    #[test]
+    fn refreshed_session_search_results_clamp_the_selection() {
+        let mut state = TuiState::new();
+        let entry = |id: &str| SessionSearchEntry {
+            session_id: id.to_string(),
+            title: None,
+            snippet: String::new(),
+            last_used: 0,
+            message_index: 0,
+        };
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        state.apply(key(KeyCode::Char('x')));
+        state.apply(Event::App(AppEvent::SessionSearchResults(vec![
+            entry("one"),
+            entry("two"),
+            entry("three"),
+        ])));
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.session_picker.as_ref().unwrap().selected, 2);
+        state.apply(Event::App(AppEvent::SessionSearchResults(vec![entry(
+            "only",
+        )])));
+        assert_eq!(state.session_picker.as_ref().unwrap().selected, 0);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ResumeSessionAt {
+                id: "only".to_string(),
+                message_index: 0,
+            }]
+        );
     }
 
     #[test]

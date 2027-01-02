@@ -121,6 +121,7 @@ pub struct ToolContext {
     pub cwd: PathBuf,
     pub sandbox: Option<Arc<Sandbox>>,
     pub offline: bool,
+    pub hook_allow: bool,
     read_hashes: Arc<Mutex<HashMap<PathBuf, u64>>>,
 }
 
@@ -130,6 +131,7 @@ impl ToolContext {
             cwd: cwd.into(),
             sandbox: None,
             offline: false,
+            hook_allow: false,
             read_hashes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -141,6 +143,11 @@ impl ToolContext {
 
     pub fn with_offline(mut self, offline: bool) -> Self {
         self.offline = offline;
+        self
+    }
+
+    pub fn with_hook_allow(mut self, allowed: bool) -> Self {
+        self.hook_allow = allowed;
         self
     }
 
