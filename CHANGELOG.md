@@ -132,6 +132,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple sessions compact <id> [--write] [--json]` rewrites a session file losslessly: messages superseded by the latest compaction snapshot are replaced by that snapshot, earlier compaction events and stale usage lines are dropped, and the session reloads with the same messages, usage, and cost.
 - Session files migrate on open: loading a session written before the schema `version` field (or at an older version) rewrites its header to the current version atomically, keeping every message and event line; if the file cannot be rewritten the session still loads.
 - Persistent shell `cwd` overrides fail cleanly: a `cwd` that does not exist now exits with status 2 and skips the command instead of warning and running it in the previous directory, and the session stays usable afterward.
 - Session file schema version: the session header line now records a `version` (current 2), and files written before the field existed load as version 1, exposed as `SessionState.schema_version`; documented in docs/configuration.md.

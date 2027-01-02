@@ -901,6 +901,15 @@ pub enum SessionsAction {
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
     },
+    #[command(about = "Rewrite a session file losslessly, dropping superseded records")]
+    Compact {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(long, help = "Rewrite the session file in place (dry run otherwise)")]
+        write: bool,
+        #[arg(long, help = "Print the compaction result as JSON")]
+        json: bool,
+    },
     #[command(about = "Import a session from JSON, OpenAI, or Anthropic messages")]
     Import {
         #[arg(help = "Path to an exported JSON or message file")]
@@ -6525,6 +6534,46 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     },
                 }
             }
+            SessionsAction::Compact { id, write, json } => match store.compact(&id, write) {
+                Ok(outcome) => {
+                    if json {
+                        let body = serde_json::json!({
+                            "id": outcome.id,
+                            "messages": outcome.messages,
+                            "lines_before": outcome.lines_before,
+                            "lines_after": outcome.lines_after,
+                            "bytes_before": outcome.bytes_before,
+                            "bytes_after": outcome.bytes_after,
+                            "written": outcome.written,
+                        });
+                        Output::ok(format!("{body}\n"))
+                    } else if outcome.written {
+                        Output::ok(format!(
+                            "compacted session {}: {} lines -> {} lines ({} -> {} bytes)\n",
+                            outcome.id,
+                            outcome.lines_before,
+                            outcome.lines_after,
+                            outcome.bytes_before,
+                            outcome.bytes_after
+                        ))
+                    } else if outcome.lines_after < outcome.lines_before {
+                        Output::ok(format!(
+                            "session {} can shrink from {} to {} lines ({} -> {} bytes); pass --write to rewrite it\n",
+                            outcome.id,
+                            outcome.lines_before,
+                            outcome.lines_after,
+                            outcome.bytes_before,
+                            outcome.bytes_after
+                        ))
+                    } else {
+                        Output::ok(format!(
+                            "session {} has no superseded records to drop\n",
+                            outcome.id
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
             SessionsAction::Import { file, format } => {
                 let lower = format.trim().to_ascii_lowercase();
                 let result = match lower.as_str() {

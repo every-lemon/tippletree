@@ -1566,6 +1566,24 @@ tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
 
 Delete sessions not updated in the given number of days; prints the pruned ids.
 
+### `tipple sessions compact <id>`
+
+Rewrite one session file losslessly: messages superseded by the latest
+compaction snapshot are replaced by that snapshot's messages, earlier
+compaction events are dropped, and only the last usage line is kept. All other
+records (metadata, custom events, titles) stay as they are, and the session
+still loads with the same messages, usage, and cost.
+
+| Flag | Meaning |
+| --- | --- |
+| `--write` | rewrite the session file in place (atomic replace); without it the command only reports the savings |
+| `--json` | print `id`, `messages`, `lines_before`, `lines_after`, `bytes_before`, `bytes_after`, and `written` |
+
+```sh
+tipple sessions compact 1a2cd91e9c3f34405
+tipple sessions compact 1a2cd91e9c3f34405 --write --json
+```
+
 ```sh
 tipple sessions
 tipple sessions --search "render cache" --since 7
@@ -1576,6 +1594,7 @@ tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions export 1a2cd91e9c3f34405 --format pdf -o session.pdf
 tipple sessions import dump.json
+tipple sessions compact 1a2cd91e9c3f34405 --write
 tipple sessions prune --older-than 30
 ```
 
