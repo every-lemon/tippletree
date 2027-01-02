@@ -25,6 +25,7 @@ pub mod http_commands;
 pub mod init_commands;
 pub mod init_wizard;
 pub mod local_commands;
+pub mod log_commands;
 pub mod logging;
 pub mod man;
 pub mod marketplace_author;
@@ -2676,6 +2677,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Tail the session log with a level filter and optional --follow")]
+    Logs(LogsArgs),
     #[command(about = "Write brand-styled diagram, report, changelog, and PDF artifacts")]
     Artifacts(artifact_commands::ArtifactsArgs),
     #[command(about = "Generate the reference docs and check them for drift")]
@@ -3405,6 +3408,35 @@ pub struct FailureLogArgs {
     pub top: usize,
     #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct LogsArgs {
+    #[arg(
+        short = 'n',
+        long,
+        default_value_t = 200,
+        help = "How many matching lines to print from the end of the log"
+    )]
+    pub lines: usize,
+    #[arg(
+        long,
+        value_name = "LEVEL",
+        help = "Minimum level to print: error, warn, info, or debug"
+    )]
+    pub level: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Log file to read instead of the configured one"
+    )]
+    pub file: Option<std::path::PathBuf>,
+    #[arg(
+        short = 'f',
+        long,
+        help = "Keep printing new lines as they are written"
+    )]
+    pub follow: bool,
 }
 
 #[derive(Args, Debug)]
@@ -10682,6 +10714,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Protect(_)) => "protect",
         Some(Command::Audit(_)) => "audit",
         Some(Command::Worklog(_)) => "worklog",
+        Some(Command::Logs(_)) => "logs",
         Some(Command::Local(_)) => "local",
         Some(Command::Search(_)) => "search",
         Some(Command::CodeSearch(_)) => "code-search",
@@ -10774,6 +10807,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Dashboard(args)) => with_runtime(dashboard_command(args)),
         Some(Command::Upgrades(args)) => with_runtime(upgrades_command(args)),
         Some(Command::Worklog(args)) => worklog_command(args),
+        Some(Command::Logs(args)) => log_commands::logs_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Knowledge(args)) => knowledge_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
