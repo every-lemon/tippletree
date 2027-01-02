@@ -338,7 +338,8 @@ shapes (`ghp_`, `sk-`, `AKIA`, `xoxb-`), `NAME=value` environment assignments,
 and absolute paths outside the workspace are replaced with `[REDACTED]` or
 `[path]`.
 
-`tipple crash-report` prints the last report, `--path` prints only its path,
+Only the newest 20 crash reports are kept; older files are removed when a new
+report is written. `tipple crash-report` prints the last report, `--path` prints only its path,
 `--list` lists recent reports newest first (`--limit N`, default 5), and
 `--json` emits the report with its path and size. `tipple doctor` shows the
 log directory and the last crash file if present.
@@ -2000,9 +2001,11 @@ tipple skills remove deploy
 
 ## `tipple mock`
 
-Serve canned HTTP responses from a route table for tests and offline runs. The
-table lives in `.tippletree/mock-routes.toml` unless a path is passed; see
-[http-client.md](http-client.md) for the fields.
+Serve canned HTTP responses from a route table for tests and offline runs. It is
+the same mock server as `tipple http mock`, with defaults for the project table:
+the file lives in `.tippletree/mock-routes.toml` unless a path is passed, and
+both `[[route]]` and `[[routes]]` table names are accepted. See
+[http-client.md](http-client.md) for the fields and matching rules.
 
 | Command | What it does |
 | --- | --- |

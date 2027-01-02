@@ -500,6 +500,12 @@ impl SavedRequestLoader {
     }
 
     pub fn project_dir(&self) -> PathBuf {
+        for ancestor in self.cwd.ancestors() {
+            let candidate = ancestor.join(".tippletree").join("http-requests");
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
         self.cwd.join(".tippletree").join("http-requests")
     }
 
@@ -1133,6 +1139,24 @@ mod tests {
         let overrides = BTreeMap::from([("id".to_string(), "9".to_string())]);
         let spec = resolve_saved_request(&report, "get_user", &overrides).unwrap();
         assert_eq!(spec.url, "https://api.example.test/users/9");
+    }
+
+    #[test]
+    fn loader_finds_project_requests_from_a_subdirectory() {
+        let home = temp_dir("nested-home");
+        let cwd = temp_dir("nested-cwd");
+        let project_dir = cwd.join(".tippletree").join("http-requests");
+        fs::create_dir_all(&project_dir).unwrap();
+        fs::write(
+            project_dir.join("api.toml"),
+            "[health]\nurl = \"https://api.example.test/health\"\n",
+        )
+        .unwrap();
+        let nested = cwd.join("src").join("deep");
+        fs::create_dir_all(&nested).unwrap();
+        let report = SavedRequestLoader::new(&home, &nested).load();
+        assert!(report.warnings.is_empty());
+        assert_eq!(report.names(), vec!["health"]);
     }
 
     #[test]

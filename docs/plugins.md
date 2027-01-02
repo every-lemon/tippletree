@@ -190,7 +190,13 @@ tipple plugins verify --json
 when the index signature is valid. When no index signature is present, every
 entry must carry a valid signature. A malformed key, bad signature, or
 missing signature (when a key is configured) exits 1 with the reason. The
-`--json` output is `{"verified": true, "entries": <n>}`.
+`--json` output is `{"verified": true, "entries": <n>}`. Installing or
+updating plugins against a signed index requires the same key configuration.
+
+When `[marketplace] public_key` is configured, `tipple plugins install` and
+`tipple plugins update` verify the index before installing or updating
+anything. A bad or missing signature fails the command and leaves the
+existing installed plugin untouched.
 
 The index is a JSON document listing entries with a name, version, kind
 (`plugin`, `skill`, or `theme`), description, author, source URL, sha256, and
