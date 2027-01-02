@@ -1632,6 +1632,10 @@ List, show, attach to, wait for, or kill background jobs
 
 List background jobs
 
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the jobs as JSON |  |
+
 ### `tipple jobs show`
 
 Show one job's details and output tail

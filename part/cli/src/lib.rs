@@ -3352,7 +3352,10 @@ pub struct JobsArgs {
 #[derive(Subcommand, Debug)]
 pub enum JobsAction {
     #[command(about = "List background jobs")]
-    List,
+    List {
+        #[arg(long, help = "Emit the jobs as JSON")]
+        json: bool,
+    },
     #[command(about = "Show one job's details and output tail")]
     Show {
         #[arg(help = "Job id")]
@@ -4167,9 +4170,17 @@ fn jobs_wait(registry: &tipple_jobs::JobRegistry, id: &str, timeout: u64, json: 
 
 fn jobs_command(args: JobsArgs) -> Output {
     let registry = tipple_jobs::JobRegistry::from_env();
-    match args.action.unwrap_or(JobsAction::List) {
-        JobsAction::List => match registry.list() {
-            Ok(records) => Output::ok(format_jobs_list(&records)),
+    match args.action.unwrap_or(JobsAction::List { json: false }) {
+        JobsAction::List { json } => match registry.list() {
+            Ok(records) => {
+                if json {
+                    let payload: Vec<serde_json::Value> =
+                        records.iter().map(job_record_json).collect();
+                    Output::ok(format!("{}\n", serde_json::Value::Array(payload)))
+                } else {
+                    Output::ok(format_jobs_list(&records))
+                }
+            }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
         JobsAction::Show { id, tail } => match registry.get(&id) {
