@@ -758,11 +758,10 @@ mod tests {
 
     #[test]
     fn documented_allowlist_guarantees_hold() {
-        let list = allowlist(&["cargo test", "cargo build", "cargo *", "cat logs"]);
+        let list = allowlist(&["cargo test", "cargo build", "cat logs"]);
         let allowed = [
             "cargo test --workspace",
             "cargo build --release",
-            "cargo fmt",
             "RUST_LOG=debug cargo test",
             "cargo test 2>&1",
             "cat logs extra",
@@ -801,6 +800,8 @@ mod tests {
                 "{command}"
             );
         }
+        let globbed = allowlist(&["cargo *"]);
+        assert_eq!(decision(&globbed, "cargo fmt"), Some(PolicyDecision::Allow));
     }
 
     #[test]
