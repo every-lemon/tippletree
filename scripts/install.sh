@@ -129,6 +129,14 @@ if [ -z "$VERSION" ]; then
     | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
     | head -n 1)"
   if [ -z "$VERSION" ]; then
+    VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+      | head -n 1)"
+    if [ -n "$VERSION" ]; then
+      echo "No stable release published yet; installing ${VERSION}, the newest prerelease." >&2
+    fi
+  fi
+  if [ -z "$VERSION" ]; then
     echo "install.sh: could not determine the latest release" >&2
     exit 1
   fi

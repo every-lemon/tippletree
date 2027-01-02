@@ -17,18 +17,33 @@ cat > "$shim/curl" <<'SHIM'
 #!/bin/sh
 out=""
 url=""
+fail_on_http=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
+    -f*) fail_on_http=1; shift ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
 done
 name="${url##*/}"
 if [ "$name" = "latest" ]; then
+  if [ -n "${NO_STABLE:-}" ] && [ -n "$fail_on_http" ]; then
+    exit 22
+  fi
   echo '{"tag_name":"v0.0.1"}'
   exit 0
 fi
+case "$name" in
+  releases\?*)
+    if [ -n "${NO_STABLE:-}" ]; then
+      echo '[{"tag_name":"v0.0.1-beta.1","prerelease":true,"draft":false}]'
+    else
+      echo '[{"tag_name":"v0.0.1","prerelease":false,"draft":false}]'
+    fi
+    exit 0
+    ;;
+esac
 cp "${FIXTURE_DIR}/${name}" "${out}"
 SHIM
 chmod +x "$shim/curl"
@@ -158,5 +173,19 @@ if out="$(run_install "$mismatch_prefix" 2>&1)"; then
 fi
 case "$out" in *"checksum verification failed"*) ;; *) fail "unexpected checksum error: $out" ;; esac
 [ ! -e "$mismatch_prefix/tipple" ] || fail "prefix touched on checksum mismatch"
+
+tar -czf "$fixtures/$archive_name" -C "$stage" tipple LICENSE README.md CHANGELOG.md man
+write_checksum
+
+beta_prefix="$tmp/beta-prefix"
+if ! out="$(NO_STABLE=1 PATH="$shim:$PATH" FIXTURE_DIR="$fixtures" TIPPLETREE_ARCHIVE="$archive_name" \
+  MANDIR="$tmp/beta-man" sh "$installer" --prefix "$beta_prefix" 2>&1)"; then
+  fail "install without a stable release failed: $out"
+fi
+case "$out" in
+  *"newest prerelease"*"Downloading ${archive_name} (v0.0.1-beta.1)"*) ;;
+  *) fail "prerelease fallback did not pick the beta tag: $out" ;;
+esac
+[ -x "$beta_prefix/tipple" ] || fail "prerelease tipple binary not installed"
 
 echo "install.sh fixtures passed"

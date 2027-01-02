@@ -1,7 +1,7 @@
-# TippleTree examples
+# Tipple examples
 
 Ready-made templates you can copy into a repository or your global config
-directory. Paths match where TippleTree reads each file, so a folder can be
+directory. Paths match where Tipple reads each file, so a folder can be
 copied as-is.
 
 | Example | Copy to | What it shows |
@@ -23,6 +23,7 @@ copied as-is.
 | [config.toml](config.toml) | `~/.config/tippletree/config.toml` | Every `config.toml` section and key, commented with defaults |
 | [snippets/shell-hook.bash](snippets/shell-hook.bash) | shell profile | Record failed terminal commands for `tipple fix-last` |
 | [snippets/pre-tool-use-deny-env.sh](snippets/pre-tool-use-deny-env.sh) | `~/.config/tippletree/hooks/` | A `pre_tool_use` hook that blocks writes to `.env` files |
+| [snippets/permission-decision-guard.sh](snippets/permission-decision-guard.sh) | `~/.config/tippletree/hooks/` | A `permission_decision` hook that auto-allows read-only shell commands and denies destructive ones |
 | [snippets/aurora.theme.toml](snippets/aurora.theme.toml) | `.tippletree/themes/aurora.toml` | A custom TUI theme |
 
 Start from the scaffold instead:

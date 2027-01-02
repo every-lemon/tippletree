@@ -29,6 +29,16 @@ pub fn read_file_no_follow(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(buffer)
 }
 
+pub fn read_to_string_no_follow(path: &Path) -> std::io::Result<String> {
+    let bytes = read_file_no_follow(path)?;
+    String::from_utf8(bytes).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +58,16 @@ mod tests {
             let err = write_file_no_follow(&link, b"replaced").unwrap_err();
             assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
             assert_eq!(fs::read_to_string(&outside).unwrap(), "original");
+        }
+        let text = dir.join("text.txt");
+        fs::write(&text, "hello").unwrap();
+        assert_eq!(read_to_string_no_follow(&text).unwrap(), "hello");
+        #[cfg(unix)]
+        {
+            let link = dir.join("text-link.txt");
+            std::os::unix::fs::symlink(&text, &link).unwrap();
+            let err = read_to_string_no_follow(&link).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
         }
         let fresh = dir.join("fresh.txt");
         write_file_no_follow(&fresh, b"hello").unwrap();

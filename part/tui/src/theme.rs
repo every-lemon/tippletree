@@ -200,7 +200,7 @@ pub const THEMES: [Theme; 7] = [
     },
 ];
 
-pub const STARTER_TEMPLATE: &str = r##"# TippleTree custom theme template.
+pub const STARTER_TEMPLATE: &str = r##"# Tipple custom theme template.
 # Copy this file to <name>.toml in the same folder (or in .tippletree/themes/)
 # to add a theme named after the file. All tokens accept #rrggbb hex colours.
 accent = "#8cc8ff"
@@ -608,7 +608,7 @@ pub fn save_theme_file(dir: &Path, name: &str, theme: &Theme) -> Result<PathBuf,
     fs::create_dir_all(dir).map_err(|err| format!("could not create {}: {err}", dir.display()))?;
     let path = dir.join(format!("{name}.toml"));
     let body = format!(
-        "# TippleTree custom theme `{name}`, written by the theme editor.\n{}",
+        "# Tipple custom theme `{name}`, written by the theme editor.\n{}",
         theme_to_toml(theme)
     );
     fs::write(&path, body).map_err(|err| format!("could not write {}: {err}", path.display()))?;

@@ -634,8 +634,8 @@ impl Tool for CsvTool {
                 "csv exceeds {MAX_FILE_BYTES} bytes"
             )));
         }
-        let content =
-            std::fs::read_to_string(&full_path).map_err(|err| ToolError::Io(err.to_string()))?;
+        let content = tipple_sandbox::read_to_string_no_follow(&full_path)
+            .map_err(|err| ToolError::Io(err.to_string()))?;
         let dataset =
             load_dataset(&content, delimiter, has_header).map_err(ToolError::InvalidArgs)?;
         let selected = parse_columns(&input);
