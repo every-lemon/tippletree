@@ -426,9 +426,7 @@ impl Sandbox {
     }
 
     pub fn scrubbed_env(&self) -> Vec<(String, String)> {
-        std::env::vars()
-            .filter(|(key, _)| Self::env_allowed(key))
-            .collect()
+        scrubbed_env()
     }
 
     pub fn env_var_names() -> Vec<String> {
@@ -582,6 +580,12 @@ impl Sandbox {
             ))
         }
     }
+}
+
+pub fn scrubbed_env() -> Vec<(String, String)> {
+    std::env::vars()
+        .filter(|(key, _)| Sandbox::env_allowed(key))
+        .collect()
 }
 
 #[cfg(unix)]
