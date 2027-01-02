@@ -805,12 +805,6 @@ pub fn validate_config(
             "container working directory must not be empty",
         ));
     }
-    if config.release.version_file.trim().is_empty() {
-        issues.push(ConfigIssue::error(
-            "release.version_file",
-            "release version file must not be empty",
-        ));
-    }
     if config.release.changelog_file.trim().is_empty() {
         issues.push(ConfigIssue::error(
             "release.changelog_file",
@@ -2502,11 +2496,13 @@ mod tests {
         let mut config = Config::default();
         config.release.version_file = "  ".to_string();
         let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let reported: Vec<_> = issues
+            .iter()
+            .filter(|issue| issue.key == "release.version_file")
+            .collect();
+        assert_eq!(reported.len(), 1, "{issues:?}");
         assert!(
-            issues
-                .iter()
-                .any(|issue| issue.key == "release.version_file"
-                    && issue.message.contains("must not be empty")),
+            reported[0].message.contains("must not be empty"),
             "{issues:?}"
         );
     }
