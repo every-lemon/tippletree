@@ -65,7 +65,7 @@ jobs:
         continue-on-error: true
         run: |
           cargo build --release -p tipple-cli --bin tipple
-          python3 scripts/perf-budget.py --binary target/release/tipple
+          python3 scripts/perf-budget.py --binary target/release/tipple --gate
 
   cross:
     name: check ${{ matrix.target }}
