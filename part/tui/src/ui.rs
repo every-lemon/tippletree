@@ -5,7 +5,7 @@ use crate::canvas::{
 
 use crate::state::{
     CachedMessage, Focus, Hit, HitKind, Message, MessageCacheKey, OnboardingStep, PaneRects, Part,
-    Role, SearchFocus, SideTab, ToolCall, ToolStatus, TuiState, COMMANDS,
+    Role, SearchFocus, SideTab, ToolCall, ToolStatus, TuiState, COMMANDS, UPDATE_CHANNELS,
 };
 use crate::theme::Theme;
 
@@ -3266,7 +3266,7 @@ fn draw_onboarding_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(64);
-    let height = 16.min(area.height);
+    let height = 20.min(area.height);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
@@ -3354,6 +3354,36 @@ fn draw_onboarding_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 style,
             )));
         }
+    }
+    lines.push(Line::from(Span::styled(
+        "  4. Choose update channel",
+        step_style(onboarding.step == OnboardingStep::Channel),
+    )));
+    if onboarding.step == OnboardingStep::Channel {
+        for (index, name) in UPDATE_CHANNELS.iter().enumerate() {
+            let selected = index == onboarding.channel_index;
+            let marker = if selected { "▸ " } else { "  " };
+            let style = if selected {
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            lines.push(Line::from(Span::styled(
+                format!("      {marker}{name}"),
+                style,
+            )));
+        }
+    } else {
+        let channel = UPDATE_CHANNELS
+            .get(onboarding.channel_index)
+            .copied()
+            .unwrap_or("stable");
+        lines.push(Line::from(Span::styled(
+            format!("      {channel}"),
+            Style::default().fg(theme.foreground),
+        )));
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(

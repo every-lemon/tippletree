@@ -148,6 +148,7 @@ impl Backend {
                             model,
                         },
                         Effect::SaveTheme { theme } => CoreCommand::SaveTheme { theme },
+                        Effect::SaveChannel { channel } => CoreCommand::SaveChannel { channel },
                         Effect::RefreshUsage => continue,
                         Effect::RefreshJobs => continue,
                         Effect::RefreshMap => continue,

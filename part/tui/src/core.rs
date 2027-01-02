@@ -119,6 +119,9 @@ pub enum CoreCommand {
     SaveTheme {
         theme: String,
     },
+    SaveChannel {
+        channel: String,
+    },
     ChangeWorkspace(String),
     RefreshPermissions,
     TogglePermission(PermissionEntry),
@@ -2080,6 +2083,11 @@ impl Worker {
         let _ = tipple_config::save(&self.config);
     }
 
+    fn save_channel(&mut self, channel: String) {
+        self.config.general.update_channel = channel;
+        let _ = tipple_config::save(&self.config);
+    }
+
     fn delete_session(&mut self, id: &str) {
         match self.store.delete(id) {
             Ok(()) => {
@@ -2457,6 +2465,7 @@ async fn run_worker(
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
                         | Some(CoreCommand::SaveTheme { .. })
+                        | Some(CoreCommand::SaveChannel { .. })
                         | Some(CoreCommand::ChangeWorkspace(_)) => {}
                     }
                 }
@@ -2565,6 +2574,7 @@ async fn run_worker(
                     model,
                 }) => worker.save_provider(provider, api_key, model),
                 Some(CoreCommand::SaveTheme { theme }) => worker.save_theme(theme),
+                Some(CoreCommand::SaveChannel { channel }) => worker.save_channel(channel),
                 Some(CoreCommand::ChangeWorkspace(path)) => worker.change_workspace(path),
                 Some(CoreCommand::ReloadConfig(config)) => worker.reload_config(config),
                 Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),

@@ -52,8 +52,9 @@ tipple run --demo "show me"       # offline demo, no API key needed (TIPPLETREE_
 ```
 
 On first launch with no provider key, the TUI opens an onboarding wizard:
-pick a provider, paste the API key (masked), choose a default model, and it
-writes `config.toml` for you.
+pick a provider, paste the API key (masked), choose a default model and an
+update channel (`stable`, `beta`, or `nightly`), and it writes `config.toml`
+for you.
 
 ## Commands
 
