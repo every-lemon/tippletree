@@ -870,6 +870,15 @@ impl SessionTab {
                 self.streaming = true;
                 self.review = Some(ReviewPrompt::new(request_id, change));
             }
+            AppEvent::SecondOpinionRequested { request_id, report } => {
+                self.streaming = true;
+                self.second_opinion = Some(SecondOpinionPrompt {
+                    request_id,
+                    report,
+                    editing: false,
+                    reason: String::new(),
+                });
+            }
             _ => {}
         }
     }
@@ -9189,6 +9198,30 @@ mod tests {
             }]
         );
         assert_eq!(state.sessions[0].folder.as_deref(), Some("release"));
+    }
+
+    #[test]
+    fn background_tab_keeps_its_second_opinion_prompt() {
+        let mut state = TuiState::new();
+        state.open_new_tab();
+        let background_id = state.session_tabs[1].id;
+        state.switch_tab(0);
+        state.apply_tab_event(
+            background_id,
+            AppEvent::SecondOpinionRequested {
+                request_id: 4,
+                report: tipple_loop::SecondOpinionReport {
+                    provider: "mock".to_string(),
+                    model: "reviewer-1".to_string(),
+                    summary: "Found an issue".to_string(),
+                    findings: Vec::new(),
+                    blocking: true,
+                    warnings: Vec::new(),
+                },
+            },
+        );
+        state.switch_tab(1);
+        assert!(state.second_opinion.is_some());
     }
 
     #[test]
