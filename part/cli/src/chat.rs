@@ -21,19 +21,19 @@ pub const CHAT_HELP: &str = "\
 Commands:
   /model <name>   switch model
   /agent <name>   switch agent (general, plan, explore, testgen, or custom)
-  /compact        compact conversation history
-  /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts
+  /compact [preview] compact conversation history, or preview the summary without applying it
+  /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts/resolve
   /pr [title]     commit, push, and open a pull request for workspace changes
   /pr narrative [--issue ref] [--base ref] generate a PR narrative from the diff
-  /pr review <n> [--apply] read review comments, apply suggested fixes, reply, and re-request review
+  /pr review <n> [--apply] [--dry-run] [--max-comments N] read review comments, apply suggested fixes, reply, and re-request review
   /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
   /issue <n> | /issue list [query] | /issue create <title> load, list, or create tracker issues
-  /commit [message] scan staged changes for secrets, then commit
-  /commit-style   learn the repo's commit message style and suggest a subject
-  /signing [status|setup ssh|setup gpg <key>] commit signing configuration
+  /commit [message] [--all] [--allow-secrets] scan staged changes for secrets, then commit
+  /commit-style [write] learn the repo's commit message style and suggest a subject, or write the convention when given `write`
+  /signing [status|setup ssh [key]|setup gpg <key>] commit signing configuration
   /protect [branch]  check GitHub branch protection for a branch
   /audit [--fix] [command] audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)
-  /snippet <name> expand a saved prompt snippet
+  /snippet [name] expand a saved prompt snippet; with no name, list snippets
   /snippets       list prompt snippets
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
@@ -1526,6 +1526,21 @@ mod tests {
             parse_chat_input("/compare abc"),
             ChatCommand::Compare(String::new(), String::new())
         );
+    }
+
+    #[test]
+    fn chat_help_lists_supported_flags_and_subcommands() {
+        for needle in [
+            "/compact [preview]",
+            "conflicts/resolve",
+            "/pr review <n> [--apply] [--dry-run] [--max-comments N]",
+            "/commit [message] [--all] [--allow-secrets]",
+            "/commit-style [write]",
+            "/signing [status|setup ssh [key]|setup gpg <key>]",
+            "/snippet [name]",
+        ] {
+            assert!(CHAT_HELP.contains(needle), "missing from /help: {needle}");
+        }
     }
 
     #[test]
