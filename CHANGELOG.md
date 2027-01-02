@@ -15,6 +15,7 @@ newlines intact: the value is now escaped on save and unescaped on load, so
 saving the settings no longer strips the quoting from a command such as
 `notify-send "Build done"` or splits it across extra lines.
 
+- `tipple session unbookmark` now fails when the message has no bookmark (`invalid bookmark: message 0 has no bookmark in session ...`) instead of appending a removal for a bookmark that never existed.
 - A safeguard block surfaced as a stream error from `tipple run` again exits with
   status 1: the CLI still looked for the pre-rename `TippleTree Safeguard`
   prefix while the safeguard crate now emits `Tipple Safeguard`.
