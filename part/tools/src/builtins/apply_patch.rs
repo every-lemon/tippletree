@@ -539,7 +539,10 @@ mod tests {
     #[test]
     fn rejects_a_patch_that_touches_the_same_file_twice() {
         let patch = "--- a/f.txt\n+++ b/f.txt\n@@ -1,1 +1,1 @@\n-a\n+A\n--- a/f.txt\n+++ b/f.txt\n@@ -2,1 +2,1 @@\n-b\n+B\n";
-        let error = parse_patch(patch).unwrap_err();
+        let error = match parse_patch(patch) {
+            Ok(_) => panic!("expected the duplicate path to be rejected"),
+            Err(error) => error,
+        };
         assert!(error.contains("f.txt"), "{error}");
         assert!(error.contains("more than once"), "{error}");
     }
