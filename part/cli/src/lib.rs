@@ -6036,12 +6036,33 @@ async fn update_command(args: UpdateArgs) -> Output {
                     stderr: String::new(),
                     code: 0,
                 },
-                Ok(status) => Output {
-                    stdout: String::new(),
-                    stderr: format!("tipple update: updater exited with {:?}\n", status.code()),
-                    code: 1,
-                },
-                Err(err) => Output::error(format!("tipple update: {err}")),
+                Ok(status) => {
+                    let restored =
+                        tipple_updater::restore_installed_backup(&tipple_updater::RealFs, &request);
+                    Output {
+                        stdout: String::new(),
+                        stderr: format!(
+                            "tipple update: updater exited with {:?}{}\n",
+                            status.code(),
+                            if restored {
+                                " (previous binary restored)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        code: 1,
+                    }
+                }
+                Err(err) => {
+                    let restored =
+                        tipple_updater::restore_installed_backup(&tipple_updater::RealFs, &request);
+                    let mut output = Output::error(format!("tipple update: {err}"));
+                    if restored {
+                        output.stderr =
+                            format!("{}tipple update: previous binary restored\n", output.stderr);
+                    }
+                    output
+                }
             }
         }
     }
@@ -8135,6 +8156,7 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         jobs: tipple_jobs::JobRegistry::from_env(),
         live: Default::default(),
         on_config_reload: Some(on_config_reload),
+        task_store: Some(tipple_config::paths().state_dir.join("headless-tasks.json")),
     };
     if args.web {
         let token = args
@@ -9245,6 +9267,21 @@ fn config_command(args: ConfigArgs) -> Output {
                 Ok(changed) => changed,
                 Err(err) => return Output::error(format!("tipple config: {err}")),
             };
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let project_policy = if key.trim() == "policy.preset" {
+                config_commands::project_policy_preset_path(&cwd)
+            } else {
+                None
+            };
+            if let Some(path) = project_policy {
+                let preset = updated.policy.preset.label();
+                return match config_commands::set_project_policy_preset(&path, preset) {
+                    Ok(()) => {
+                        Output::ok(format!("{changed} (project policy {})\n", path.display()))
+                    }
+                    Err(err) => Output::error(format!("tipple config: {err}")),
+                };
+            }
             match tipple_config::save_to(&updated, &paths.config_file) {
                 Ok(()) => Output::ok(format!("{changed}\n")),
                 Err(err) => Output::error(format!("tipple config: {err}")),
@@ -9269,6 +9306,19 @@ fn remote_workspace(config: &tipple_config::Config, cwd: &Path) -> PathBuf {
             }
         })
         .unwrap_or_else(|| cwd.to_path_buf())
+}
+
+fn remote_error_output(prefix: &str, err: impl std::fmt::Display, json: bool) -> Output {
+    let message = format!("{prefix}: {err}");
+    if json {
+        Output {
+            stdout: format!("{}\n", serde_json::json!({"error": message})),
+            stderr: String::new(),
+            code: 1,
+        }
+    } else {
+        Output::error(message)
+    }
 }
 
 async fn remote_command(args: RemoteArgs) -> Output {
@@ -9367,7 +9417,7 @@ async fn remote_command(args: RemoteArgs) -> Output {
                         }
                     }
                 }
-                Err(err) => Output::error(format!("tipple remote run: {err}")),
+                Err(err) => remote_error_output("tipple remote run", err, json),
             }
         }
         Some(RemoteAction::Sync { cwd, json }) => {
@@ -9388,7 +9438,7 @@ async fn remote_command(args: RemoteArgs) -> Output {
                         Output::ok(format!("{report}\n"))
                     }
                 }
-                Err(err) => Output::error(format!("tipple remote sync: {err}")),
+                Err(err) => remote_error_output("tipple remote sync", err, json),
             }
         }
         Some(RemoteAction::Copy {
@@ -9461,7 +9511,7 @@ async fn remote_command(args: RemoteArgs) -> Output {
                         }
                     }
                 }
-                Err(err) => Output::error(format!("tipple remote copy: {err}")),
+                Err(err) => remote_error_output("tipple remote copy", err, json),
             }
         }
     }

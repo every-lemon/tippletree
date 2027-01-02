@@ -72,6 +72,50 @@ fn audit_log_prints_entries_and_filters_by_tool() {
 }
 
 #[test]
+fn config_set_policy_preset_updates_project_policy_layer() {
+    let root = temp_root("policy-project");
+    let policy_dir = root.join("work").join(".tippletree");
+    fs::create_dir_all(&policy_dir).unwrap();
+    let policy_file = policy_dir.join("policy.toml");
+    fs::write(
+        &policy_file,
+        "[policy]\npreset = \"strict\"\n\n[[policy.rules]]\nname = \"no-secrets\"\naction = \"read\"\npattern = \"**/.env\"\ndecision = \"deny\"\n",
+    )
+    .unwrap();
+
+    let set = run_tipple(&root, &["config", "set", "policy.preset", "balanced"]);
+    assert!(
+        set.status.success(),
+        "{}",
+        String::from_utf8_lossy(&set.stderr)
+    );
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&set.stdout),
+        String::from_utf8_lossy(&set.stderr)
+    );
+    assert!(output.contains("policy.preset = balanced"), "set: {output}");
+    assert!(output.contains("project policy"), "set: {output}");
+
+    let written = fs::read_to_string(&policy_file).unwrap();
+    let document: toml::Value = toml::from_str(&written).unwrap();
+    assert_eq!(document["policy"]["preset"].as_str(), Some("balanced"));
+    assert_eq!(
+        document["policy"]["rules"][0]["name"].as_str(),
+        Some("no-secrets")
+    );
+    let user_config = root.join("config").join("tippletree").join("config.toml");
+    let user_text = fs::read_to_string(&user_config).unwrap_or_default();
+    assert!(!user_text.contains("preset"), "{user_text}");
+
+    let layers = run_tipple(&root, &["policy", "layers"]);
+    assert!(layers.status.success());
+    let layers_text = String::from_utf8_lossy(&layers.stdout);
+    assert!(layers_text.contains("preset: balanced"), "{layers_text}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn policy_preset_can_be_set_and_validated() {
     let root = temp_root("policy");
     let set = run_tipple(&root, &["config", "set", "policy.preset", "yolo"]);

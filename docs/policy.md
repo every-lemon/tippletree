@@ -167,6 +167,10 @@ shell_allowlist = [
 - Plain entries are token prefixes: `cargo test` allows `cargo test --workspace`
   but not `cargo testify`. Entries with glob characters (`*`, `?`, `[`) match
   the whole normalized command string.
+- An entry is a token prefix, not a path scope: `cat logs` allows `cat logs
+  extra` but not `cat logs/secrets/key`, and any argument with a `..` path
+  component always asks, so `cat logs/../../etc/passwd` never matches a
+  `cat logs` entry.
 - Leading environment assignments are ignored for matching, so
   `RUST_LOG=debug cargo test` matches `cargo test`.
 - Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
@@ -238,6 +242,13 @@ same order: the strongest layer that sets them wins, and your own `config.toml`
 wins over both when you actually set the value there (a non-default preset, an
 enabled allowlist mode, or a non-empty `shell_allowlist`). A `[policy]` table
 that leaves them at their defaults never overrides the org or project layer.
+The list-valued `shell_allowlist` follows the same rule: a stronger layer
+replaces the weaker list as a whole rather than appending to it, and a layer
+that omits the setting leaves the weaker value in place.
+
+When a project `.tippletree/policy.toml` sets `preset`, `tipple config set
+policy.preset <value>` updates that project document instead of the user
+config, since a default-valued user preset cannot override the project layer.
 Within the merged set the evaluation order is unchanged: `deny` over `ask` over
 `allow`.
 
@@ -267,6 +278,12 @@ tipple policy diff
 
 Both take `--cwd <dir>` (to pick a different project root for
 `.tippletree/policy.toml`) and `--json`. Neither writes anything. A malformed
-org or project document is reported as an error instead of being silently
-skipped, and `tipple policy check <action> <target>` evaluates against the same
-merged rule set, as does the sandbox that gates every tool call.
+org or project document is reported as an error by these two commands instead
+of being silently skipped, and `tipple policy check <action> <target>`
+evaluates against the same merged rule set, as does the sandbox that gates
+every tool call.
+
+At runtime a layer that does not parse never blocks the session: the sandbox
+skips it and prints `warning: ignoring org policy <path>: <error>` (or
+`ignoring project policy`) on stderr, so the rest of the merged policy still
+applies while the broken file is visible.

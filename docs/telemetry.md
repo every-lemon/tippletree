@@ -47,7 +47,7 @@ problem, already redacted:
 | `config.toml` | effective config with every secret replaced by `<redacted>` |
 | `environment.json` | version, OS, architecture, portable flag, config/state paths |
 | `telemetry.txt` | local telemetry summary |
-| `log.txt` | tail (200 lines) of the newest log file under `logs/` |
+| `log.txt` | tail (200 lines) of the newest log file under `logs/`, with configured secrets, sensitive environment values, and `Bearer` tokens replaced by `[REDACTED]` |
 
 Session transcripts, shell history, credentials, and shell environment dumps
 are never included. Share the archive only deliberately; review `doctor.txt`

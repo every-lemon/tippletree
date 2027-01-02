@@ -54,6 +54,7 @@ pub struct ServeOptions {
     pub jobs: tipple_jobs::JobRegistry,
     pub live: LiveOptions,
     pub on_config_reload: Option<ConfigReloadHandler>,
+    pub task_store: Option<std::path::PathBuf>,
 }
 
 impl ServeOptions {
@@ -75,6 +76,7 @@ impl ServeOptions {
             jobs: tipple_jobs::JobRegistry::from_env(),
             live: LiveOptions::default(),
             on_config_reload: None,
+            task_store: None,
         }
     }
 }
@@ -439,8 +441,9 @@ impl tipple_safeguard::Confirmer for GateConfirmer {
         let decision = self
             .gate
             .request(
-                "safeguard",
+                tool.unwrap_or("safeguard"),
                 &json!({
+                    "safeguard": true,
                     "rule": finding.rule,
                     "category": finding.category.label(),
                     "reason": finding.reason,
@@ -686,6 +689,15 @@ impl RpcError {
             code,
             message: message.into(),
         }
+    }
+}
+
+fn session_load_error(err: tipple_session::SessionError, id: &str) -> RpcError {
+    match err {
+        tipple_session::SessionError::NotFound(_) => {
+            RpcError::new(-32004, format!("session not found: {id}"))
+        }
+        other => RpcError::new(-32004, other.to_string()),
     }
 }
 
@@ -1171,12 +1183,12 @@ impl Server {
             .options
             .session_store
             .load(a)
-            .map_err(|err| RpcError::new(-32004, format!("session not found: {err}")))?;
+            .map_err(|err| session_load_error(err, a))?;
         let state_b = self
             .options
             .session_store
             .load(b)
-            .map_err(|err| RpcError::new(-32004, format!("session not found: {err}")))?;
+            .map_err(|err| session_load_error(err, b))?;
         let side = |state: &tipple_session::SessionState| {
             json!({
                 "id": state.id,
@@ -2882,6 +2894,7 @@ mod tests {
             jobs: tipple_jobs::JobRegistry::new(dir.join("jobs")),
             live: Default::default(),
             on_config_reload: None,
+            task_store: None,
         }
     }
 
@@ -3284,6 +3297,25 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("fork reply"));
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn session_compare_missing_session_reports_not_found_once() {
+        let dir = temp_dir("compare-missing");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.request(1, "initialize", json!({})).await;
+        let missing = client
+            .request(2, "session/compare", json!({"a": "nope-a", "b": "nope-b"}))
+            .await;
+        assert_eq!(
+            missing["error"]["message"].as_str(),
+            Some("session not found: nope-a")
+        );
+        assert_eq!(missing["error"]["code"], -32004);
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);

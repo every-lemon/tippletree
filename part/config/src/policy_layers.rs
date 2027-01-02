@@ -107,19 +107,35 @@ pub fn load_layers(config_dir: &Path, cwd: &Path) -> Result<Vec<PolicyLayer>, St
     Ok(layers)
 }
 
-pub fn effective_config_policy(user: &PolicyConfig, cwd: &Path) -> EffectivePolicy {
-    let config_dir = crate::paths().config_dir;
+pub fn layered_policy_with_warnings(
+    user: &PolicyConfig,
+    config_dir: &Path,
+    cwd: &Path,
+) -> (EffectivePolicy, Vec<String>) {
     let mut layers = Vec::new();
-    let org = org_policy_path(&config_dir);
-    if let Ok(layer) = read_layer(&org, PolicySource::Org) {
-        layers.push(layer);
-    }
-    if let Some(project) = find_project_policy(cwd) {
-        if let Ok(layer) = read_layer(&project, PolicySource::Project) {
-            layers.push(layer);
+    let mut warnings = Vec::new();
+    let org = org_policy_path(config_dir);
+    if org.is_file() {
+        match read_layer(&org, PolicySource::Org) {
+            Ok(layer) => layers.push(layer),
+            Err(err) => warnings.push(format!("ignoring org policy {err}")),
         }
     }
-    effective_policy(&layers, user)
+    if let Some(project) = find_project_policy(cwd) {
+        match read_layer(&project, PolicySource::Project) {
+            Ok(layer) => layers.push(layer),
+            Err(err) => warnings.push(format!("ignoring project policy {err}")),
+        }
+    }
+    (effective_policy(&layers, user), warnings)
+}
+
+pub fn effective_config_policy(user: &PolicyConfig, cwd: &Path) -> EffectivePolicy {
+    let (policy, warnings) = layered_policy_with_warnings(user, &crate::paths().config_dir, cwd);
+    for warning in warnings {
+        eprintln!("warning: {warning}");
+    }
+    policy
 }
 
 pub fn rule_key(rule: &PolicyRuleConfig) -> String {
@@ -256,6 +272,35 @@ mod tests {
         assert_eq!(layers[1].source, PolicySource::Project);
         assert_eq!(layers[0].overlay.preset.as_deref(), Some("strict"));
         assert_eq!(layers[1].overlay.rules.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_malformed_policy_layer_is_skipped_with_a_warning() {
+        let root = policy_temp_root("warn");
+        let config_dir = root.join("config");
+        let project = root.join("repo");
+        std::fs::create_dir_all(org_policy_path(&config_dir).parent().unwrap()).unwrap();
+        std::fs::create_dir_all(project.join(crate::PROJECT_DIR)).unwrap();
+        std::fs::write(org_policy_path(&config_dir), "[policy]\npreset = ").unwrap();
+        std::fs::write(
+            project_policy_path(&project),
+            "[[policy.rules]]\naction = \"exec\"\npattern = \"curl *\"\ndecision = \"deny\"\n",
+        )
+        .unwrap();
+        let user = PolicyConfig {
+            rules: vec![rule(Some("keep-me"), "write", "src/**", "allow")],
+            ..PolicyConfig::default()
+        };
+        let (effective, warnings) = layered_policy_with_warnings(&user, &config_dir, &project);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("org.toml"), "{:?}", warnings[0]);
+        let patterns: Vec<&str> = effective
+            .rules
+            .iter()
+            .map(|entry| entry.rule.pattern.as_str())
+            .collect();
+        assert_eq!(patterns, vec!["curl *", "src/**"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -435,6 +480,36 @@ mod tests {
         assert!(overridden.policy.shell_allowlist_mode);
         assert_eq!(
             overridden.policy.shell_allowlist,
+            vec!["git status".to_string()]
+        );
+    }
+
+    #[test]
+    fn stronger_layer_allowlist_replaces_weaker_list() {
+        let layers = vec![
+            PolicyLayer {
+                source: PolicySource::Org,
+                origin: "org.toml".to_string(),
+                overlay: PolicyOverlay {
+                    shell_allowlist: Some(vec![
+                        "cargo test".to_string(),
+                        "cargo build".to_string(),
+                    ]),
+                    ..PolicyOverlay::default()
+                },
+            },
+            PolicyLayer {
+                source: PolicySource::Project,
+                origin: ".tippletree/policy.toml".to_string(),
+                overlay: PolicyOverlay {
+                    shell_allowlist: Some(vec!["git status".to_string()]),
+                    ..PolicyOverlay::default()
+                },
+            },
+        ];
+        let effective = effective_policy(&layers, &PolicyConfig::default());
+        assert_eq!(
+            effective.policy.shell_allowlist,
             vec!["git status".to_string()]
         );
     }

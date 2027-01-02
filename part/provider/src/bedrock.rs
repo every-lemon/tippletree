@@ -35,10 +35,7 @@ pub fn credentials_from_config(
     if let Some(credentials) = credentials_from_lookup(lookup) {
         return Some(credentials);
     }
-    let entry = config
-        .providers
-        .get("bedrock")
-        .or_else(|| config.providers.get("BEDROCK"))?;
+    let entry = config.provider_config("bedrock")?;
     let raw = entry.api_key.as_deref()?;
     let mut parts = raw.split(':');
     let access = parts.next()?.to_string();
@@ -121,7 +118,7 @@ impl BedrockProvider {
     ) -> Option<Self> {
         let credentials = credentials_from_config(config, lookup)?;
         let mut provider = Self::new(credentials);
-        if let Some(entry) = config.providers.get("bedrock") {
+        if let Some(entry) = config.provider_config("bedrock") {
             if let Some(url) = &entry.base_url {
                 if url.starts_with("http") {
                     let runtime = url.trim_end_matches('/').to_string();

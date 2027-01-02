@@ -128,6 +128,9 @@ impl ShellAllowlist {
         if tokens.is_empty() {
             return None;
         }
+        if tokens.iter().any(|token| has_parent_component(token)) {
+            return None;
+        }
         let joined = tokens.join(" ");
         for entry in &self.entries {
             if contains_glob(entry) {
@@ -154,6 +157,10 @@ impl ShellAllowlist {
         }
         None
     }
+}
+
+fn is_shell_boundary(ch: char) -> bool {
+    matches!(ch, ';' | '|' | '&' | ')' | '(' | '`' | '\n')
 }
 
 fn contains_glob(entry: &str) -> bool {
@@ -308,16 +315,62 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                     let mut duplicate = String::new();
                     duplicate.push('&');
                     chars.next();
+                    let mut target = String::new();
                     while let Some(peek) = chars.peek().copied() {
                         if peek.is_ascii_digit() || peek == '-' {
-                            duplicate.push(peek);
+                            target.push(peek);
                             chars.next();
                         } else {
                             break;
                         }
                     }
+                    if target.is_empty() {
+                        let mut look = chars.clone();
+                        while let Some(peek) = look.peek().copied() {
+                            if peek.is_whitespace() {
+                                look.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        while let Some(peek) = look.peek().copied() {
+                            if peek.is_ascii_digit() || peek == '-' {
+                                target.push(peek);
+                                look.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        let boundary = look
+                            .peek()
+                            .copied()
+                            .map(|ch| ch.is_whitespace() || is_shell_boundary(ch))
+                            .unwrap_or(true);
+                        if target.is_empty() || !boundary {
+                            return Err("file redirection requires approval".to_string());
+                        }
+                        while let Some(peek) = chars.peek().copied() {
+                            if peek.is_whitespace() {
+                                chars.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        for _ in 0..target.chars().count() {
+                            chars.next();
+                        }
+                    }
+                    let boundary = chars
+                        .peek()
+                        .copied()
+                        .map(|ch| ch.is_whitespace() || is_shell_boundary(ch))
+                        .unwrap_or(true);
+                    if !boundary {
+                        return Err("file redirection requires approval".to_string());
+                    }
                     current.push(character);
                     current.push_str(&duplicate);
+                    current.push_str(&target);
                     continue;
                 }
                 return Err("file redirection requires approval".to_string());
@@ -372,6 +425,12 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
         segments.push(segment);
     }
     Ok(segments)
+}
+
+fn has_parent_component(token: &str) -> bool {
+    token
+        .split(['/', '\\'])
+        .any(|component| component.trim() == "..")
 }
 
 fn tokenize(segment: &str) -> Option<Vec<String>> {
@@ -448,6 +507,33 @@ mod tests {
 
     fn decision(allowlist: &ShellAllowlist, command: &str) -> Option<PolicyDecision> {
         allowlist.evaluate(command).decision
+    }
+
+    #[test]
+    fn prefix_entries_ask_when_an_argument_traverses_parents() {
+        let list = allowlist(&["cat logs", "cargo *"]);
+        assert_eq!(
+            decision(&list, "cat logs/../../etc/passwd"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cat logs/../secrets"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "cat .. "), Some(PolicyDecision::Ask));
+        assert_eq!(
+            decision(&list, "cargo test ../other"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "cat logs"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "cat logs extra"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo build a..b"),
+            Some(PolicyDecision::Allow)
+        );
     }
 
     #[test]
@@ -709,6 +795,26 @@ mod tests {
             Some(PolicyDecision::Ask)
         );
         assert_eq!(decision(&list, "echo hi 2>&1"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "cargo test >&out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >& out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>&1 out.txt"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>& 1"),
+            Some(PolicyDecision::Allow)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >&1x"),
+            Some(PolicyDecision::Ask)
+        );
         assert_eq!(
             decision(&list, "echo \"a > b\""),
             Some(PolicyDecision::Allow)
