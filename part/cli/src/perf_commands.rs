@@ -454,3 +454,127 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(filter: Option<&str>, threshold: f64) -> Output {
+        perf_command(PerfArgs {
+            action: Some(PerfAction::Run {
+                iterations: 1,
+                filter: filter.map(str::to_string),
+                baseline: "main".to_string(),
+                save_baseline: None,
+                threshold,
+                json: false,
+            }),
+        })
+    }
+
+    #[test]
+    fn run_rejects_negative_and_non_finite_thresholds() {
+        for threshold in [-1.0, f64::NAN, f64::INFINITY] {
+            let output = run(None, threshold);
+            assert_eq!(output.code, 2);
+            assert!(output.stdout.is_empty());
+            assert!(
+                output
+                    .stderr
+                    .contains("--threshold must be a non-negative number"),
+                "{}",
+                output.stderr
+            );
+        }
+    }
+
+    #[test]
+    fn run_reports_an_unknown_filter_with_exit_one() {
+        let output = run(Some("no-such-workload-name"), 10.0);
+        assert_eq!(output.code, 1);
+        assert!(output.stdout.is_empty());
+        assert!(
+            output
+                .stderr
+                .contains("no workload matches `no-such-workload-name`"),
+            "{}",
+            output.stderr
+        );
+    }
+
+    #[test]
+    fn list_reports_the_baseline_directory_in_text_and_json() {
+        let text = perf_command(PerfArgs {
+            action: Some(PerfAction::List { json: false }),
+        });
+        assert_eq!(text.code, 0);
+        assert!(text.stderr.is_empty());
+        assert!(
+            text.stdout.contains("baseline")
+                && text.stdout.contains(&perf_dir().display().to_string()),
+            "{}",
+            text.stdout
+        );
+
+        let json = perf_command(PerfArgs {
+            action: Some(PerfAction::List { json: true }),
+        });
+        assert_eq!(json.code, 0);
+        let parsed: serde_json::Value = serde_json::from_str(&json.stdout).expect("baseline list");
+        assert!(parsed.is_array());
+    }
+
+    #[test]
+    fn sample_without_a_command_uses_the_timing_wrapper() {
+        let output = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: false,
+                command: Vec::new(),
+            }),
+        });
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(
+            output
+                .stdout
+                .contains("hottest functions (timing wrapper):"),
+            "{}",
+            output.stdout
+        );
+
+        let json = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: true,
+                command: Vec::new(),
+            }),
+        });
+        assert_eq!(json.code, 0);
+        let parsed: serde_json::Value = serde_json::from_str(&json.stdout).expect("sample JSON");
+        assert_eq!(parsed["mode"], "timing-wrapper");
+        assert!(parsed["hot"].is_array());
+    }
+
+    #[test]
+    fn sample_with_a_missing_command_exits_one() {
+        let output = perf_command(PerfArgs {
+            action: Some(PerfAction::Sample {
+                iterations: 1,
+                top: 1,
+                json: false,
+                command: vec!["tipple-definitely-not-a-binary".to_string()],
+            }),
+        });
+        assert_eq!(output.code, 1);
+        assert!(output.stdout.is_empty());
+        assert!(
+            output
+                .stderr
+                .contains("cannot run `tipple-definitely-not-a-binary`"),
+            "{}",
+            output.stderr
+        );
+    }
+}
