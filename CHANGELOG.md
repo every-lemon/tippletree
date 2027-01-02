@@ -238,6 +238,7 @@ approval gate.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `tipple audit-log --verify --json` now emits JSON instead of human text: an intact chain returns `{"intact": true, ...}` and a broken chain returns a single `{"error": "..."}` object with exit 1.
 - README command table now lists `tipple crash-report` and `tipple mock`, and a test checks every top-level command is named in the README.
 - `tipple sessions compact --write` drops bookmarks whose message index falls past the compacted transcript, so a compacted session no longer reports bookmarks pointing at messages the snapshot removed.
 - `tipple remote run|sync|copy --json` failures now emit a single JSON error object (`{"error": "..."}`) on stdout with exit 1 instead of a human stderr line, matching the successful JSON response shape.
