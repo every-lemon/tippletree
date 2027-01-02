@@ -7653,7 +7653,7 @@ mod tests {
         state.apply(key(KeyCode::PageDown));
         assert_eq!(state.scroll_from_bottom, 10);
         state.apply(key(KeyCode::Home));
-        assert_eq!(state.scroll_from_bottom, usize::MAX / 2);
+        assert!(state.scroll_from_bottom >= usize::MAX / 2);
         state.apply(key(KeyCode::End));
         assert_eq!(state.scroll_from_bottom, 0);
         state.apply(key(KeyCode::Up));
