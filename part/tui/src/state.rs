@@ -664,6 +664,8 @@ pub struct SessionTab {
     pub approval: Option<ApprovalPrompt>,
     pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
+    pub bookmarks: Vec<usize>,
+    pub bookmark_cursor: usize,
 }
 
 fn tab_label_text(text: &str, max: usize) -> String {
@@ -697,6 +699,8 @@ impl SessionTab {
             approval: None,
             approval_queue: Vec::new(),
             review: None,
+            bookmarks: Vec::new(),
+            bookmark_cursor: 0,
         }
     }
 
@@ -4206,6 +4210,8 @@ impl TuiState {
         tab.approval = self.approval.clone();
         tab.approval_queue = self.approval_queue.clone();
         tab.review = self.review.clone();
+        tab.bookmarks = self.bookmarks.clone();
+        tab.bookmark_cursor = self.bookmark_cursor;
     }
 
     fn load_active_tab(&mut self, index: usize) {
@@ -4235,6 +4241,8 @@ impl TuiState {
         self.approval = tab.approval;
         self.approval_queue = tab.approval_queue;
         self.review = tab.review;
+        self.bookmarks = tab.bookmarks;
+        self.bookmark_cursor = tab.bookmark_cursor;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4269,6 +4277,8 @@ impl TuiState {
         self.status = Status::Idle;
         self.approval = None;
         self.approval_queue.clear();
+        self.bookmarks.clear();
+        self.bookmark_cursor = 0;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4335,6 +4345,8 @@ impl TuiState {
             self.todos.clear();
             self.approval = None;
             self.approval_queue.clear();
+            self.bookmarks.clear();
+            self.bookmark_cursor = 0;
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
             return Vec::new();
@@ -9149,6 +9161,21 @@ mod tests {
         let effects = state.apply(key(KeyCode::Char('b')));
         assert_eq!(effects, vec![Effect::RemoveBookmark { message_index: 1 }]);
         assert!(state.bookmarks.is_empty());
+    }
+
+    #[test]
+    fn bookmarks_stay_with_their_tab_across_switches() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first reply".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('b')));
+        assert_eq!(state.bookmarks, vec![0]);
+        state.open_new_tab();
+        assert!(state.bookmarks.is_empty());
+        state.switch_tab(0);
+        assert_eq!(state.bookmarks, vec![0]);
     }
 
     #[test]
