@@ -146,6 +146,9 @@ approval gate.
   headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
   the same server available as `tipple_tools::http_mock::MockServer` for tests
   that record each request they receive.
+- Zero HTTP timeouts are rejected: `timeout_secs = 0` now fails with
+  `timeout_secs must be at least 1 second` instead of being clamped to a
+  one-second timeout.
 - Saved HTTP requests keep run-time overrides: when `http_request` runs a
   saved request by name, headers, query parameters, timeout, redirect and body
   fields supplied in the call now override the saved values instead of being
