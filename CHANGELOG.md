@@ -729,6 +729,7 @@ approval gate.
 
 ### TUI
 
+- Walking composer history back down to the draft now cancels edit-and-resend mode, so the next prompt does not unexpectedly rewind the conversation.
 - Composer drafts are now preserved per session, so half-typed input returns when switching back to a session.
 - Tool output now strips ANSI escape sequences and control bytes and treats carriage returns as line breaks, so escapes can no longer corrupt the transcript gutter.
 - Reloading skills now closes the skill picker if no skills remain and clamps its selection when the list shrinks.
