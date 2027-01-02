@@ -260,13 +260,20 @@ async fn pre_tool_use_timeout_denies_tool() {
         dir.clone(),
     );
     let cancel = Cancellation::new();
+    let started = std::time::Instant::now();
     let (mut rx, handle) = agent.run_in_background(vec![Message::user("write")], cancel);
     let outcome = handle.await.unwrap();
     let _ = drain(&mut rx);
     assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "timed out hook stalled the tool call"
+    );
     assert!(!dir.join("timeout.txt").exists());
     let result = tool_result_text(&outcome.messages);
-    assert!(result.contains("timed out"));
+    assert!(result.contains("hook for pre_tool_use"), "{result}");
+    assert!(result.contains("slow.sh"), "{result}");
+    assert!(result.contains("timed out after 100 ms"), "{result}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
