@@ -7,7 +7,6 @@
 - Plugin WASM tool paths are now resolved to absolute paths before loading, so plugins installed under a relative config directory still run from the workspace root.
 First release of Tipple, a terminal coding agent.
 
-- Safe mode denies shell writes whose target depends on shell expansion: `echo hi > $HOME/out.txt`, `cp file $HOME/out.txt`, and similar `$` or backtick paths can no longer bypass the workspace write check.
 - `tipple update` no longer picks an archive it cannot unpack: a `.tar.xz`, `.tar.bz2`, `.tar.zst`, or `.7z` asset (and its
   `.sha256`) is skipped when choosing the download, and `extract_binary` fails with a named error instead of staging the
   compressed file as the executable.
