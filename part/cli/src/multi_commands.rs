@@ -67,7 +67,7 @@ pub fn list_command(args: &MultiArgs) -> Output {
         .collect();
     if args.json {
         match serde_json::to_string_pretty(&listings) {
-            Ok(text) => return report_output(&outcomes, format!("{text}\n")),
+            Ok(text) => return Output::ok(format!("{text}\n")),
             Err(err) => return Output::error(format!("tipple multi: {err}")),
         }
     }
@@ -190,7 +190,7 @@ pub fn multi_command(args: MultiArgs) -> Output {
     let report = write_report(&outcomes, &tipple_config::paths().state_dir.join("multi"));
     if args.json {
         match serde_json::to_string_pretty(&outcomes) {
-            Ok(text) => return Output::ok(format!("{text}\n")),
+            Ok(text) => return report_output(&outcomes, format!("{text}\n")),
             Err(err) => return Output::error(format!("tipple multi: {err}")),
         }
     }
