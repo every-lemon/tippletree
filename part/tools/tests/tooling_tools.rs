@@ -234,22 +234,26 @@ mod with_stub_managers {
             "check.sh",
             "#!/bin/sh\necho 'test widgets::first ... ok'\necho 'test widgets::second ... FAILED'\necho '---- widgets::second stdout ----'\necho 'thread panicked at src/widgets.rs:17:5:'\necho 'assertion failed'\necho 'test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'\nexit 101\n",
         );
-        let registry = registry_for(&dir);
-        let output = run_tool(
-            &registry,
-            &dir,
-            "test_run",
-            json!({"command": "sh check.sh", "timeout_ms": 10000}),
-        )
-        .await;
-        assert!(output.is_error);
-        let value = parse_out(&output);
+        let value = tipple_tools::test_runner::run_tests(&dir, None, Some("sh check.sh"), 10000)
+            .await
+            .expect("configured test runner works");
         assert_eq!(value["ok"], json!(false));
         assert_eq!(value["passed"], json!(1));
         assert_eq!(value["failed"], json!(1));
         assert_eq!(value["failures"][0]["name"], json!("widgets::second"));
         assert_eq!(value["failures"][0]["file"], json!("src/widgets.rs"));
         assert_eq!(value["failures"][0]["line"], json!(17));
+
+        let registry = registry_for(&dir);
+        let ignored = run_tool(
+            &registry,
+            &dir,
+            "test_run",
+            json!({"command": "sh check.sh", "timeout_ms": 10000}),
+        )
+        .await;
+        assert!(ignored.is_error);
+        assert!(ignored.content.contains("no test runner detected"));
 
         let empty = temp_dir("test-run-empty");
         let empty_registry = registry_for(&empty);
