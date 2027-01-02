@@ -276,6 +276,8 @@ button { cursor: pointer; }
 .job-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; }
 .job-item .job-kind { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
 .job-status { color: var(--green-bright); font-size: 12px; }
+.approval-item .approval-input { margin: 6px 0; padding: 7px 8px; background: var(--ink); border: 1px solid var(--line); border-radius: 6px; font: 11px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow: auto; }
+.approval-actions { justify-content: flex-start; margin-top: 6px; }
 
 .modal-backdrop {
   position: fixed;
@@ -372,6 +374,7 @@ button { cursor: pointer; }
     <div class="spacer"></div>
     <button id="changesToggle" class="icon-btn active" type="button" title="Changes and diff">Changes</button>
     <button id="jobsToggle" class="icon-btn" type="button" title="Background jobs">Jobs</button>
+    <button id="approvalsToggle" class="icon-btn" type="button" title="Queued approvals">Approvals</button>
     <button id="helpToggle" class="icon-btn" type="button" title="Keyboard shortcuts" aria-label="Keyboard shortcuts">?</button>
   </header>
 
@@ -410,6 +413,7 @@ button { cursor: pointer; }
       <div class="panel-tabs" role="tablist">
         <button id="changesTab" class="panel-tab active" type="button" role="tab">Changes</button>
         <button id="jobsTab" class="panel-tab" type="button" role="tab">Jobs</button>
+        <button id="approvalsTab" class="panel-tab" type="button" role="tab">Approvals</button>
       </div>
       <button id="refreshPanelBtn" class="small-btn" type="button">Refresh</button>
     </div>
@@ -456,6 +460,8 @@ button { cursor: pointer; }
     pendingPermission: null,
     pendingBatch: null,
     approvalPhone: new Map(),
+    approvals: new Map(),
+    approvalError: "",
     pendingReviews: new Map(),
     initialized: false,
     promptSeq: 0
@@ -1143,20 +1149,95 @@ button { cursor: pointer; }
     }
   }
 
+  function approvalInputText(approval) {
+    const value = approval && approval.input !== undefined ? approval.input : {};
+    let text;
+    try { text = JSON.stringify(value, null, 2); } catch (_) { text = String(value); }
+    if (text === undefined) text = String(value);
+    return text.length > 1200 ? text.slice(0, 1200) + "…" : text;
+  }
+
+  function renderApprovals() {
+    const body = $("panelBody");
+    clear(body);
+    body.appendChild(el("h3", "", "Queued approvals"));
+    if (state.approvalError) {
+      body.appendChild(el("p", "session-meta", state.approvalError));
+    }
+    if (!state.approvals.size) {
+      body.appendChild(el("p", "session-meta", "No pending approvals."));
+      return;
+    }
+    for (const [id, approval] of state.approvals) {
+      const item = el("div", "job-item approval-item");
+      const tool = (approval && approval.tool) || "tool";
+      const session = approval && approval.sessionId ? " · " + approval.sessionId : "";
+      item.appendChild(el("div", "job-kind", "Approval " + id + session));
+      item.appendChild(el("div", "job-name", tool));
+      item.appendChild(el("pre", "approval-input", approvalInputText(approval)));
+      const actions = el("div", "modal-actions approval-actions");
+      const once = el("button", "small-btn", "Approve once");
+      once.type = "button";
+      once.addEventListener("click", () => decideApproval(id, "allow_once"));
+      const deny = el("button", "small-btn danger", "Deny");
+      deny.type = "button";
+      deny.addEventListener("click", () => decideApproval(id, "deny"));
+      actions.appendChild(once);
+      actions.appendChild(deny);
+      item.appendChild(actions);
+      body.appendChild(item);
+    }
+  }
+
+  async function refreshApprovals() {
+    try {
+      const response = await api("/api/approvals");
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
+      const next = new Map();
+      for (const approval of body.approvals || []) {
+        if (approval && approval.approvalId) next.set(String(approval.approvalId), approval);
+      }
+      state.approvals = next;
+      state.approvalError = "";
+    } catch (error) {
+      state.approvalError = "Could not load approvals: " + error.message;
+    }
+    if (state.panel === "approvals") renderApprovals();
+  }
+
+  async function decideApproval(id, decision) {
+    try {
+      const response = await api("/api/approval", {
+        method: "POST",
+        body: JSON.stringify({ id, decision })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
+      state.approvals.delete(String(id));
+      state.approvalError = "";
+    } catch (error) {
+      state.approvalError = "Could not answer approval: " + error.message;
+    }
+    if (state.panel === "approvals") renderApprovals();
+  }
+
   function renderPanel() {
     $("changesTab").classList.toggle("active", state.panel === "changes");
     $("jobsTab").classList.toggle("active", state.panel === "jobs");
+    $("approvalsTab").classList.toggle("active", state.panel === "approvals");
     $("changesToggle").classList.toggle("active", state.panel === "changes");
     $("jobsToggle").classList.toggle("active", state.panel === "jobs");
+    $("approvalsToggle").classList.toggle("active", state.panel === "approvals");
     if (state.panel === "changes") renderChanges();
-    else renderJobs();
+    else if (state.panel === "jobs") renderJobs();
+    else renderApprovals();
   }
 
   function openPanel(panel) {
+    const hidden = $("appView").classList.contains("no-insight");
     state.panel = panel;
-    const app = $("appView");
-    const hidden = app.classList.contains("no-insight");
-    if (hidden || state.panel === panel) app.classList.remove("no-insight");
+    if (hidden || state.panel === panel) $("appView").classList.remove("no-insight");
     renderPanel();
     if (panel === "changes") refreshDiff();
     if (panel === "jobs") {
@@ -1166,13 +1247,15 @@ button { cursor: pointer; }
       renderJobs();
       refreshJobs();
     }
+    if (panel === "approvals") refreshApprovals();
   }
 
   function handleEvent(message) {
     const method = message.method;
     const params = message.params || {};
     if (!method) return;
-    if (params.sessionId && state.sessionId && params.sessionId !== state.sessionId) return;
+    const globalApproval = method === "approval/pending" || method === "approval/resolved";
+    if (!globalApproval && params.sessionId && state.sessionId && params.sessionId !== state.sessionId) return;
     switch (method) {
       case "message/delta":
         appendAssistantDelta(params.text || "");
@@ -1237,6 +1320,8 @@ button { cursor: pointer; }
         showBatchPermission(message);
         break;
       case "approval/pending": {
+        state.approvals.set(String(params.approvalId), params);
+        if (state.panel === "approvals") renderApprovals();
         state.approvalPhone.set(String(params.requestId), {
           approvalId: params.approvalId,
           url: params.url,
@@ -1256,6 +1341,8 @@ button { cursor: pointer; }
         break;
       }
       case "approval/resolved": {
+        if (params.approvalId) state.approvals.delete(String(params.approvalId));
+        if (state.panel === "approvals") renderApprovals();
         const key = String(params.requestId);
         state.approvalPhone.delete(key);
         if (state.pendingPermission && String(state.pendingPermission.id) === key) {
@@ -1398,6 +1485,7 @@ button { cursor: pointer; }
       "Ctrl+B       Toggle sessions sidebar",
       "Ctrl+Shift+D Toggle Changes panel",
       "Ctrl+Shift+J Toggle Jobs panel",
+      "Ctrl+Shift+A Toggle Approvals panel",
       "Esc          Close modal or panel"
     ].join("\n");
     card.appendChild(pre);
@@ -1437,10 +1525,13 @@ button { cursor: pointer; }
   $("sidebarToggle").addEventListener("click", () => $("sidebar").classList.toggle("closed"));
   $("changesToggle").addEventListener("click", () => openPanel("changes"));
   $("jobsToggle").addEventListener("click", () => openPanel("jobs"));
+  $("approvalsToggle").addEventListener("click", () => openPanel("approvals"));
   $("changesTab").addEventListener("click", () => openPanel("changes"));
   $("jobsTab").addEventListener("click", () => openPanel("jobs"));
+  $("approvalsTab").addEventListener("click", () => openPanel("approvals"));
   $("refreshPanelBtn").addEventListener("click", () => {
     if (state.panel === "changes") refreshDiff();
+    else if (state.panel === "approvals") refreshApprovals();
     else refreshJobs();
   });
   $("helpToggle").addEventListener("click", showHelp);
@@ -1467,6 +1558,10 @@ button { cursor: pointer; }
     if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "j") {
       event.preventDefault();
       openPanel("jobs");
+    }
+    if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      openPanel("approvals");
     }
   });
 

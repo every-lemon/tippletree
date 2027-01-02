@@ -491,6 +491,14 @@ jobs:
           ( cd dist && sha256sum -c SHA256SUMS >/dev/null )
           cat dist/SHA256SUMS
 
+      - name: Generate Homebrew and Scoop entries
+        run: |
+          set -euo pipefail
+          mkdir -p dist/package-managers
+          bash scripts/homebrew-formula.sh "${GITHUB_REF_NAME}" dist dist/package-managers/tipple.rb
+          bash scripts/scoop-manifest.sh "${GITHUB_REF_NAME}" dist dist/package-managers/tipple.json
+          cat dist/package-managers/tipple.rb dist/package-managers/tipple.json
+
       - name: Collect changelog notes
         run: |
           set -euo pipefail
@@ -518,4 +526,4 @@ jobs:
             gh release view "$TAG" >/dev/null 2>&1 || \
               gh release create "$TAG" --title "Tipple ${TAG}" --generate-notes "${FLAGS[@]}"
           fi
-          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*-setup.exe dist/*.sha256 dist/SHA256SUMS --clobber
+          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*-setup.exe dist/*.sha256 dist/SHA256SUMS dist/package-managers/tipple.rb dist/package-managers/tipple.json --clobber

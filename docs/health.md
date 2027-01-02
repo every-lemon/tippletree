@@ -63,9 +63,9 @@ dashboard bound to `127.0.0.1`:
   auto-refreshing every 30 seconds.
 - Routes: `GET /` (page), `GET /api/dashboard`, `GET /api/stats`,
   `GET /api/health`, `GET /api/sessions`, `GET /api/tasks`, `GET /api/activity`,
-  `GET /healthz`, and the WebSocket upgrade `GET /ws/tasks` that streams the
-  `/api/tasks` snapshot whenever it changes (the page uses it instead of
-  polling tasks).
+  `GET /api/swarm/queue`, `GET /healthz`, and the WebSocket upgrade
+  `GET /ws/tasks` that streams the `/api/tasks` snapshot whenever it changes
+  (the page uses it instead of polling tasks).
 - `--print-url` prints the tokenised URL and exits without serving.
 
 ```sh

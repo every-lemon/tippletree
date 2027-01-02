@@ -30,6 +30,16 @@ prints the URL and exits without serving. See [health.md](health.md) for the
 per-repository health report and [commands.md](commands.md#tipple-dashboard)
 for every flag.
 
+## Cost and usage chart
+
+The served dashboard's **Cost analytics** panel charts spend and token usage per
+day from the usage ledger. A **Window** selector switches the chart between the
+last 7, 14, and 30 days; changing it re-reads `/api/stats?days=<n>` for that
+window, so the bars, the per-day token counts, and the window summary
+(days shown, total spend, tokens, requests) all follow the selection. Hovering
+a bar shows that day's spend, tokens, and request count. The default window is
+14 days.
+
 ## Team workspaces and roles
 
 The server is loopback-only and every request needs the access token (query

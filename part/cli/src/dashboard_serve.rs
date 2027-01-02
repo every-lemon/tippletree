@@ -557,7 +557,50 @@ pub async fn handle_request(
             HttpResponse::json(200, activity_value(state, days))
         }
         "/api/whoami" => HttpResponse::json(200, whoami_value(state, role)),
+        "/api/swarm/queue" => swarm_queue_value(),
         _ => HttpResponse::json(404, json!({"error": "not found"})),
+    }
+}
+
+fn swarm_queue_value() -> HttpResponse {
+    let queue = tipple_swarm::MergeQueue::from_env();
+    match queue.list() {
+        Ok(items) => {
+            let depth = items.iter().filter(|item| item.status.is_queued()).count();
+            let mut counts = serde_json::Map::new();
+            for status in ["queued", "merged", "failed", "cancelled"] {
+                let count = items
+                    .iter()
+                    .filter(|item| item.status.label() == status)
+                    .count();
+                counts.insert(status.to_string(), json!(count));
+            }
+            let items: Vec<Value> = items
+                .iter()
+                .map(|item| {
+                    json!({
+                        "id": item.id,
+                        "branch": item.branch,
+                        "task_id": item.task_id,
+                        "owner": item.owner,
+                        "status": item.status.label(),
+                        "error": item.error,
+                        "enqueued_at_ms": item.enqueued_at_ms,
+                        "updated_at_ms": item.updated_at_ms,
+                    })
+                })
+                .collect();
+            HttpResponse::json(
+                200,
+                json!({
+                    "depth": depth,
+                    "total": items.len(),
+                    "counts": counts,
+                    "items": items,
+                }),
+            )
+        }
+        Err(err) => HttpResponse::json(500, json!({"error": err.to_string()})),
     }
 }
 
@@ -1098,6 +1141,51 @@ mod tests {
         assert_eq!(payload["window_days"], 7);
     }
 
+    #[tokio::test]
+    async fn swarm_queue_endpoint_reports_depth_and_item_state() {
+        let dir =
+            std::env::temp_dir().join(format!("tipple-dashboard-swarm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let previous = std::env::var("TIPPLE_SWARM_DIR").ok();
+        std::env::set_var("TIPPLE_SWARM_DIR", &dir);
+        let queue = tipple_swarm::MergeQueue::new(dir.clone());
+        let first = queue
+            .enqueue("swarm/one", Some("task-1"), Some("agent-3"))
+            .unwrap();
+        let second = queue.enqueue("swarm/two", None, Some("agent-4")).unwrap();
+        queue.complete(&first.id).unwrap();
+        let failed = queue.fail(&second.id, "merge conflict").unwrap();
+
+        let state =
+            DashboardServerState::new(PathBuf::from("."), "secret-token".to_string(), 30, 10, true);
+        let port = 8788u16;
+        let headers = [
+            ("host", "127.0.0.1:8788"),
+            ("authorization", "Bearer secret-token"),
+        ];
+        let response = handle_request(&state, &request("/api/swarm/queue", &headers), port).await;
+        assert_eq!(response.status, 200);
+        let payload: Value = serde_json::from_str(&response.body).expect("swarm queue json");
+        assert_eq!(payload["total"], 2);
+        assert_eq!(payload["depth"], 0);
+        assert_eq!(payload["counts"]["merged"], 1);
+        assert_eq!(payload["counts"]["failed"], 1);
+        let items = payload["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["id"], first.id);
+        assert_eq!(items[0]["status"], "merged");
+        assert_eq!(items[1]["id"], failed.id);
+        assert_eq!(items[1]["error"], "merge conflict");
+        assert_eq!(items[1]["branch"], "swarm/two");
+
+        match previous {
+            Some(value) => std::env::set_var("TIPPLE_SWARM_DIR", value),
+            None => std::env::remove_var("TIPPLE_SWARM_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn dashboard_page_is_self_contained_and_renders_sections() {
         assert!(PAGE.contains("Tipple dashboard"));
@@ -1110,6 +1198,8 @@ mod tests {
         assert!(PAGE.contains("Active tasks"));
         assert!(PAGE.contains("Recent activity"));
         assert!(PAGE.contains("Sessions"));
+        assert!(PAGE.contains("id=\"spend-window\""));
+        assert!(PAGE.contains("/api/stats?days="));
         assert!(!PAGE.contains("http://"));
         assert!(!PAGE.contains("https://"));
     }
@@ -1117,16 +1207,17 @@ mod tests {
     #[test]
     fn spend_bars_scale_against_the_shown_window() {
         let shown_at = PAGE
-            .find("var shown = byDay.slice(-14);")
-            .expect("the chart slices the last 14 days");
+            .find("var shown = byDay.slice(-days);")
+            .expect("the chart slices the selected window of days");
         let max_at = PAGE
-            .find("shown.forEach(function (day) { if ((day.cost_usd || 0) > max) max = day.cost_usd; });")
+            .find("if ((day.cost_usd || 0) > max) max = day.cost_usd;")
             .expect("the bar maximum comes from the rendered days");
         assert!(
             shown_at < max_at,
             "the bar maximum must be taken from the sliced days, not the whole window"
         );
         assert!(!PAGE.contains("byDay.forEach(function (day) { if ((day.cost_usd || 0) > max)"));
+        assert!(PAGE.contains("id=\"spend-window\""));
     }
 
     fn workspace_state(members: &str, user: &str) -> (DashboardServerState, PathBuf) {

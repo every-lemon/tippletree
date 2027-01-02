@@ -95,6 +95,9 @@ impl Backend {
                         Effect::SetAgent(name) => CoreCommand::SetAgent(name),
                         Effect::Compact => CoreCommand::Compact,
                         Effect::CompactPreview => CoreCommand::CompactPreview,
+                        Effect::CompactWithSummary(summary) => {
+                            CoreCommand::CompactWithSummary(summary)
+                        }
                         Effect::RefreshWorkspace => CoreCommand::RefreshWorkspace,
                         Effect::GitCommand(command) => CoreCommand::GitCommand(command),
                         Effect::GitWorkflowCommand(command) => {

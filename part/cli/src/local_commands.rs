@@ -2,7 +2,7 @@ use std::process::Stdio;
 
 use tipple_config::Config;
 use tipple_provider::local::{
-    format_bytes, host_port, local_launch_plan, local_root_url, probe_local, resolve_runtime,
+    discover_local, discovered_model, format_bytes, host_port, local_launch_plan, resolve_runtime,
     supports_gpu_layers, LocalRuntime, LocalServerStatus,
 };
 
@@ -20,16 +20,14 @@ pub async fn local_command(args: LocalArgs) -> Output {
             Err(output) => output,
         },
         LocalAction::Use => match load_config() {
-            Ok(config) => use_command(config),
+            Ok(config) => use_command(config).await,
             Err(output) => output,
         },
     }
 }
 
 async fn status_command(config: &Config, json: bool) -> Output {
-    let runtime = resolve_runtime(config);
-    let root = local_root_url(config, runtime);
-    let status = probe_local(runtime, &root).await;
+    let status = discover_local(config).await;
     if json {
         let payload = status_json(config, &status);
         let mut out = payload.to_string();
@@ -91,6 +89,7 @@ fn status_json(config: &Config, status: &LocalServerStatus) -> serde_json::Value
         "reachable": status.reachable,
         "version": status.version,
         "model": config.local.model,
+        "discovered_model": discovered_model(status),
         "gpu_layers": config.local.gpu_layers,
         "ctx_size": config.local.ctx_size,
         "threads": config.local.threads,
@@ -159,6 +158,10 @@ pub fn format_local_status(config: &Config, status: &LocalServerStatus) -> Strin
             " (not on server)".to_string()
         };
         out.push_str(&format!("model: {model}{state}\n"));
+    } else if status.reachable {
+        if let Some(model) = discovered_model(status) {
+            out.push_str(&format!("model: {model} (discovered)\n"));
+        }
     }
     out.push_str(&format!(
         "gpu offload: {}\n",
@@ -227,19 +230,45 @@ fn launch_command(config: &Config, dry_run: bool) -> Output {
     }
 }
 
-fn use_command(mut config: Config) -> Output {
-    let runtime = resolve_runtime(&config);
-    let Some(model) = config
+async fn use_command(mut config: Config) -> Output {
+    let status = discover_local(&config).await;
+    let runtime = if status.reachable {
+        status.runtime
+    } else {
+        resolve_runtime(&config)
+    };
+    let configured = config
         .local
         .model
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(str::to_string)
-    else {
-        return Output::error(
-            "tipple local: set [local] model in config.toml before `tipple local use`".to_string(),
-        );
+        .map(str::to_string);
+    let model = match configured {
+        Some(model) => {
+            if status.reachable
+                && !status.models.is_empty()
+                && !status.models.iter().any(|entry| entry.id == model)
+            {
+                let available: Vec<String> =
+                    status.models.iter().map(|entry| entry.id.clone()).collect();
+                return Output::error(format!(
+                    "tipple local: model {model} is not available on {} (available: {})",
+                    status.endpoint,
+                    available.join(", ")
+                ));
+            }
+            model
+        }
+        None => match discovered_model(&status) {
+            Some(model) => model,
+            None => {
+                return Output::error(
+                    "tipple local: set [local] model in config.toml before `tipple local use`"
+                        .to_string(),
+                );
+            }
+        },
     };
     config.general.default_provider = Some(runtime.provider_name().to_string());
     config.general.default_model = Some(model.clone());

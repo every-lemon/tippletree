@@ -43,6 +43,12 @@ pub fn credentials_from_config(
     let token = parts.next().map(str::to_string);
     let region = lookup("AWS_REGION")
         .or_else(|| lookup("AWS_DEFAULT_REGION"))
+        .or_else(|| {
+            entry
+                .region
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+        })
         .unwrap_or_else(|| {
             entry
                 .base_url
@@ -772,6 +778,7 @@ mod tests {
         config.providers.insert(
             "bedrock".to_string(),
             tipple_config::ProviderConfig {
+                region: None,
                 project: None,
                 location: None,
                 credentials: None,
@@ -790,6 +797,27 @@ mod tests {
         assert_eq!(credentials.secret_access_key, "CONFIGSK");
         assert_eq!(credentials.session_token.as_deref(), Some("CONFIGTOKEN"));
         assert_eq!(credentials.region, "ap-southeast-1");
+    }
+
+    #[test]
+    fn region_config_key_overrides_the_default_region() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "bedrock".to_string(),
+            tipple_config::ProviderConfig {
+                api_key: Some("AKIA:SECRET".to_string()),
+                region: Some("eu-central-1".to_string()),
+                ..Default::default()
+            },
+        );
+        let empty = env_from(Vec::new());
+        let credentials = credentials_from_config(&config, &empty).unwrap();
+        assert_eq!(credentials.region, "eu-central-1");
+        let provider = BedrockProvider::from_config_with_env(&config, &empty).unwrap();
+        assert_eq!(
+            provider.converse_endpoint("amazon.nova-pro-v1:0"),
+            "https://bedrock-runtime.eu-central-1.amazonaws.com/model/amazon.nova-pro-v1:0/converse-stream"
+        );
     }
 
     #[test]
