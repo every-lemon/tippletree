@@ -120,7 +120,7 @@ Bindings are configurable in `[keybindings]`; the defaults below match
 | Composer | `Esc` | Close completion or interrupt the running turn |
 | Transcript | `j`/`k`, `Up`/`Down` | Scroll one line |
 | Transcript | `PgUp`/`PgDn`, `[`/`]` | Scroll a page / previous or next hunk |
-| Transcript | `g` / `G` | Jump to top / re-attach tail |
+| Transcript | `g` / `G`, `Home` / `End` | Jump to top / re-attach tail |
 | Transcript | `r` / `t` / `s` | Toggle reasoning / tool cards / subagent details |
 | Transcript | `v` / `c` / `o` | Visual copy mode / copy code block / open selected file |
 | Transcript | `b` / `B` | Bookmark the last reply (or selected block in visual mode) / jump to the next bookmark |

@@ -80,10 +80,10 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/login` | token in body | Validate a token and set an HttpOnly `tipple_token` cookie |
 | `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
-| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}` |
+| `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny`, or a `permission/batchRequest` with `{"id": "batch-N", "result": {"decisions": {"perm-1": "allow_once"}}}`; a missing `id` returns `400` |
 | `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
 | `GET /api/approval?id=<id>` | required | Read one forwarded approval (`approvalId`, `tool`, `input`, `status`, `decision`, `url`) |
-| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}` |
+| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}`; unknown decisions return `400`, already-answered approvals `409` |
 | `GET /api/approvals` | required | List pending forwarded approvals |
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
 | `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
@@ -118,7 +118,9 @@ callers without a browser. Tasks run FIFO with one concurrent worker: each
 creates a fresh session and sends its `prompt` through the app-server, updating
 the record from `queued` to `running` to `completed`, `failed`, or `canceled`.
 Prompts over 64 KiB are rejected with `413`, and up to 32 tasks may wait in the
-queue before `POST /tasks` returns `429`. An optional `cwd` must resolve to an
+queue before `POST /tasks` returns `429` with `{"code":"task_queue_full","maxQueued":32,...}`.
+A slot frees as soon as a waiting task starts, completes, fails, or is
+canceled. An optional `cwd` must resolve to an
 existing directory inside the server's working directory; paths outside the
 workspace are rejected with `400`. The same confinement applies to any `cwd`
 parameter sent through `POST /api/rpc` (for example `session/new`,

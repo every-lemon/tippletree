@@ -74,12 +74,12 @@ pub fn render_page(root: &Command, path: &[String]) -> Option<String> {
         .get_long_about()
         .or_else(|| command.get_about())
         .map(|text| text.to_string())
-        .unwrap_or_else(|| "TippleTree coding agent".to_string());
+        .unwrap_or_else(|| "Tipple coding agent".to_string());
     let summary = command
         .get_about()
         .map(|text| text.to_string())
         .or_else(|| about.lines().next().map(|line| line.to_string()))
-        .unwrap_or_else(|| "TippleTree coding agent".to_string());
+        .unwrap_or_else(|| "Tipple coding agent".to_string());
     let mut out = String::new();
     out.push_str(&format!(
         ".TH \"{}\" \"1\" \"\" \"tipple {}\" \"User Commands\"\n",
@@ -275,7 +275,7 @@ mod tests {
 
     fn fixture_command() -> Command {
         Command::new("tipple")
-            .about("TippleTree coding agent")
+            .about("Tipple coding agent")
             .subcommand(
                 Command::new("demo")
                     .about("Run demo tasks")

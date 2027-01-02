@@ -349,7 +349,7 @@ fn plan_codex_config(
                     action: "skip".to_string(),
                     source: label.clone(),
                     target: options.config_file.display().to_string(),
-                    detail: format!("{other} has no TippleTree equivalent"),
+                    detail: format!("{other} has no Tipple equivalent"),
                 }),
             }
         }
@@ -655,7 +655,7 @@ url = "https://mcp.example.test/mcp"
         let report = import_from(&options).unwrap();
         assert!(report.actions.iter().any(|action| action
             .detail
-            .contains("approval_policy has no TippleTree equivalent")));
+            .contains("approval_policy has no Tipple equivalent")));
         assert!(report
             .actions
             .iter()
