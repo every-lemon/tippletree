@@ -24,6 +24,16 @@ impl ModelRole {
             Self::Reviewer => "reviewer",
         }
     }
+
+    pub fn task_type(self) -> &'static str {
+        match self {
+            Self::Planner => "planning",
+            Self::Coder => "coding",
+            Self::Summariser => "summarising",
+            Self::Subagent => "subagent",
+            Self::Reviewer => "reviewing",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -475,6 +485,92 @@ pub fn explain_role_routes(
     finish_decisions(candidates, tier.map(|(name, config)| (name, config)))
 }
 
+pub fn explain_task_type_routes(
+    roles: &ModelRolesConfig,
+    routing: &RoutingConfig,
+    general_fallbacks: &[String],
+    session_provider: &str,
+    session_model: &str,
+    task_type: &str,
+    fallback_role: ModelRole,
+    tool: Option<&str>,
+    providers: &BTreeSet<String>,
+) -> Vec<RouteDecision> {
+    let Some(task_config) = routing
+        .task_types
+        .get(task_type)
+        .filter(|config| has_config(config))
+    else {
+        return explain_role_routes(
+            roles,
+            routing,
+            general_fallbacks,
+            session_provider,
+            session_model,
+            fallback_role,
+            tool,
+            providers,
+        );
+    };
+    let mut effective_roles = roles.clone();
+    effective_roles.enabled = true;
+    match fallback_role {
+        ModelRole::Planner => effective_roles.planner = task_config.clone(),
+        ModelRole::Coder => effective_roles.coder = task_config.clone(),
+        ModelRole::Summariser => effective_roles.summariser = task_config.clone(),
+        ModelRole::Subagent => effective_roles.subagent = task_config.clone(),
+        ModelRole::Reviewer => effective_roles.reviewer = task_config.clone(),
+    }
+    let mut effective_routing = routing.clone();
+    if let Some(tier) = task_config
+        .tier
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        effective_routing
+            .role_tiers
+            .insert(fallback_role.as_str().to_string(), tier.to_string());
+    }
+    explain_role_routes(
+        &effective_roles,
+        &effective_routing,
+        general_fallbacks,
+        session_provider,
+        session_model,
+        fallback_role,
+        None,
+        providers,
+    )
+}
+
+pub fn resolve_task_type_routes(
+    roles: &ModelRolesConfig,
+    routing: &RoutingConfig,
+    general_fallbacks: &[String],
+    session_provider: &str,
+    session_model: &str,
+    task_type: &str,
+    fallback_role: ModelRole,
+    tool: Option<&str>,
+    providers: &BTreeSet<String>,
+) -> Vec<Route> {
+    explain_task_type_routes(
+        roles,
+        routing,
+        general_fallbacks,
+        session_provider,
+        session_model,
+        task_type,
+        fallback_role,
+        tool,
+        providers,
+    )
+    .into_iter()
+    .map(|decision| decision.route)
+    .collect()
+}
+
 fn finish_decisions(
     candidates: Vec<Candidate>,
     tier: Option<(&str, &RoutingTierConfig)>,
@@ -606,6 +702,68 @@ mod tests {
             &providers(&["anthropic"]),
         );
         assert_eq!(routes[0].model, "claude-3-5-haiku-latest");
+    }
+
+    #[test]
+    fn task_type_route_overrides_role_route_and_can_fall_back() {
+        let mut routing = RoutingConfig::default();
+        routing.task_types.insert(
+            "coding".to_string(),
+            ModelRoleConfig {
+                model: Some("strong-coder".to_string()),
+                reasoning_effort: Some("high".to_string()),
+                ..ModelRoleConfig::default()
+            },
+        );
+        routing.task_types.insert(
+            "summarising".to_string(),
+            ModelRoleConfig {
+                model: Some("cheap-summariser".to_string()),
+                reasoning_effort: Some("low".to_string()),
+                ..ModelRoleConfig::default()
+            },
+        );
+        let roles = ModelRolesConfig::default();
+        let names = providers(&["anthropic"]);
+        let coding = resolve_task_type_routes(
+            &roles,
+            &routing,
+            &[],
+            "anthropic",
+            "claude-sonnet-4-5",
+            ModelRole::Coder.task_type(),
+            ModelRole::Coder,
+            None,
+            &names,
+        );
+        assert_eq!(coding[0].model, "strong-coder");
+        assert_eq!(coding[0].thinking_budget_tokens, Some(8192));
+        let summarising = resolve_task_type_routes(
+            &roles,
+            &routing,
+            &[],
+            "anthropic",
+            "claude-sonnet-4-5",
+            ModelRole::Summariser.task_type(),
+            ModelRole::Summariser,
+            None,
+            &names,
+        );
+        assert_eq!(summarising[0].model, "cheap-summariser");
+        assert_eq!(summarising[0].thinking_budget_tokens, Some(2048));
+        let planning = resolve_task_type_routes(
+            &roles,
+            &routing,
+            &[],
+            "anthropic",
+            "claude-sonnet-4-5",
+            ModelRole::Planner.task_type(),
+            ModelRole::Planner,
+            None,
+            &names,
+        );
+        assert_eq!(planning[0].provider, "anthropic");
+        assert_eq!(planning[0].model, "claude-sonnet-4-5");
     }
 
     #[test]

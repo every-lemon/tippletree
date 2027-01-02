@@ -220,12 +220,13 @@ impl AgentLoop {
             .keys()
             .map(|name| name.to_ascii_lowercase())
             .collect();
-        routing::resolve_role_routes_with_policy(
+        routing::resolve_task_type_routes(
             &roles,
             &routing,
             &fallbacks,
             self.provider.name(),
             &self.config.model,
+            role.task_type(),
             role,
             self.config.role_tool.as_deref(),
             &names,
@@ -4398,6 +4399,68 @@ mod tests {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].model, "summariser-model");
         assert_eq!(requests[0].thinking_budget_tokens, Some(2048));
+    }
+
+    #[tokio::test]
+    async fn task_type_routes_cover_coding_and_compaction() {
+        let mut routing = tipple_config::RoutingConfig::default();
+        routing.task_types.insert(
+            "coding".to_string(),
+            tipple_config::ModelRoleConfig {
+                model: Some("strong-coder".to_string()),
+                reasoning_effort: Some("high".to_string()),
+                ..Default::default()
+            },
+        );
+        routing.task_types.insert(
+            "summarising".to_string(),
+            tipple_config::ModelRoleConfig {
+                model: Some("cheap-summariser".to_string()),
+                reasoning_effort: Some("low".to_string()),
+                ..Default::default()
+            },
+        );
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Ok(text_events("coded")),
+            Ok(text_events("short summary")),
+        ]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model")
+                .with_routing(&routing)
+                .with_keep_recent_turns(1),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("code it")], cancel);
+        let _ = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let mut messages = vec![
+            Message::user("first question"),
+            Message::assistant("first answer"),
+            Message::user("second question"),
+        ];
+        let compact_agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model")
+                .with_routing(&routing)
+                .with_keep_recent_turns(1),
+            ".",
+        );
+        let (sink, _summary_rx) = mpsc::unbounded_channel();
+        let outcome = compact_agent
+            .compact_now(&mut messages, &sink)
+            .await
+            .unwrap();
+        assert!(outcome.compacted);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].model, "strong-coder");
+        assert_eq!(requests[0].thinking_budget_tokens, Some(8192));
+        assert_eq!(requests[1].model, "cheap-summariser");
+        assert_eq!(requests[1].thinking_budget_tokens, Some(2048));
     }
 
     #[tokio::test]
