@@ -1477,6 +1477,114 @@ fn profile_ok(stdout: String) -> Output {
     }
 }
 
+fn update_profile_scalar(
+    path: &Path,
+    key: &str,
+    value: &str,
+    themes: &[&str],
+    providers: &[&str],
+) -> Result<String, String> {
+    let before = tipple_config::load_from(path).map_err(|err| err.to_string())?;
+    let contents = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let mut overlay: toml::Value = toml::from_str(&contents).map_err(|err| err.to_string())?;
+    if !overlay.is_table() {
+        return Err("profile must be a TOML table of config overrides".to_string());
+    }
+    let mut after = before.clone();
+    let changed = apply_config_set(&mut after, key, value, themes, providers)?;
+    after.general.profile = None;
+    let before_value = toml::Value::try_from(&before).map_err(|err| err.to_string())?;
+    let after_value = toml::Value::try_from(&after).map_err(|err| err.to_string())?;
+    let mut changes = Vec::new();
+    collect_toml_changes(&before_value, &after_value, &mut Vec::new(), &mut changes);
+    for (change_path, new_value) in changes {
+        match new_value {
+            Some(value) => set_toml_path(&mut overlay, &change_path, value),
+            None => remove_toml_path(&mut overlay, &change_path),
+        }
+    }
+    let rendered = toml::to_string_pretty(&overlay).map_err(|err| err.to_string())?;
+    std::fs::write(path, rendered).map_err(|err| err.to_string())?;
+    Ok(changed)
+}
+
+fn collect_toml_changes(
+    before: &toml::Value,
+    after: &toml::Value,
+    path: &mut Vec<String>,
+    changes: &mut Vec<(Vec<String>, Option<toml::Value>)>,
+) {
+    match (before, after) {
+        (toml::Value::Table(before_table), toml::Value::Table(after_table)) => {
+            for (key, before_value) in before_table {
+                match after_table.get(key) {
+                    Some(after_value) if after_value != before_value => {
+                        path.push(key.clone());
+                        collect_toml_changes(before_value, after_value, path, changes);
+                        path.pop();
+                    }
+                    None => {
+                        let mut removed = path.clone();
+                        removed.push(key.clone());
+                        changes.push((removed, None));
+                    }
+                    _ => {}
+                }
+            }
+            for (key, after_value) in after_table {
+                if !before_table.contains_key(key) {
+                    let mut added = path.clone();
+                    added.push(key.clone());
+                    changes.push((added, Some(after_value.clone())));
+                }
+            }
+        }
+        _ if before != after => changes.push((path.clone(), Some(after.clone()))),
+        _ => {}
+    }
+}
+
+fn set_toml_path(root: &mut toml::Value, path: &[String], value: toml::Value) {
+    let Some((last, parents)) = path.split_last() else {
+        *root = value;
+        return;
+    };
+    let mut current = root;
+    for key in parents {
+        if !current.is_table() {
+            *current = toml::Value::Table(toml::Table::new());
+        }
+        let table = current.as_table_mut().expect("table");
+        if !table.contains_key(key) {
+            table.insert(key.clone(), toml::Value::Table(toml::Table::new()));
+        }
+        current = table.get_mut(key).expect("profile key");
+    }
+    if !current.is_table() {
+        *current = toml::Value::Table(toml::Table::new());
+    }
+    current
+        .as_table_mut()
+        .expect("table")
+        .insert(last.clone(), value);
+}
+
+fn remove_toml_path(root: &mut toml::Value, path: &[String]) {
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
+    let mut current = root;
+    for key in parents {
+        let Some(next) = current.as_table_mut().and_then(|table| table.get_mut(key)) else {
+            return;
+        };
+        current = next;
+    }
+    if let Some(table) = current.as_table_mut() {
+        table.remove(last);
+    }
+}
+
 pub fn profile_command(action: Option<ProfileAction>) -> Output {
     let paths = tipple_config::paths();
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -1616,25 +1724,16 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
             if !path.is_file() {
                 return profile_error(format!("profile `{name}` not found at {}", path.display()));
             }
-            let mut profile_config = match tipple_config::load_from(&path) {
-                Ok(config) => config,
-                Err(err) => return profile_error(err.to_string()),
-            };
             let themes = tipple_tui::theme::theme_names();
-            let changed = match apply_config_set(
-                &mut profile_config,
+            match update_profile_scalar(
+                &path,
                 &key,
                 &value,
                 &themes,
                 tipple_provider::known_providers(),
             ) {
-                Ok(changed) => changed,
-                Err(err) => return profile_error(err),
-            };
-            profile_config.general.profile = None;
-            match tipple_config::save_to(&profile_config, &path) {
-                Ok(()) => profile_ok(format!("{changed} in profile {name}\n")),
-                Err(err) => profile_error(err.to_string()),
+                Ok(changed) => profile_ok(format!("{changed} in profile {name}\n")),
+                Err(err) => profile_error(err),
             }
         }
     }
@@ -1657,6 +1756,56 @@ mod tests {
 
     fn providers_ok(_: &str) -> bool {
         true
+    }
+
+    #[test]
+    fn profile_set_preserves_sparse_overlay_and_only_changes_requested_key() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-profile-set-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("work.toml");
+        std::fs::write(
+            &path,
+            "[general]\ntheme = \"forest\"\n\n[budget]\nsession_usd = 2.5\n",
+        )
+        .unwrap();
+
+        update_profile_scalar(
+            &path,
+            "general.default_model",
+            "gpt-5",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        let raw: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(raw["general"]["theme"].as_str(), Some("forest"));
+        assert_eq!(raw["budget"]["session_usd"].as_float(), Some(2.5));
+        assert_eq!(raw["general"]["default_model"].as_str(), Some("gpt-5"));
+        assert!(raw.get("config_version").is_none());
+        assert!(raw.get("providers").is_none());
+
+        update_profile_scalar(
+            &path,
+            "general.default_model",
+            "unset",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        let raw: toml::Value = toml::from_str(&written).unwrap();
+        assert_eq!(raw["general"]["theme"].as_str(), Some("forest"));
+        assert_eq!(raw["budget"]["session_usd"].as_float(), Some(2.5));
+        assert!(raw["general"].get("default_model").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
