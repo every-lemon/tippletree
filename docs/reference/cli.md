@@ -1113,6 +1113,16 @@ Evaluate the configured policy rules for one action and target
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
+### `tipple policy explain`
+
+Explain which policy rule or allowlist entry matches a shell command, or that it would ask
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Shell command line to explain |  |
+| `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
+| `--json` | Emit JSON instead of text |  |
+
 ### `tipple policy layers`
 
 Show the org, project, and user policy layers and the merged rule set
