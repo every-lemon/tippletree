@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `scripts/check-exit-codes.sh` no longer reports success when nothing was
+  surveyed: a failing `tipple --help`, an empty command listing, or every
+  command being skipped now exits 2 instead of `checked 0 commands, 0
+  mismatches`, and a fixture test covers those paths in CI.
+
 - Partial text from a provider stream that fails mid-way is no longer left on
   screen next to the retried answer: the agent emits `StreamReset` before
   retrying or falling back, the TUI clears the partial assistant text and
