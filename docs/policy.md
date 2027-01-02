@@ -235,6 +235,11 @@ pattern = "**/*.pem"
 decision = "deny"
 ```
 
+Layer documents are validated as they are parsed, so a typo such as
+`preset = "strcit"` fails with ``unknown policy preset `strcit`: expected
+strict, balanced, or yolo`` instead of quietly falling back to the default
+preset.
+
 Layers merge by rule identity: a rule is identified by its `name`, or by
 `action` and `pattern` when it has no name. A stronger layer replaces a weaker
 layer's rule with the same identity, and rules that appear in only one layer
