@@ -4,6 +4,19 @@
 
 First release of TippleTree, a terminal coding agent.
 
+The tool-call audit log is now hash-chained: each entry carries the previous
+entry's hash and its own SHA-256 over the entry fields, so a rewritten or
+deleted line is detected. `tipple audit-log` reports the first broken line and
+marks the chain broken in its `--json` output; `--verify` checks the chain and
+exits non-zero when it is broken, and `--export <path>` writes the chained log
+as JSONL (`-` for stdout). Entries written before the chain existed are read as
+legacy records.
+
+A model-supplied `command` override passed to `lint`, `coverage`,
+`dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
+command: `[policy]` `exec` rules and safe mode's network and install denial
+apply to it, so those tools can no longer run an arbitrary command past the
+approval gate.
 - `tipple dashboard serve` gained an editor action: `POST /api/actions/report`
   renders the dashboard HTML and writes it to `dashboard-report.html` in the
   workspace folder (or the served directory), answering the written path and
@@ -35,11 +48,6 @@ First release of TippleTree, a terminal coding agent.
   redirect from the requested host to another host now fails with the target
   host named instead of forwarding the bearer token, basic credential, or auth
   header; anonymous requests still follow up to five hops.
-- A model-supplied `command` override passed to `lint`, `coverage`,
-  `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
-  command: `[policy]` `exec` rules and safe mode's network and install denial
-  apply to it, so those tools can no longer run an arbitrary command past the
-  approval gate.
 
 - Layered policy documents: an org policy file, a project `.tippletree/policy.toml`, and the user's `[policy]` now merge as one policy set with org < project < user precedence, where a stronger layer overrides a rule with the same name (or action and pattern) and scalar settings take the strongest layer that sets them.
 - Memory store writes are serialized and atomic: `MemoryStore::add`,

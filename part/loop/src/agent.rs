@@ -605,6 +605,8 @@ impl AgentLoop {
                 session_id: session_id.map(str::to_string),
                 args: crate::audit::summarize_args(args),
                 error: error.map(str::to_string),
+                prev_hash: String::new(),
+                hash: String::new(),
             },
         );
     }
